@@ -1,0 +1,572 @@
+services:
+  proxy:
+    build:
+      context: .
+      dockerfile: proxy/Dockerfile
+    container_name: optigate-proxy
+    restart: unless-stopped
+    # network_mode: host (added 2026-08-30, correcting the bridge-network
+    # setup this service originally shipped with): phase3/nftables-manager
+    # redirects intercepted LAN traffic to Squid's intercept ports via
+    # nftables running natively on THIS box's own host network namespace
+    # (not yet in this compose file -- see the internal development log's Milestone
+    # list) -- SO_ORIGINAL_DST recovery only works when the socket that
+    # calls it lives in the SAME namespace as the redirect that fired, and
+    # a bridge-networked container is a DIFFERENT namespace from the
+    # host's. Confirmed live 2026-08-30 while preparing this stack's first
+    # real intercept-mode verification pass: bridge networking silently
+    # broke destination recovery (Squid saw its own container address
+    # instead of the real destination); switching to host networking
+    # fixed it immediately, and is also just correct for how this
+    # single-box deployment actually looks in production (nftables and
+    # Squid on the same box, not split across container network
+    # namespaces the way Docker defaults to). See the internal development log's live-
+    # verification section for the full writeup.
+    #
+    # Squid's intercept-mode ports (both http_port and https_port below,
+    # see proxy/squid.conf.template) also bind with the IP_TRANSPARENT
+    # socket option and recover the pre-NAT destination via
+    # SO_ORIGINAL_DST -- both require CAP_NET_ADMIN regardless of network
+    # mode. Without this, Squid fails during comm_open_listener and exits
+    # silently (exit code 1, no stdout/stderr at the default log level).
+    network_mode: host
+    cap_add:
+      - NET_ADMIN
+    # Docker's own default soft nofile limit (1024) is what Squid
+    # auto-detects and uses when proxy/squid.conf.template sets no
+    # explicit max_filedescriptors -- confirmed live 2026-09-20 on the
+    # smoke-test VM: cache.log logged "With 1024 file descriptors
+    # available" at startup, and a burst of concurrent TLS connections
+    # (sni-router test traffic, but a real household could plausibly
+    # produce something similar -- several devices each holding open
+    # multiple long-lived bump-mode video-streaming tunnels at once)
+    # triggered Squid's own "running out of filedescriptors" warning.
+    # Every client connection Squid bump/splices needs a server-side
+    # socket too, on top of its cert-gen/external_acl_type helper pipes
+    # and log files, so 1024 is a real ceiling, not just a theoretical
+    # one. Raised to 16384 -- comfortably more than a single household
+    # could plausibly need, well under the container's existing hard
+    # ceiling (524288, confirmed via `ulimit -n -H`, so this needs no
+    # host-level/daemon sysctl change) -- and left unset in
+    # squid.conf.template itself rather than also pinning
+    # max_filedescriptors there: Squid's own auto-detection already
+    # picks up whatever ceiling is configured here correctly, and a
+    # second explicit number in a second file would just be another
+    # place for the two to quietly drift out of sync.
+    ulimits:
+      nofile:
+        soft: 16384
+        hard: 16384
+    environment:
+      - LOCAL_NETWORK=${LOCAL_NETWORK:-192.168.1.0/24}
+      - DASHBOARD_URL=${DASHBOARD_URL:-}
+      # Where authz_helper.py asks AdGuard what a device was told a site's
+      # address is (common/destination_check.py, internal #68) -- the same port
+      # adguard binds below.
+      - ADGUARD_DNS_PORT=${ADGUARD_DNS_PORT:-5354}
+    volumes:
+      - optigate_config:/config
+      # The key that encrypts the secrets stored in the database (internal #176,
+      # common/stored_secrets.py). Its own volume on purpose: a copy of
+      # optigate_config alone must not contain it. Mounted only by the
+      # three services that read those secrets (proxy, dashboard,
+      # controller).
+      - optigate_secrets:/secrets
+
+  sni-router:
+    build:
+      context: .
+      dockerfile: sni-router/Dockerfile
+    container_name: optigate-sni-router
+    restart: unless-stopped
+    # Base service, NOT gated behind the "interception" profile -- inert
+    # exactly like `proxy` itself until nftables (interception-gated)
+    # actually redirects real traffic into it. A plain `docker compose
+    # up` (no --profile flag) must leave Squid's own https_port reachable
+    # through here regardless, for the same reason `proxy` itself isn't
+    # interception-gated either. See the internal development log's sni-router design
+    # discussion for the full reasoning.
+    #
+    # network_mode: host -- same reasoning as proxy/adguard/dashboard
+    # above: needs to see the real port 3130 nftables redirects into (a
+    # bridge-networked container would only ever see a virtual veth's
+    # own address), and its own outbound spoofed-source connections to
+    # Squid need to share Squid's own network namespace for
+    # entrypoint.sh's own `nft` redirect and reply-path route to work at
+    # all (2026-09-21+: no longer a TPROXY policy-route trick, see
+    # entrypoint.sh's own comment, but the shared-namespace requirement
+    # is unchanged).
+    network_mode: host
+    # NET_ADMIN: `usesrc clientip` (source-IP spoofing) on
+    # sni-router/haproxy.cfg.template's own squid_backend needs it --
+    # IP_TRANSPARENT is a well-documented CAP_NET_ADMIN-gated sockopt in
+    # Linux generally. Not independently confirmed via a negative test
+    # (this container has never actually been run WITHOUT it to see it
+    # fail) -- see the internal development log's Phase 0 writeup.
+    cap_add:
+      - NET_ADMIN
+    # Start after proxy: Squid's own https_port (127.0.0.1:3140) has to
+    # actually exist for HAProxy's squid_backend to have anything to
+    # relay to, and proxy's entrypoint.sh is what generates the CA cert
+    # this whole pipeline depends on.
+    depends_on:
+      - proxy
+    environment:
+      # 127.0.0.1 = this machine only (escape-hatch stats page, see
+      # sni-router/entrypoint.sh); 0.0.0.0 = reachable from any device on
+      # the LAN. Same convention and default as ADGUARD_WEB_BIND above --
+      # the routine-use metrics this page would show are already
+      # surfaced directly on the dashboard's own Health page instead.
+      - HAPROXY_STATS_BIND=${HAPROXY_STATS_BIND:-127.0.0.1}
+    volumes:
+      # The domain/ECH-placeholder pattern files
+      # controller/sni_router_sync.py keeps in sync with the `domains`
+      # table (see sni-router/entrypoint.sh) -- persisted here, not
+      # ephemeral container storage, so a restart doesn't briefly fail
+      # open (direct-passthrough is the "no match" default) before the
+      # first sync cycle completes. Its own volume, not optigate_config:
+      # HAProxy parses untrusted ClientHellos as root, so it must not be
+      # able to reach the CA private key or the database (internal #82). The
+      # dashboard and controller mount this same volume at the same path.
+      - optigate_sni_router:/config/sni_router
+      # The runtime admin socket controller/sni_router_sync.py connects
+      # to. Its own volume, NOT optigate_run: arp-worker trusts any UID 0
+      # peer on its socket there, and root HAProxy parsing LAN TLS must
+      # not be able to reach it (internal #92). (network_mode: host shares the
+      # network namespace, not the filesystem, so a shared volume is
+      # still needed.)
+      - optigate_sni_router_run:/run/sni-router
+
+  adguard:
+    build:
+      context: .
+      dockerfile: adguard/Dockerfile
+    container_name: optigate-adguard
+    restart: unless-stopped
+    # Same reasoning as proxy's network_mode: host above -- AdGuard Home
+    # is the DNS-tier target of phase3/nftables-manager's
+    # `redirect to :5353` rule (see baselineRules), which fires in the
+    # host's own network namespace; AdGuard has to share that namespace
+    # to receive that traffic at all, and to see devices' real LAN
+    # source IPs rather than a Docker-bridge address -- its own
+    # per-client hard-deny rules (controller/adguard_sync.py) are keyed
+    # on exactly those real IPs.
+    network_mode: host
+    # Root, but only the capabilities it uses (internal #83): the entrypoint's
+    # chown of AdGuardHome.yaml to group 13 (CHOWN/FOWNER); DAC_OVERRIDE
+    # because the work volume's root is owned by nobody with mode 700
+    # (without it AdGuard can't create work/leases.db and exits); and a
+    # DNS port below 1024 if ADGUARD_DNS_PORT is set that way
+    # (NET_BIND_SERVICE). Docker's default set would otherwise include
+    # NET_RAW on the host network, for a process that parses DNS from
+    # every LAN device.
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      # FIRST-BOOT BOOTSTRAP ONLY. Consumed once by adguard/entrypoint.sh
+      # when the conf volume is empty. Leave ADGUARD_PASSWORD blank in
+      # .env (the secure default): the entrypoint then generates a random
+      # one, printed to this container's own logs
+      # (`docker compose logs adguard`). After first boot the live
+      # credential is owned by the dashboard -- set it on the Settings
+      # page, which stores it in the `adguard_password` DB setting AND
+      # re-hashes it into AdGuardHome.yaml (dashboard/adguard_config_sync.py).
+      # The controller reads that same DB setting; nothing here needs the
+      # password again. `docker compose restart adguard` after a change so
+      # AdGuard reloads its yaml.
+      - ADGUARD_USERNAME=${ADGUARD_USERNAME:-admin}
+      - ADGUARD_PASSWORD=${ADGUARD_PASSWORD:-}
+      # 5354, not 5353: avahi-daemon (mDNS), a common default service on
+      # many Linux distributions, already binds 5353 -- a real deployment
+      # found this the hard way (2026-09-08). Genuinely overridable, not
+      # just a different hardcoded number, since some other box may have
+      # its own unrelated thing sitting on 5354 too -- if so, override it
+      # here AND keep nftables-manager's own -dns-redirect-port below in
+      # sync (the interception profile has no way to discover this value
+      # automatically; the two must agree by hand).
+      - ADGUARD_DNS_PORT=${ADGUARD_DNS_PORT:-5354}
+      # First-run only: subscribes to a curated set of uBlockOrigin/uAssets
+      # domain-blocking lists (badware/privacy/resource-abuse/unbreak/
+      # filters), layered on top of AdGuard's own default filter (already
+      # enabled automatically). Set to 1 to skip this and keep only
+      # AdGuard's own default filter -- see adguard/entrypoint.sh's own
+      # comment for exactly which lists and why.
+      - ADGUARD_SKIP_EXTRA_BLOCKLISTS=${ADGUARD_SKIP_EXTRA_BLOCKLISTS:-}
+      # First-run only: how often AdGuard itself re-checks every subscribed
+      # filter list, in hours -- 168 = once a week. The dashboard's "Check
+      # for filter updates now" button works independently of this and
+      # doesn't wait for it.
+      - ADGUARD_FILTERS_UPDATE_INTERVAL_HOURS=${ADGUARD_FILTERS_UPDATE_INTERVAL_HOURS:-168}
+      # 127.0.0.1 = AdGuard Home's OWN admin UI (separate from this
+      # project's dashboard) only reachable from this machine. 0.0.0.0 =
+      # reachable from any device on the LAN -- see adguard/entrypoint.sh's
+      # own comment on why 127.0.0.1 is the default here.
+      - ADGUARD_WEB_BIND=${ADGUARD_WEB_BIND:-127.0.0.1}
+    volumes:
+      - optigate_adguard_conf:/opt/adguardhome/conf
+      - optigate_adguard_work:/opt/adguardhome/work
+
+  dashboard:
+    build:
+      context: .
+      dockerfile: dashboard/Dockerfile
+    container_name: optigate-dashboard
+    restart: unless-stopped
+    # network_mode: host (added 2026-08-30, same day as the AdGuard
+    # "check now" button below): AdGuard's own admin UI defaults to
+    # 127.0.0.1-only (ADGUARD_WEB_BIND, a deliberate secure default --
+    # see adguard's own comment above) -- a loopback-bound socket only
+    # accepts connections from within the SAME network namespace, so a
+    # bridge-networked dashboard container could never reach it at all
+    # (not even via host.docker.internal/extra_hosts -- that reaches the
+    # host through a bridge-facing address, a different source than
+    # 127.0.0.1 as far as a strict loopback bind is concerned). Sharing
+    # the host namespace, like proxy/adguard already do, is what
+    # actually fixes this. DASHBOARD_HOST below takes over what the old
+    # port-mapping's bind address used to control, for the same reason
+    # ADGUARD_WEB_BIND does for adguard -- there's no more docker-level
+    # port-publish remapping once host-networked, so the app's own
+    # listen address is what gates LAN exposure now.
+    network_mode: host
+    # CAP_NET_BIND_SERVICE: block_page_server.py (added 2026-08-30, only
+    # actually started when DASHBOARD_URL is set) binds port 80 for the
+    # AdGuard-side friendly block page -- the dashboard runs as a
+    # non-root user (see dashboard/Dockerfile's own `USER proxy`), which
+    # can't bind a privileged port without this. Much narrower than
+    # NET_ADMIN/NET_RAW granted elsewhere in this file -- this
+    # capability ONLY allows binding low-numbered ports, nothing else.
+    cap_add:
+      - NET_BIND_SERVICE
+    # Start after the proxy: its entrypoint fixes /config ownership on the
+    # shared volume (and generates the CA cert) before the dashboard, which
+    # runs as the same `proxy` user, opens the database.
+    depends_on:
+      - proxy
+    environment:
+      # Optional: only consumed on first run to seed the admin login. If unset,
+      # the dashboard generates a random password and prints it to its logs.
+      - DASHBOARD_USER=${DASHBOARD_USER:-}
+      - DASHBOARD_PASSWORD=${DASHBOARD_PASSWORD:-}
+      # Internal only: dashboard-tls (below) owns the LAN-facing port
+      # 8787, serves it over HTTPS and forwards here. DASHBOARD_BIND now
+      # controls dashboard-tls's listen address instead.
+      - DASHBOARD_HOST=127.0.0.1
+      - DASHBOARD_PORT=8788
+      - LOCAL_NETWORK=${LOCAL_NETWORK:-192.168.1.0/24}
+      - OG_DB_PATH=/config/optigate.db
+      - OG_CA_CERT_PATH=/config/ssl_cert/ca_cert.pem
+      # If set, also starts block_page_server.py on port 80 (see above)
+      # and tells controller/adguard_sync.py (via the controller
+      # service's own --dashboard-url below) to point hard-denied
+      # domains' DNS answers here via AdGuard's $dnsrewrite modifier,
+      # instead of the bare default deny. Same variable Squid's own
+      # deny_info already uses -- one setting for both paths.
+      - DASHBOARD_URL=${DASHBOARD_URL:-}
+      # AdGuard connection settings for the Settings page's "Check for
+      # filter updates now" button (common/adguard_client.py). ADGUARD_URL
+      # is the live value. ADGUARD_USERNAME/ADGUARD_PASSWORD are consumed
+      # ONCE, to seed the same-named DB settings on first run only (via
+      # set_setting_if_absent) -- leave ADGUARD_PASSWORD blank in .env and
+      # set the real credential from the Settings page, which becomes the
+      # single source of truth for both this service and the controller
+      # (it also re-hashes it into AdGuardHome.yaml). See adguard's own
+      # environment block above.
+      - ADGUARD_URL=${ADGUARD_URL:-http://127.0.0.1:3000}
+      - ADGUARD_USERNAME=${ADGUARD_USERNAME:-admin}
+      - ADGUARD_PASSWORD=${ADGUARD_PASSWORD:-}
+      # Phase 8: default time zone new Schedules are created with -- only
+      # consumed once, to seed this DB setting on first run; editable from
+      # the Settings page afterward. Each schedule keeps its own time zone
+      # once created, so changing this later never moves an existing one.
+      # No fallback: left blank, Settings detects the zone from the browser.
+      - HOUSEHOLD_TIME_ZONE=${HOUSEHOLD_TIME_ZONE:-}
+    volumes:
+      - optigate_config:/config
+      # sni-router's own volume (see that service): the dashboard writes
+      # its stats-page login here (dashboard/sni_router_config_sync.py).
+      - optigate_sni_router:/config/sni_router
+      # Same volume adguard's own service mounts above, read-write here
+      # too (added 2026-09-07, the internal development log's dated entry) -- lets
+      # dashboard/adguard_config_sync.py write AdGuard's real
+      # AdGuardHome.yaml directly whenever the admin changes their
+      # dashboard password (update_admin()), since AdGuard Home's REST
+      # API has no password-change endpoint at all (confirmed live
+      # against a real instance). The two containers never write this
+      # file at the same moment in practice (this only fires on an
+      # infrequent, admin-triggered action, not a background loop), so
+      # no file-locking beyond a plain read-modify-write.
+      - optigate_adguard_conf:/opt/adguardhome/conf
+      # The HTTPS certificate this service issues (dashboard/
+      # dashboard_tls.py) for dashboard-tls to serve. Its own volume, so
+      # dashboard-tls never mounts optigate_config, where the CA key is.
+      - optigate_dashboard_tls:/tls
+      - optigate_secrets:/secrets
+      # The host's diagnostic poller heartbeat (diagnostic-poller/, a
+      # systemd service), read-only, for the Health page and its "stopped"
+      # system event. If the service isn't installed, Docker creates the
+      # directory empty and the Health page says so.
+      - /var/lib/optigate/diagnostics:/diagnostics:ro
+
+  # HTTPS front for the dashboard (added 2026-09-24): HAProxy on port
+  # 8787 serving HTTPS with a certificate from the OptiGate CA, and
+  # redirecting plain http:// to https://. Phones whose browsers upgrade
+  # every address to https:// timed out against the old plain-HTTP-only
+  # listener, and the admin password crossed Wi-Fi unencrypted. See
+  # dashboard-tls/haproxy.cfg. A base service like dashboard itself.
+  dashboard-tls:
+    build:
+      context: .
+      dockerfile: dashboard-tls/Dockerfile
+    container_name: optigate-dashboard-tls
+    restart: unless-stopped
+    # Host networking for the same reason as dashboard: the listen
+    # address (DASHBOARD_BIND) is what gates LAN exposure, and it reaches
+    # the dashboard on 127.0.0.1:8788.
+    network_mode: host
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      - dashboard
+    environment:
+      # 127.0.0.1 = this machine only (use SSH port-forwarding for remote
+      # access); 0.0.0.0 = reachable from any device on the LAN.
+      - DASHBOARD_BIND=${DASHBOARD_BIND:-127.0.0.1}
+    volumes:
+      - optigate_dashboard_tls:/tls:ro
+
+  # The kids' front (internal #174): https://optigate.home on port 443, for the
+  # Troubleshooting Page, the Kids Dashboard and the Watch page. The same
+  # image as dashboard-tls with its own configuration (kids.cfg), as a
+  # service of its own so a problem on port 443 (already in use, say)
+  # never touches the admin port.
+  kids-tls:
+    build:
+      context: .
+      dockerfile: dashboard-tls/Dockerfile
+    container_name: optigate-kids-tls
+    restart: unless-stopped
+    network_mode: host
+    read_only: true
+    tmpfs:
+      - /tmp
+    # Binding port 443 as the non-root `proxy` user needs this capability
+    # and the file capability on the image's haproxy-lowport copy. A file
+    # capability only takes effect without no-new-privileges, so that
+    # option is left out here (dashboard-tls keeps it).
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    depends_on:
+      - dashboard
+    environment:
+      - HAPROXY_CFG=/etc/haproxy/kids.cfg
+      - HAPROXY_BIN=/usr/local/sbin/haproxy-lowport
+    volumes:
+      - optigate_dashboard_tls:/tls:ro
+
+  # ==========================================================
+  # Phase 3 interception layer (arp-worker, nftables-manager, controller)
+  # -- containerized 2026-08-30, gated behind the "interception" compose
+  # profile so a plain `docker compose up` (no --profile flag) behaves
+  # exactly as before: proxy + adguard + dashboard only, nothing here
+  # starts, nothing touches a real network interface. Bringing this
+  # profile up for real (`docker compose --profile interception up -d`)
+  # is the actual "start intercepting this LAN" decision -- deliberately
+  # left as an explicit, separate step an operator has to choose to take
+  # (see the internal development log's fail-open/testing-discipline sections on why this
+  # project treats that as a decision that needs a human, not something
+  # a default `docker compose up` should ever do by itself), and it
+  # requires real values for ARP_WORKER_IFACE/GATEWAY_IP/GATEWAY_MAC
+  # below -- none of which have a sensible default.
+  #
+  # Verified 2026-08-30 via the same safe Docker-bridge test pattern
+  # used throughout this project's development (a disposable
+  # gateway/victim/worker triad, never the real production box or a
+  # real household LAN) -- see the internal development log's live-verification section.
+
+  arp-worker:
+    build:
+      context: phase3/arp-worker
+    container_name: optigate-arp-worker
+    restart: unless-stopped
+    profiles: ["interception"]
+    # network_mode: host -- needs to see the REAL LAN-facing interface
+    # (ARP_WORKER_IFACE) to send/receive real ARP packets; a bridge-
+    # networked container only ever sees a virtual veth, never the
+    # host's actual interface.
+    network_mode: host
+    cap_add:
+      - NET_RAW
+    volumes:
+      - optigate_run:/run/optigate
+    command:
+      - -iface=${ARP_WORKER_IFACE:-}
+      - -socket=/run/optigate/arp-worker.sock
+      - -controller-uid=${CONTROLLER_UID:-0}
+    # No default for ARP_WORKER_IFACE on purpose -- pp-arp-worker's own
+    # main.go refuses to start with -iface="" ("-iface and
+    # -controller-uid are both required"), so an unconfigured attempt
+    # to enable this profile fails loudly and immediately rather than
+    # silently doing nothing or guessing an interface.
+
+  nftables-manager:
+    build:
+      context: phase3/nftables-manager
+    container_name: optigate-nftables-manager
+    restart: unless-stopped
+    profiles: ["interception"]
+    # Same reasoning as proxy/adguard's own network_mode: host --
+    # manages the SAME "optigate" nftables table those services'
+    # redirect rules depend on, which only makes sense in the host's own
+    # network namespace.
+    network_mode: host
+    cap_add:
+      - NET_ADMIN
+    volumes:
+      - optigate_config:/config
+    command:
+      - -db-path=/config/optigate.db
+      - -poll-interval=${NFTABLES_POLL_INTERVAL:-5s}
+      # Keeps the router out of unseen-sender detection (internal #131).
+      - -gateway-ip=${GATEWAY_IP:-}
+      # Must match adguard's own ADGUARD_DNS_PORT above -- see that
+      # variable's own comment.
+      - -dns-redirect-port=${ADGUARD_DNS_PORT:-5354}
+      # the internal development log items 7/18/20 (2026-09-09): reuses the SAME
+      # DASHBOARD_URL the controller service below already requires,
+      # purely to learn the box's own LAN IP (nft.SelfIPFromDashboardURL)
+      # so bump_v4's Squid redirect can exclude traffic addressed to the
+      # box itself -- deliberately not a second, separately-configured
+      # setting that could drift from it.
+      - -dashboard-url=${DASHBOARD_URL:-}
+
+  controller:
+    build:
+      context: .
+      dockerfile: controller/Dockerfile
+    container_name: optigate-controller
+    restart: unless-stopped
+    profiles: ["interception"]
+    # network_mode: host -- same reason dashboard needed it (added the
+    # same day): this process calls AdGuard's admin API
+    # (controller/adguard_sync.py) at ADGUARD_URL, which is
+    # loopback-bound under host networking (see adguard's own
+    # ADGUARD_WEB_BIND comment) and unreachable from a bridge-networked
+    # container. It also needs phase3/nftables-manager's own
+    # `optigate` table to exist already, though it never touches
+    # nftables directly itself -- only through the shared DB.
+    network_mode: host
+    # Stays root (uid 0 is what arp-worker's -controller-uid peer check
+    # expects), but with no capabilities except DAC_OVERRIDE, which it
+    # needs to write the database and sni-router's lists (owned by the
+    # dashboard's uid 13). It sends no raw packets (active_scan.py and
+    # gateway_keepalive.py use plain UDP), so no NET_RAW (internal #83).
+    #
+    # CHOWN: when root creates the database's -wal/-shm files, SQLite
+    # hands them to the database's owner (uid 13) with fchown(), and
+    # ignores a failure. Without this capability they stay root-owned and
+    # the dashboard and Squid's helpers get "attempt to write a readonly
+    # database" (smoke-test VM, 2026-10-09). Guarded by
+    # tests/test_db_sidecar_ownership.py.
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+    security_opt:
+      - no-new-privileges:true
+    # depends_on only waits for these containers to *start*, not to be
+    # actually ready (arp-worker's socket file, AdGuard's API) -- same
+    # caveat docs/server/deployment.md already notes for proxy/dashboard.
+    # controller/main.py waits up to 30 s for arp-worker's socket
+    # (readiness.wait_for_worker) before its first connect, so an early
+    # start just waits; restart: unless-stopped covers anything longer.
+    depends_on:
+      - proxy
+      - adguard
+      - arp-worker
+      - sni-router
+    volumes:
+      - optigate_config:/config
+      # sni-router's pattern lists (controller/sni_router_sync.py).
+      - optigate_sni_router:/config/sni_router
+      - optigate_run:/run/optigate
+      # sni-router's HAProxy admin socket (controller/sni_router_sync.py).
+      - optigate_sni_router_run:/run/sni-router
+      - optigate_secrets:/secrets
+    command:
+      - --socket=/run/optigate/arp-worker.sock
+      - --db-path=/config/optigate.db
+      - --gateway-ip=${GATEWAY_IP:-}
+      - --gateway-mac=${GATEWAY_MAC:-}
+      # Only neighbours on the LAN interface are household devices, not
+      # Docker bridge containers (docker build steps included).
+      - --lan-iface=${ARP_WORKER_IFACE:-}
+      # Real production incident (2026-09-11): this flag had never been
+      # passed here, so arp-worker only ever poisoned the DEVICE's view
+      # of the gateway, never the GATEWAY's view of the device (see
+      # worker.go's own "if fullDuplex" branch). Without it, the real
+      # gateway resolves a device's true MAC normally and replies to it
+      # DIRECTLY, bypassing this box entirely -- so this box's own
+      # conntrack never observes the reply direction and a connection's
+      # tracked state never advances past SYN_SENT. Later packets on
+      # that same connection then fail unpredictably, worse over time as
+      # more connections pile into that stuck state; already-established
+      # connections and bump/Squid-proxied traffic (which never depends
+      # on this raw-forward path) were unaffected, which is exactly why
+      # the failure looked device-/timing-dependent rather than a clean
+      # on/off break. Reproduced cleanly in an isolated bridge/veth
+      # harness (unrelated hardware, no real gateway involved): 30/30
+      # connections stuck at SYN_SENT without this flag, 31/31 completed
+      # cleanly (TIME_WAIT [ASSURED]) with it. See the internal development log's dated
+      # entry for the full incident writeup.
+      - --full-duplex
+      - --adguard-url=${ADGUARD_URL:-http://127.0.0.1:3000}
+      # No --adguard-username/--adguard-password here on purpose: the
+      # controller reads them from the `adguard_username`/`adguard_password`
+      # DB settings (shared optigate_config volume, --db-path above), which
+      # the dashboard owns as the single source of truth. Keeps the secret
+      # off this command line entirely (it was showing up in `docker
+      # inspect` / `ps`). The two flags still exist in main.py as optional
+      # overrides for tests and manual runs. If the password isn't set yet,
+      # the controller logs a warning and skips the AdGuard sync loops
+      # rather than spraying 401s (which trips AdGuard's brute-force lock).
+      - --dashboard-url=${DASHBOARD_URL:-}
+    # No default for GATEWAY_IP/GATEWAY_MAC on purpose -- main.py's own
+    # argparse refuses to start without both ("--db-path requires
+    # --gateway-ip and --gateway-mac"), same fail-loudly reasoning as
+    # ARP_WORKER_IFACE above.
+
+volumes:
+  optigate_config:
+  optigate_adguard_conf:
+  optigate_adguard_work:
+  # dashboard -> dashboard-tls: the dashboard's HTTPS certificate only.
+  optigate_dashboard_tls:
+  # sni-router's pattern lists and stats-page login only (internal #82).
+  optigate_sni_router:
+  # Shared between arp-worker, controller, and (as of the sni-router
+  # arp-worker and controller only: they speak IPC over a Unix socket
+  # here, and arp-worker trusts any UID 0 peer (SO_PEERCRED), so no other
+  # container may mount it (internal #92). (network_mode: host shares the
+  # network namespace, not the filesystem, so this still needs an
+  # explicit shared volume.)
+  optigate_run:
+  # sni-router's HAProxy admin socket, shared with controller only (internal #92).
+  optigate_sni_router_run:
+  # The key file that encrypts the secrets stored in the database (internal #176);
+  # see the proxy service.
+  optigate_secrets:

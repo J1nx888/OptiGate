@@ -1,0 +1,252 @@
+[
+  {
+    "id": "event_cleared",
+    "source": "dashboard/device_performance.py check_once() (Events)",
+    "pattern": "^Cleared: (?<message>.+)$"
+  },
+  {
+    "id": "event_no_longer_seen",
+    "source": "dashboard/ipv6_watch.py check_once() (Events)",
+    "pattern": "^No longer seen: (?<message>.+)$"
+  },
+  {
+    "id": "temp_alarm",
+    "source": "dashboard/device_performance.py warnings()",
+    "pattern": "^(?<name>.+) is signalling a temperature alarm \\((?<celsius>-?[\\d.]+) °C\\)$"
+  },
+  {
+    "id": "temp_near_limit",
+    "source": "dashboard/device_performance.py warnings()",
+    "pattern": "^(?<name>.+) is at (?<celsius>-?[\\d.]+) °C, near its (?<limit>[\\d.]+) °C limit$"
+  },
+  {
+    "id": "disk_full",
+    "source": "dashboard/device_performance.py warnings()",
+    "pattern": "^Disk (?<mount>.+) is (?<percent>[\\d.]+)% full$"
+  },
+  {
+    "id": "memory_low",
+    "source": "dashboard/device_performance.py warnings()",
+    "pattern": "^Only (?<percent>[\\d.]+)% of memory is available$"
+  },
+  {
+    "id": "swap_used",
+    "source": "dashboard/device_performance.py warnings()",
+    "pattern": "^Swap is (?<percent>[\\d.]+)% used$"
+  },
+  {
+    "id": "nic_slow",
+    "source": "dashboard/device_performance.py warnings()",
+    "pattern": "^Network link (?<iface>\\S+) came up at (?<speed>\\S+) Mb/s (?<duplex>\\S+) duplex -- usually a cable or port problem$"
+  },
+  {
+    "id": "nic_down",
+    "source": "dashboard/device_performance.py warnings()",
+    "pattern": "^Network link (?<iface>\\S+) is (?<state>\\S+)$"
+  },
+  {
+    "id": "memory_errors_uncorrected",
+    "source": "dashboard/device_performance.py warnings()",
+    "pattern": "^(?<count>\\d+) uncorrected memory error\\(s\\) since boot -- the RAM may be failing$"
+  },
+  {
+    "id": "memory_errors_corrected",
+    "source": "dashboard/device_performance.py warnings()",
+    "pattern": "^(?<count>\\d+) corrected memory error\\(s\\) since boot$"
+  },
+  {
+    "id": "drive_state",
+    "source": "dashboard/device_performance.py warnings()",
+    "pattern": "^Drive (?<name>\\S+) \\((?<model>.*)\\) is in state '(?<state>[^']*)'$"
+  },
+  {
+    "id": "row_cpu",
+    "source": "dashboard/device_performance.py rows() CPU",
+    "pattern": "^(?<cores>\\S+) cores, (?<busy>[\\d.]+)% busy \\((?<softirq>[\\d.]+)% handling network traffic\\), load (?<load>.+)$"
+  },
+  {
+    "id": "row_cpu_measuring",
+    "source": "dashboard/device_performance.py rows() CPU",
+    "pattern": "^(?<cores>\\S+) cores, measuring, load (?<load>.+)$"
+  },
+  {
+    "id": "row_memory_swap",
+    "source": "dashboard/device_performance.py rows() Memory",
+    "pattern": "^(?<available>.+) of (?<total>.+) available; swap (?<percent>[\\d.]+)% used$"
+  },
+  {
+    "id": "row_memory",
+    "source": "dashboard/device_performance.py rows() Memory",
+    "pattern": "^(?<available>.+) of (?<total>.+) available$"
+  },
+  {
+    "id": "row_temp_limit",
+    "source": "dashboard/device_performance.py rows() Temperature",
+    "pattern": "^(?<sensor>.+): (?<celsius>-?[\\d.]+) °C \\(limit (?<limit>[\\d.]+) °C\\)$"
+  },
+  {
+    "id": "row_temp",
+    "source": "dashboard/device_performance.py rows() Temperature",
+    "pattern": "^(?<sensor>.+): (?<celsius>-?[\\d.]+) °C$"
+  },
+  {
+    "id": "row_disk",
+    "source": "dashboard/device_performance.py rows() Disk",
+    "pattern": "^(?<mount>.+): (?<percent>[\\d.]+)% used of (?<size>.+)$"
+  },
+  {
+    "id": "row_network",
+    "source": "dashboard/device_performance.py rows() Network",
+    "pattern": "^(?<iface>\\S+) (?<state>\\S+), (?<speed>\\S+) Mb/s (?<duplex>\\S+) duplex; in (?<rx>.+), out (?<tx>.+)$"
+  },
+  {
+    "id": "row_network_measuring",
+    "source": "dashboard/device_performance.py rows() Network",
+    "pattern": "^(?<iface>\\S+) (?<state>\\S+), (?<speed>\\S+) Mb/s (?<duplex>\\S+) duplex; measuring$"
+  },
+  {
+    "id": "row_drive",
+    "source": "dashboard/device_performance.py rows() Drive",
+    "pattern": "^(?<name>\\S+) \\((?<model>.*)\\): (?<state>\\S+)$"
+  },
+  {
+    "id": "row_throttle_none",
+    "source": "dashboard/device_performance.py rows() Heat throttling",
+    "pattern": "^none since boot$"
+  },
+  {
+    "id": "row_throttle",
+    "source": "dashboard/device_performance.py rows() Heat throttling",
+    "pattern": "^(?<total>\\d+) time\\(s\\) since boot \\(core (?<core>\\S+), package (?<package>\\S+)\\)$"
+  },
+  {
+    "id": "row_memory_errors",
+    "source": "dashboard/device_performance.py rows() Memory errors",
+    "pattern": "^(?<corrected>\\S+) corrected, (?<uncorrected>\\S+) uncorrected since boot$"
+  },
+  {
+    "id": "row_uptime_days",
+    "source": "dashboard/device_performance.py rows() Uptime",
+    "pattern": "^(?<days>\\d+) d (?<hours>\\d+) h$"
+  },
+  {
+    "id": "row_uptime_hours",
+    "source": "dashboard/device_performance.py rows() Uptime",
+    "pattern": "^(?<hours>\\d+) h (?<minutes>\\d+) min$"
+  },
+  {
+    "id": "ipv6_internet_prefix",
+    "source": "dashboard/ipv6_watch.py findings()",
+    "pattern": "^(?<who>.+) is offering IPv6 internet access \\(prefix (?<prefixes>.+)\\)\\. OptiGate filters only IPv4, so a device that takes an IPv6 address can reach IPv6 sites around every block, schedule and category\\.$"
+  },
+  {
+    "id": "ipv6_internet_dhcpv6",
+    "source": "dashboard/ipv6_watch.py findings()",
+    "pattern": "^(?<who>.+) is offering IPv6 internet access \\(addresses handed out by DHCPv6\\)\\. OptiGate filters only IPv4, so a device that takes an IPv6 address can reach IPv6 sites around every block, schedule and category\\.$"
+  },
+  {
+    "id": "ipv6_dns",
+    "source": "dashboard/ipv6_watch.py findings()",
+    "pattern": "^(?<who>.+) is announcing an IPv6 DNS server \\((?<servers>.+)\\)\\. Devices that use it look names up without AdGuard, so DNS blocking doesn't apply to them\\.$"
+  },
+  {
+    "id": "ipv6_local_no_route",
+    "source": "dashboard/ipv6_watch.py findings()",
+    "pattern": "^(?<who>.+) is announcing IPv6 with only local addresses \\((?<prefixes>.+)\\) and no route to the internet -- typical of a smart-home hub \\(Thread/Matter\\)\\. Not a way around filtering on its own\\.$"
+  },
+  {
+    "id": "ipv6_local",
+    "source": "dashboard/ipv6_watch.py findings()",
+    "pattern": "^(?<who>.+) is announcing IPv6 with only local addresses \\((?<prefixes>.+)\\) -- typical of a smart-home hub \\(Thread/Matter\\)\\. Not a way around filtering on its own\\.$"
+  },
+  {
+    "id": "ipv6_no_addresses_no_route",
+    "source": "dashboard/ipv6_watch.py findings()",
+    "pattern": "^(?<who>.+) is announcing IPv6 with no addresses and no route to the internet -- typical of a smart-home hub \\(Thread/Matter\\)\\. Not a way around filtering on its own\\.$"
+  },
+  {
+    "id": "ipv6_no_addresses",
+    "source": "dashboard/ipv6_watch.py findings()",
+    "pattern": "^(?<who>.+) is announcing IPv6 with no addresses -- typical of a smart-home hub \\(Thread/Matter\\)\\. Not a way around filtering on its own\\.$"
+  },
+  {
+    "id": "offer_public",
+    "source": "dashboard/ipv6_watch.py rows() offers part",
+    "pattern": "^public addresses from (?<prefixes>.+)$"
+  },
+  {
+    "id": "offer_dhcpv6",
+    "source": "dashboard/ipv6_watch.py rows() offers part",
+    "pattern": "^addresses by DHCPv6$"
+  },
+  {
+    "id": "offer_local",
+    "source": "dashboard/ipv6_watch.py rows() offers part",
+    "pattern": "^local addresses from (?<prefixes>.+)$"
+  },
+  {
+    "id": "offer_dns",
+    "source": "dashboard/ipv6_watch.py rows() offers part",
+    "pattern": "^DNS server (?<servers>.+)$"
+  },
+  {
+    "id": "offer_route",
+    "source": "dashboard/ipv6_watch.py rows() offers part",
+    "pattern": "^a route to the internet$"
+  },
+  {
+    "id": "offer_no_route",
+    "source": "dashboard/ipv6_watch.py rows() offers part",
+    "pattern": "^no route to the internet$"
+  },
+  {
+    "id": "effect_conntrack_liberal",
+    "source": "dashboard/host_tuning_status.py CRITICAL",
+    "pattern": "^downloads start, then slowly stall \\(packets wrongly marked invalid\\)$"
+  },
+  {
+    "id": "effect_conntrack_checksum",
+    "source": "dashboard/host_tuning_status.py CRITICAL",
+    "pattern": "^packets wrongly marked invalid, so downloads stall$"
+  },
+  {
+    "id": "sni_login_not_picked_up",
+    "source": "dashboard/services/health.py sni_router_login_problem()",
+    "pattern": "^sni-router hasn't picked up the login saved on the Settings page, so its stats page still uses the previous one\\. Restarting the sni-router container applies it\\.$"
+  },
+  {
+    "id": "sni_login_rejected_at_startup",
+    "source": "dashboard/services/health.py sni_router_login_problem()",
+    "pattern": "^HAProxy rejected the login last saved on the Settings page, so sni-router started with no stats-page login at all \\(see 'docker logs optigate-sni-router'\\)\\. Saving the admin password again writes a fresh copy\\.$"
+  },
+  {
+    "id": "sni_login_rejected",
+    "source": "dashboard/services/health.py sni_router_login_problem()",
+    "pattern": "^HAProxy rejected the login last saved on the Settings page, so its stats page keeps the previous one \\(see 'docker logs optigate-sni-router'\\)\\. Saving the admin password again writes a fresh copy\\.$"
+  },
+  {
+    "id": "event_throttled",
+    "source": "dashboard/device_performance.py check_once() (Events)",
+    "pattern": "^The CPU throttled itself for heat (?<count>\\d+) more time\\(s\\) \\(core (?<core>\\S+), package (?<package>\\S+) since boot\\)$"
+  },
+  {
+    "id": "event_tuning_drift",
+    "source": "dashboard/host_tuning_status.py check_once() (Events)",
+    "pattern": "^Host tuning drifted \\((?<count>\\d+) setting\\(s\\)\\): (?<details>.+)\\. Re-apply with: sudo systemctl restart optigate-nic-tuning\\.service$"
+  },
+  {
+    "id": "event_tuning_ok",
+    "source": "dashboard/host_tuning_status.py check_once() (Events)",
+    "pattern": "^Host tuning is back to the expected values$"
+  },
+  {
+    "id": "event_poller_stopped",
+    "source": "dashboard/diagnostic_poller_status.py check_once() (Events)",
+    "pattern": "^Diagnostic poller stopped: no heartbeat for (?<age>.+) \\(systemctl status optigate-diagnostic-poller on the host\\)$"
+  },
+  {
+    "id": "event_poller_running",
+    "source": "dashboard/diagnostic_poller_status.py check_once() (Events)",
+    "pattern": "^Diagnostic poller is running again$"
+  }
+]

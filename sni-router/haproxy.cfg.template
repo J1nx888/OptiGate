@@ -1,0 +1,200 @@
+# ==========================================================
+# GLOBAL
+# ==========================================================
+# Runtime admin socket -- used exclusively by controller/sni_router_sync.py
+# to push the live bump/splice domain list and the ECH-placeholder safety
+# list via HAProxy's runtime ACL API (show acl, prepare/add/commit acl), and to
+# pull `show info`/`show stat` for the dashboard's Health page. AF_UNIX,
+# not a loopback TCP socket: both `controller` and this service run
+# `network_mode: host`, but HAProxy's runtime API also grants unrelated
+# commands (disable server, etc.) that have no business being reachable
+# from every host-networked container on the box, only from the one
+# process that's actually supposed to drive this file -- same reasoning
+# controller/ipc_client.py already documents for using AF_UNIX with
+# arp-worker instead of a network socket.
+global
+    log stdout format raw local0
+    stats socket /run/sni-router/haproxy-admin.sock mode 600 level admin
+    stats timeout 30s
+
+defaults
+    mode tcp
+    log global
+    option tcplog
+    timeout connect 5s
+    timeout client 30s
+    timeout server 30s
+    # TLS sessions here are often long-lived (video streaming, persistent
+    # connections) -- a short server-side timeout would cut them off
+    # mid-stream. This is a long-tunnel budget, not a request/response one.
+    timeout tunnel 1h
+
+
+# ==========================================================
+# SNI-BASED ROUTING (the whole point of this service)
+# ==========================================================
+# nftables redirects a bump_v4 device's own tcp/443 traffic here (port
+# 3130 -- see phase3/nftables-manager/internal/nft/knftables_adapter.go's
+# baselineRules), exactly as it redirected straight to Squid before this
+# service existed. Every connection's TLS SNI is peeked here -- sent in
+# cleartext during the ClientHello, no decryption needed or performed --
+# and matched against the household's actually-configured domains before
+# deciding whether Squid ever needs to see this connection at all.
+frontend sni_router_in
+    # `transparent`: required for `set-dst`/`set-dst-port` below to
+    # actually recover a redirected connection's true pre-NAT destination
+    # via SO_ORIGINAL_DST -- confirmed live 2026-09-19 that without it,
+    # `dst`/`dst_port` just return this frontend's own bind address
+    # instead of the real one.
+    bind :3130 transparent
+
+    # Wait for a full TLS ClientHello before making any routing decision.
+    # A real browser's ClientHello (GREASE/ALPN/session tickets) can run
+    # 1-4KB; 5s is generous headroom, not a tight budget -- not yet
+    # independently confirmed against a real browser (only a Python TLS
+    # client so far, see the internal development log's Phase 0 writeup).
+    tcp-request inspect-delay 5s
+
+    # Recover this connection's true original destination up front. Both
+    # backends below read this now (see squid_backend's own comment for
+    # why it needs to as of the intercept-mode redesign, the internal development log
+    # 2026-09-21+).
+    tcp-request content set-dst dst
+    tcp-request content set-dst-port dst_port
+    # sess scope, not txn: sess is documented to live for the whole
+    # session/connection, which a log line written at session end needs.
+    tcp-request content set-var(sess.orig_dst) dst
+    tcp-request content set-var(sess.orig_dst_port) dst_port
+
+    # Domains actually configured mode='bump' or mode='splice' in the
+    # `domains` table -- controller/sni_router_sync.py keeps this ACL's
+    # backing file in sync every cycle via HAProxy's runtime ACL API
+    # (full reconcile: clear then re-add, never an incremental diff, so a
+    # partial failure self-heals next cycle rather than accumulating
+    # drift). Deliberately scoped to bump+splice, NOT bump-only:
+    # proxy/sni_helper.py's handle_splice() performs a real per-user/
+    # device authorization check for splice-mode domains at the SNI
+    # layer that must keep reaching Squid -- see the internal development log's design
+    # discussion for the full reasoning.
+    acl is_bump_or_splice_domain req.ssl_sni,lower -m reg -f /config/sni_router/bump_splice_domains.lst
+
+    # Known ECH placeholder SNI values (e.g. Cloudflare's own
+    # "cloudflare-ech.com", used identically across thousands of
+    # unrelated sites whenever ECH is active) -- an EXPLICIT match routed
+    # to Squid, never folded into the plain "no match" default. All
+    # three of this household's real bump domains (Crunchyroll,
+    # Asurascans, Webtoons) are already confirmed Cloudflare/ECH-fronted
+    # (the internal development log, 2026-09-11). If the DNS-side ECH-strip mechanism
+    # (controller/adguard_sync.py's build_ech_strip_rules()) ever
+    # regresses, this is what keeps that failure LOUD (blocked, same as
+    # today) instead of silently bypassing Squid entirely -- see
+    # the internal development log's ECH history, which has already broken production
+    # twice.
+    acl is_ech_placeholder req.ssl_sni,lower -m reg -f /config/sni_router/ech_placeholders.lst
+    tcp-request content set-var(sess.ech_hit) str(yes) if is_ech_placeholder
+    tcp-request content set-var(sess.ech_hit) str(no) if !is_ech_placeholder
+
+    # Snapshot the SNI into a sess-scope variable rather than referencing
+    # req.ssl_sni directly from log-format below: log lines are written
+    # at the end of the session, by which point the request buffer
+    # req.ssl_sni reads from is no longer guaranteed available in tcp
+    # mode -- confirmed live, HAProxy refuses to even start with
+    # "may not be reliably used here because it needs 'request buffer'
+    # which is not available here" if log-format reads it directly. A
+    # sess variable set here (while the buffer IS available) has no such
+    # lifetime problem.
+    tcp-request content set-var(sess.sni) req.ssl_sni,lower
+
+    # Logged for every connection regardless of outcome -- which backend
+    # it landed on, whether the ECH safety net specifically is what
+    # fired, the raw SNI, and the true original destination -- so a real
+    # placeholder-string change or any other surprise is auditable after
+    # the fact, not just when the currently-known cases fire. Reachable
+    # via `docker logs optigate-sni-router`, the same workflow already
+    # used for Squid's/AdGuard's own container logs.
+    log-format "sni_router sni=%[var(sess.sni)] backend=%b ech_safety_net=%[var(sess.ech_hit)] client=%ci:%cp orig_dst=%[var(sess.orig_dst)]:%[var(sess.orig_dst_port)]"
+
+    # This "accept" must be the LAST tcp-request content rule, not the
+    # first -- confirmed live that `accept` is a terminal action that
+    # stops ALL further tcp-request content evaluation the moment its
+    # condition matches. An earlier version of this file put it right
+    # after inspect-delay, before the set-dst/set-var lines above: those
+    # lines then never ran at all (verified via the runtime admin
+    # socket's own `show sess <id>`, which showed zero variables on a
+    # live session despite the ACLs below correctly matching), and
+    # direct_backend's dynamic destination was never actually populated
+    # either. The ACL-driven use_backend/default_backend choice below
+    # still worked throughout, because ACL conditions on a
+    # content-switching rule are evaluated independently at
+    # content-switching time, not dependent on any prior tcp-request
+    # content action having run.
+    tcp-request content accept if { req.ssl_hello_type 1 }
+
+    use_backend squid_backend if is_bump_or_splice_domain or is_ech_placeholder
+    default_backend direct_backend
+
+
+# ==========================================================
+# BACKEND: hand off to Squid for actual bump/splice enforcement
+# ==========================================================
+# Redesigned 2026-09-21+ (the internal development log) after Bug 3b: a fixed
+# `server squid 127.0.0.1:3140 ...` here made Squid's own client-side
+# code manufacture an internal "fake CONNECT" request addressed to
+# 127.0.0.1:3140 (its own literal accept address) for every intercepted
+# ssl-bump connection, since that really was the only destination this
+# backend ever gave it. Because that fake CONNECT's port (3140) never
+# matched `acl SSL_ports port 443`, Squid's own `deny CONNECT
+# !SSL_ports` safety rule denied the connection before `ssl_bump`'s
+# domain decision or `authz_check` ever ran -- and confirmed live that
+# "fixing" this by simply widening SSL_ports exposes a second, worse
+# bug: Squid then tries to fulfill the (still 127.0.0.1:3140-addressed)
+# fake CONNECT by connecting back to itself, looping and exhausting
+# file descriptors within seconds. Both are the same root cause: this
+# backend never told Squid the true destination.
+#
+# The fix: connect using the TRUE destination like direct_backend does
+# below (`0.0.0.0:0`, filled in per-connection by set-dst/set-dst-port
+# above), and let a dedicated `nft` rule in entrypoint.sh intercept
+# THIS specific outbound connection and redirect it locally to Squid's
+# `intercept`-mode https_port (see proxy/squid.conf.template) --
+# recovering the true destination there via `SO_ORIGINAL_DST`, the
+# same well-proven mechanism this project already used successfully for
+# years on the client-facing hop before `tproxy` was ever introduced
+# here. `intercept` is just as fully transparent to the household
+# device as `tproxy` was -- neither needs any device configuration;
+# the choice between them only affects how Squid recovers an
+# already-intercepted connection's true destination.
+#
+# `source 0.0.0.0 usesrc clientip` spoofs the real client's IP as this
+# outbound connection's own source, so Squid's %>a-based device-identity
+# resolution (common/device_identity.py) sees the real device --
+# confirmed live. It's also what lets entrypoint.sh's `nft` rule pick
+# out exactly these connections: a locally-generated packet from a
+# non-local source address can only come from a spoofing socket like
+# this one (direct_backend below doesn't spoof). Don't add a
+# `<addr>:<low>-<high>` port range here expecting to match on it --
+# confirmed live that HAProxy 2.6 ignores it together with
+# `usesrc clientip`.
+backend squid_backend
+    server squid 0.0.0.0:0 source 0.0.0.0 usesrc clientip
+
+
+# ==========================================================
+# BACKEND: direct passthrough for everything else
+# ==========================================================
+# Genuinely unconfigured domains and mode='trusted' rows never reach
+# Squid at all -- relayed raw (still fully encrypted end to end; HAProxy
+# never decrypts anything here, SNI is the only part of the handshake it
+# ever reads) straight to the connection's true original destination,
+# recovered above via set-dst/set-dst-port. This is what actually closes
+# the internal development log's "Needs a real fix later: bump_enabled routes a device's
+# ENTIRE HTTPS traffic through Squid" item -- this traffic never touches
+# Squid's own mandatory Host-header-forgery check at all, because it
+# never reaches Squid.
+#
+# "0.0.0.0:0" is deliberate, not a placeholder needing to be filled in --
+# it tells HAProxy this server's real address is supplied dynamically
+# per connection (by the frontend's own set-dst/set-dst-port above), not
+# a fixed one.
+backend direct_backend
+    server passthrough 0.0.0.0:0

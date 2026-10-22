@@ -1,0 +1,52 @@
+[Unit]
+Description=OptiGate IPv6 watch (reports anything announcing IPv6 on the LAN, which OptiGate does not filter)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# -I: isolated (ignores PYTHON* variables and the user site directory),
+# -B: writes no bytecode files.
+ExecStart=/usr/bin/python3 -I -B /usr/local/bin/optigate-ipv6-watch.py
+Restart=always
+RestartSec=5
+Nice=10
+
+# Least privilege (internal #34): the diagnostics account, holding only the
+# capability a raw ICMPv6 socket needs (to hear router advertisements and
+# send a router solicitation). It never changes the box's own IPv6 settings.
+User=optigate-diag
+Group=optigate-diag
+AmbientCapabilities=CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_RAW
+NoNewPrivileges=yes
+
+# /var/lib/optigate/diagnostics, shared with the diagnostic poller (same
+# account). 0755/0644 so the dashboard container can read the state file
+# through its read-only bind mount.
+StateDirectory=optigate/diagnostics
+StateDirectoryMode=0755
+UMask=0022
+
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

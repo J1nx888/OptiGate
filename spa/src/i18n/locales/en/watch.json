@@ -1,0 +1,133 @@
+{
+  "title": "Watch",
+  "hello": "Hi, {{name}}",
+  "kids_dashboard": "Back to the Kids Dashboard",
+  "loading": "Loading…",
+  "errors": {
+    "unreachable": "OptiGate can't be reached right now. Check the Wi-Fi and try again.",
+    "generic": "Something went wrong. Try again."
+  },
+  "origin": {
+    "wrong": "Videos only play when this page is opened at its home address:",
+    "open": "Open the Watch page"
+  },
+  "not_ready": {
+    "unknown": "OptiGate doesn't know this device yet. Ask a parent to set it up.",
+    "not_curated": "YouTube on this page isn't turned on for you. Ask a parent.",
+    "needs_bump": "This device needs OptiGate's filtering certificate before videos can play here. Ask a parent.",
+    "blocked_now": "YouTube isn't available right now. Try again later, or ask a parent.",
+    "blocked_by": {
+      "schedule": "YouTube isn't available right now because it is blocked by the {{name}} schedule. Try again later, or ask a parent.",
+      "category": "YouTube isn't available right now because the {{name}} category is blocked for you. Ask a parent.",
+      "domain": "YouTube isn't available right now because it is blocked by a rule a parent set. Ask a parent."
+    }
+  },
+  "search": {
+    "label": "Search",
+    "where": "Where to search",
+    "mine": "My videos",
+    "youtube": "Search YouTube",
+    "submit": "Search",
+    "left_one": "{{count}} YouTube search left today",
+    "left_other": "{{count}} YouTube searches left today",
+    "saved": "Saved results from the last {{days}} day(s): new YouTube searches are resting right now.",
+    "saved_daily_limit": "You've used today's YouTube searches, so these are saved results from the last {{days}} day(s).",
+    "no_results": "Nothing found.",
+    "back": "Back to my videos",
+    "today": "You searched for these today. Tap one to open it again; it doesn't use up a search.",
+    "searching": "Searching…"
+  },
+  "home": {
+    "channels": "My channels",
+    "recent": "All videos",
+    "shorts": "Shorts",
+    "approved": "Videos approved for you",
+    "empty": "Nothing to watch yet. Search for something and ask a parent!",
+    "syncing": "A channel was just added and OptiGate is still fetching its videos. Try again in a few minutes.",
+    "lists": "Video lists",
+    "tab": "{{title}} ({{count}})",
+    "favorites": "Favorites",
+    "history": "Watch History",
+    "live": "Live now"
+  },
+  "list": {
+    "more": "Show more",
+    "loading_more": "Loading more…",
+    "end": "That's all of them.",
+    "showing_one": "{{count}} video shown",
+    "showing_other": "{{count}} videos shown"
+  },
+  "channel": {
+    "back": "All channels",
+    "loading": "Loading {{title}}…",
+    "empty": "There are no videos here yet.",
+    "not_synced": "OptiGate is still fetching this channel's videos. Try again in a few minutes.",
+    "live": "Live and coming up"
+  },
+  "video": {
+    "watch": "Watch",
+    "ask": "Ask to watch",
+    "ask_channel": "Ask for this channel",
+    "asked": "Asked",
+    "approved": "You can watch this",
+    "duration": "{{minutes}}:{{seconds}}",
+    "posted": "Posted {{date}}",
+    "watched": "Watched",
+    "resume_at": "Carries on from {{time}}",
+    "live": "LIVE",
+    "upcoming": "Upcoming",
+    "starts": "Starts {{time}}",
+    "favorite_add": "Add {{title}} to favorites",
+    "favorite_remove": "Take {{title}} out of favorites"
+  },
+  "player": {
+    "close": "Close",
+    "failed": "This video can't play right now.",
+    "loading": "Loading the video…",
+    "description": "About this video",
+    "see_description": "Description ↓"
+  },
+  "requests": {
+    "title": "My requests",
+    "empty": "You haven't asked for anything yet.",
+    "status": {
+      "pending": "Waiting for a parent",
+      "approved": "Approved",
+      "declined": "Not now"
+    },
+    "note": "Note from a parent: {{note}}",
+    "jump_waiting_one": "My requests ({{count}} waiting)",
+    "jump_waiting_other": "My requests ({{count}} waiting)",
+    "cancel": "Cancel request",
+    "cancel_named": "Cancel the request for {{title}}",
+    "dismiss": "Dismiss",
+    "dismiss_named": "Dismiss {{title}}",
+    "dismiss_all": "Dismiss all answered"
+  },
+  "manage": {
+    "open": "Manage",
+    "done": "Done",
+    "hint": "Take a channel or video off your page if you don't want it any more. It only changes your page, and you can put it back. To hide one video inside a channel, open the channel and press Manage there.",
+    "remove": "Remove",
+    "nothing": "There's nothing on your page to remove.",
+    "removed": "Removed",
+    "removed_hint": "Only you can see this list.",
+    "kind": {
+      "channel": "Channel",
+      "video": "Video"
+    },
+    "put_back": "Put back",
+    "put_back_named": "Put back {{title}}",
+    "all_removed": "You removed everything from your page. Press Manage to put things back.",
+    "remove_named": "Remove {{title}}",
+    "hide": "Hide",
+    "hide_named": "Hide {{title}}",
+    "channel_hint": "Hide a video you don't want to see in this channel. It only changes your page. To put one back, press Manage on the home page."
+  },
+  "sort": {
+    "label": "Sort videos",
+    "best": "Best match",
+    "newest": "Newest first",
+    "oldest": "Oldest first"
+  }
+}

@@ -1,0 +1,18 @@
+# Dev-only: not installed in either container image (see dashboard/requirements.txt
+# for the actual runtime deps). Needed to run tests/ (pytest, no Docker required).
+pytest>=8.0
+# Runs the suite on every CPU (`pytest -n auto`), as CI does.
+pytest-xdist>=3.8
+
+# Windows dev machines (and some minimal Linux images) have no system tz
+# database -- see controller/requirements.txt's comment on this same
+# package. Needed here too so `pytest` exercising common/schedule_eval.py
+# works the same locally as it does in either container.
+tzdata>=2024.1
+
+# Tests parse YAML files (AdGuardHome.yaml fixtures, compose, systemd units).
+pyyaml>=6.0
+
+# Tests seal and open a backup's encrypted secrets (common/secret_envelope.py,
+# internal #176); see dashboard/requirements.txt for why this package.
+cryptography>=44.0

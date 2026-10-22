@@ -1,0 +1,20 @@
+node_modules/
+dist/
+coverage/
+playwright-report/
+test-results/
+blob-report/
+# Playwright's saved sign-in (a live session cookie for the e2e server)
+e2e/.auth/
+*.local
+*.tsbuildinfo
+
+# Yarn Berry without Zero-Installs: commit the lockfile and settings, not
+# the cache.
+.yarn/*
+!.yarn/patches
+!.yarn/plugins
+!.yarn/releases
+!.yarn/sdks
+!.yarn/versions
+.pnp.*

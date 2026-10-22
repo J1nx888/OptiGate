@@ -1,0 +1,106 @@
+{
+  "app": {
+    "name": "OptiGate"
+  },
+  "actions": {
+    "save": "Save",
+    "cancel": "Cancel",
+    "delete": "Delete",
+    "remove": "Remove",
+    "apply": "Apply",
+    "search": "Search",
+    "clear": "Clear",
+    "retry": "Retry",
+    "manage": "Manage",
+    "add": "Add",
+    "download": "Download",
+    "enable": "Enable",
+    "disable": "Disable",
+    "pause": "Pause",
+    "resume": "Resume"
+  },
+  "item_link": {
+    "title": "Opens on the service in a new tab. On a device behind OptiGate it is filtered like any other site."
+  },
+  "status": {
+    "loading": "Loading…",
+    "never": "Never",
+    "none": "—",
+    "search_tips": "All words must match. Use OR for either, \"quotes\" for a phrase, -word to leave out."
+  },
+  "confirm": {
+    "title": "Are you sure?",
+    "ok": "Continue",
+    "agree": "Agree"
+  },
+  "picker": {
+    "no_matches": "No matches."
+  },
+  "table": {
+    "select_all": "Select all",
+    "select_row": "Select row"
+  },
+  "bulk_actions": "Bulk actions",
+  "pagination": {
+    "per_page": "Show",
+    "range": "{{from}}–{{to}} of {{count}}"
+  },
+  "selection": {
+    "none": "Check rows below to act on several at once.",
+    "count_one": "{{count}} selected.",
+    "count_other": "{{count}} selected."
+  },
+  "mode": {
+    "splice": "splice",
+    "bump": "bump",
+    "trusted": "trusted"
+  },
+  "pattern": {
+    "regex": "regex",
+    "regex_title": "A regular expression, not a plain domain"
+  },
+  "access": {
+    "everyone": "Everyone",
+    "block_everyone": "Block for Everyone",
+    "users": "Users",
+    "groups": "Groups",
+    "devices": "Devices",
+    "search_users": "Search users…",
+    "search_groups": "Search groups…",
+    "search_devices": "Search devices…",
+    "no_users": "No users yet.",
+    "no_groups": "No groups yet.",
+    "no_devices": "No devices yet.",
+    "hint_allow": "Type to search, then pick a result to add it -- remove a tag to take it off.",
+    "hint_block": "Type to search, then pick a result to add it -- remove a tag to take it off. Blocked for Everyone always wins regardless of what's picked below."
+  },
+  "not_found": {
+    "title": "Page not found",
+    "body": "There's no page at this address in the new interface.",
+    "home": "Go to the Report"
+  },
+  "route_error": {
+    "title": "This page couldn't be shown",
+    "body": "Something went wrong while loading it. If the dashboard was just updated, reloading usually fixes this.",
+    "reload": "Reload"
+  },
+  "global_sites": {
+    "title": "Global sites (apply to everyone, {{count}})",
+    "aria": "Global sites",
+    "about": "Always included on top of whatever's assigned above -- shared infrastructure (fonts, auth providers, CDNs, etc.) rather than a per-person decision. This is why the Users/Groups list's \"assigned\" count is higher than what's shown above alone.",
+    "columns": {
+      "domain": "Domain",
+      "mode": "Mode",
+      "note": "Note"
+    },
+    "empty": "No global sites configured.",
+    "hint": "Manage the full list, including which are global, from the <a>Domains</a> page."
+  },
+  "file": {
+    "none": "No file chosen"
+  },
+  "details": {
+    "more": "More details",
+    "less": "Fewer details"
+  }
+}

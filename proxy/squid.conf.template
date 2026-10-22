@@ -1,0 +1,458 @@
+# ==========================================================
+# DNS RESOLVER
+# ==========================================================
+# Squid always independently re-resolves an intercepted CONNECT's SNI/Host
+# and compares it against the real destination IP the kernel captured at
+# redirect time (`host_verify_strict` does NOT govern this for CONNECT --
+# confirmed against Squid's own docs 2026-09-18: "suspicious intercepted
+# CONNECT requests are always responded to with an HTTP 409" regardless of
+# that setting). Left at Squid's default (this container's own
+# /etc/resolv.conf, i.e. systemd-resolved -> this LAN's router ->
+# whatever the ISP hands back), that re-resolution used a COMPLETELY
+# different DNS provider than what a bump-enabled device's own query
+# actually got (AdGuard's configured `upstream_dns`, Quad9's DoH resolver
+# -- see dashboard Settings / AdGuardHome.yaml). For an ordinary
+# single-server domain that never matters, but for anything geo-routed/
+# anycast (Google's own client services, ad/consent-platform CDNs, big
+# video CDNs) two different providers routinely hand back two different
+# edge IPs for the identical hostname -- triggering Squid's mandatory
+# forgery check on nearly every such domain. Confirmed live 2026-09-18:
+# `clients4.google.com`/`global.ketchcdn.com` hard-failing NONE_NONE/409
+# for a bump-enabled device while Quad9-vs-router-DNS was the only
+# asymmetry in play.
+#
+# Fix: point Squid's own resolution at the SAME provider AdGuard uses,
+# not merely "a" provider -- these are Quad9's own plain-DNS anycast
+# addresses (AdGuardHome.yaml's `bootstrap_dns`, the same IPs AdGuard
+# itself uses to bootstrap its DoH connection), reached from this same
+# box's own network vantage point. `dns_nameservers` only accepts a bare
+# IP (no port), which is why this points at Quad9 directly rather than at
+# AdGuard's own listener (5354, a non-standard port chosen to avoid
+# avahi-daemon's mDNS on 5353 -- see docker-compose.yml's own comment).
+dns_nameservers 9.9.9.10 149.112.112.10
+
+
+# ==========================================================
+# PORT / TLS
+# ==========================================================
+#
+# Intercept mode (the internal development log's "Squid: explicit-proxy-with-login ->
+# transparent intercept" section, locked 2026-08-30): nftables NAT-redirects
+# a bump_v4 device's own port 80 traffic straight to port 3129 below (see
+# phase3/nftables-manager/internal/nft/knftables_adapter.go's baselineRules)
+# -- no device ever configures a proxy address or port itself. Squid
+# recovers the real destination from the redirected socket via
+# SO_ORIGINAL_DST, which `intercept` requires.
+#
+# Port 443 is different as of the sni-router work (the internal development log, 2026-09-19+):
+# nftables still redirects bump_v4's tcp/443 to port 3130, but 3130 is now
+# owned by the `sni-router` service (HAProxy), not Squid -- see
+# sni-router/haproxy.cfg.template. HAProxy peeks the TLS SNI (no decryption)
+# and only ever forwards a connection here, to Squid's real https_port at
+# 127.0.0.1:3140 below, when the domain is actually configured mode='bump'
+# or mode='splice'; everything else (unconfigured domains, mode='trusted')
+# is relayed by HAProxy directly to the real internet destination, never
+# touching Squid at all. This is what stops Squid's own mandatory
+# Host-header-forgery check (see the HOST HEADER section below) from firing
+# on ordinary domains that were never going to be bumped or splice-checked
+# in the first place -- see the internal development log's "Needs a real fix later:
+# bump_enabled routes a device's ENTIRE HTTPS traffic through Squid"
+# section for the full history that led here.
+#
+# `intercept`, not `tproxy`, on the https_port below -- switched back
+# 2026-09-21+ (the internal development log, Bug 3b). `tproxy` was introduced here on
+# 2026-09-19 to work around a different, narrower problem: Squid 5.7
+# fatally rejects `require-proxy-header` on any https_port, and the one
+# port type that DOES accept it doesn't auto-peek a bare TLS ClientHello
+# with no CONNECT, so PROXY protocol was never viable here. But `tproxy`
+# brought its own, worse problem: it made Squid's own client-side code
+# build an internal "fake CONNECT" request addressed to THIS PORT'S OWN
+# literal bind address (since sni-router's old backend always connected
+# here directly, conveying no other destination) -- which incorrectly
+# tripped `acl SSL_ports port 443` (denying every real bump/splice
+# connection before its domain decision or authz_check ever ran) and,
+# if that specific check were ever loosened, made Squid try to fulfill the fake
+# CONNECT by connecting back to itself, leaking file descriptors.
+# Confirmed both live on the smoke-test VM before reverting.
+#
+# `intercept`'s own SO_ORIGINAL_DST-based destination recovery sidesteps
+# this entirely -- the same mechanism this project already used
+# successfully for years on the client-facing hop above, before `tproxy`
+# was ever introduced anywhere in this codebase. sni-router's own
+# entrypoint.sh now redirects its outbound relay to Squid via a plain
+# `nft` DNAT rule (matched by the relay's spoofed, non-local source
+# address -- see that script's own comment for why neither a mark nor a
+# source port range works for this) instead of Linux TPROXY, and
+# `%>a`-based device-identity resolution is unaffected
+# either way: client-IP spoofing (`usesrc clientip` on HAProxy's own
+# backend) is independent of which mode THIS port listens in, since a
+# plain NAT redirect never touches a packet's source address, only its
+# destination. Bound to 127.0.0.1 specifically -- this port is reachable
+# only from HAProxy's own backend hop on the same host, never directly
+# from the LAN.
+#
+# Neither `intercept` nor `tproxy` ever requires ANY device
+# configuration -- both are fully transparent, NAT-based mechanisms
+# invisible to every household device. The choice between them only
+# affects how Squid recovers an already-transparently-redirected
+# connection's true destination, nothing about the client-facing side
+# of this pipeline (unchanged by any of this).
+#
+# The CA certificate below is still the one manual step needed on a
+# bump-enabled device -- nothing else changes there.
+#
+# This replaces the old explicit-proxy http_port (see git history, not here)
+# that required each device to be manually pointed at Squid's address --
+# fundamentally incompatible with NAT-redirected traffic anyway, since
+# intercepted connections never send a CONNECT for HTTPS in the first place.
+
+# Loopback-only, deliberately NOT intercept: an intercept-only Squid (no
+# conventional forward-proxy http_port at all) has no "normal" address to
+# build its own internal URLs from (used for built-in icons, e.g. FTP
+# directory listings) -- it computes host:0 and FATALs at startup with
+# "mimeLoadIcon: cannot parse internal URL", before ever opening the real
+# intercept ports below. Confirmed live 2026-08-30, the first time this
+# config was ever booted against a real Squid binary. Nothing routes real
+# traffic here; it exists purely so that URL construction has somewhere
+# valid to point at.
+http_port 127.0.0.1:3128
+
+http_port 3129 intercept
+
+https_port 127.0.0.1:3140 intercept ssl-bump generate-host-certificates=on \
+dynamic_cert_mem_cache_size=4MB \
+cert=/config/ssl_cert/ca_cert.pem \
+key=/config/ssl_cert/ca_key.pem \
+tls-min-version=1.2 \
+tls-options=NO_TLSv1,NO_TLSv1_1
+
+sslcrtd_program /usr/lib/squid/security_file_certgen \
+-s /var/lib/squid/ssl_db \
+-M 4MB
+
+sslcrtd_children 5 startup=1 idle=1
+
+
+# ==========================================================
+# HOST HEADER / INTERCEPTED-DESTINATION VERIFICATION
+# ==========================================================
+# the internal development log finding #6 (2026-09-10 QUIC/Crunchyroll trace). With this
+# left at Squid's stricter behaviour, an intercepted connection whose
+# real destination IP is not in Squid's OWN fresh re-resolution of the
+# SNI/Host name is killed outright with `SECURITY ALERT: Host header
+# forgery detected` + NONE_NONE/409. That is exactly what a large,
+# multi-IP, short-TTL CDN looks like from here: the client connected to
+# whatever address its resolver handed out, Squid re-resolves a moment
+# later and gets a different rotation of the same pool. During the
+# 2026-09-10 window this filled `.30`'s cache.log for clients*.google.com,
+# encrypted-tbn0.gstatic.com, lh3.googleusercontent.com, and
+# Crunchyroll's own video CDN vod-*.crunchyrollcdn.com -- breaking normal
+# browsing and CR playback alike once all of a device's 443 was forced
+# through Squid.
+#
+# `off` makes Squid treat the intercepted TCP destination as
+# authoritative (log the discrepancy, carry on) instead of erroring --
+# the documented setting for an intercepting proxy. On its own that
+# would let a plain-HTTP request name an allowed site in Host while
+# connecting somewhere else (internal #68): authz_helper.py decides on the
+# Host. So authz_check also gets the real destination (%>la) and
+# common/destination_check.py denies plain HTTP whose Host doesn't
+# resolve to it -- asking AdGuard (the answer the device itself got)
+# when Quad9 misses, so a CDN's rotation doesn't cause the false blocks
+# this setting avoids.
+# HTTPS is covered by Squid checking the server certificate against
+# the SNI. Unrelated to the item-7 self-IP redirect carve-out
+# (nftables-manager) and to bump-mode domains (still fully decrypted).
+host_verify_strict off
+
+
+# ==========================================================
+# SSL BUMP STEPS
+# ==========================================================
+
+acl step1 at_step SslBump1
+acl step2 at_step SslBump2
+acl CONNECT method CONNECT
+acl SSL_ports port 443
+
+
+# ==========================================================
+# PER-DOMAIN MODE DECISIONS (checked via SNI, before decryption)
+# ==========================================================
+# Same script, three modes -- see proxy/sni_helper.py.
+#
+# The trailing %DATA on every external_acl_type line below is required, not
+# decorative: Squid always appends a %DATA field to the line it sends a
+# helper unless the FORMAT already includes one (squid.conf.documented,
+# external_acl_type). None of the `acl ... external ...` lines below pass a
+# static argument, so %DATA is always the literal string "-" -- but it is
+# still sent, making every line one field longer than its %macro count
+# suggests. Omitting it here previously meant every helper's field_count
+# was off by one, so every single request was rejected as a malformed line
+# and fell through to the terminate-all catch-all -- discovered against a
+# real Squid instance (see the internal development history).
+#
+# %LOGIN is gone from every FORMAT below (2026-08-30, intercept mode): an
+# intercepted connection has no CONNECT handshake for Squid to challenge
+# with a 407, so there is no per-request login to pass. %>a (the client's
+# source IP) is now the only identity signal, resolved on the Python side
+# via common/device_identity.py (source IP -> device_bindings ->
+# devices.user_id) -- the same identity data the DNS tier already relies on.
+
+external_acl_type sni_bump_check children-max=10 ttl=0 negative_ttl=0 \
+%>a %ssl::>sni %DATA \
+/usr/bin/python3 /opt/optigate/sni_helper.py bump
+
+external_acl_type sni_trusted_check children-max=10 ttl=0 negative_ttl=0 \
+%>a %ssl::>sni %DATA \
+/usr/bin/python3 /opt/optigate/sni_helper.py trusted
+
+external_acl_type sni_splice_check children-max=10 ttl=0 negative_ttl=0 \
+%>a %ssl::>sni %DATA \
+/usr/bin/python3 /opt/optigate/sni_helper.py splice
+
+external_acl_type sni_block_page_check children-max=10 ttl=0 negative_ttl=0 \
+%>a %ssl::>sni %DATA \
+/usr/bin/python3 /opt/optigate/sni_helper.py block_page
+
+acl sni_bump external sni_bump_check
+acl sni_trusted external sni_trusted_check
+acl sni_splice_allowed external sni_splice_check
+acl sni_show_block_page external sni_block_page_check
+
+
+# ==========================================================
+# HTTP-LAYER DECISION (only reached for bump-mode domains,
+# once decrypted -- domain assignment, paths, Crunchyroll shows)
+# ==========================================================
+
+# %>la/%>lp: the address and port the device really connected to --
+# authz_helper.py checks plain HTTP's Host names that address (internal #68).
+# %{Referer}>h: the decrypted request's Referer header ("-" when absent).
+# Squid 5.7 also takes the older %>{Referer} spelling, but logs a
+# "deprecated" warning for it at every start.
+# The YouTube Curated stage only lets an embedded player load when the
+# page embedding it is OptiGate's own Watch page (docs/design/
+# youtube-curated.md, "Referer gating"). Squid percent-encodes the value
+# like every other field; common/squid_helper.py decodes it.
+external_acl_type authz_check children-max=20 ttl=0 negative_ttl=0 \
+%>a %DST %PATH %>la %>lp %{Referer}>h %DATA \
+/usr/bin/python3 /opt/optigate/authz_helper.py
+
+acl authz_allowed external authz_check
+
+
+# ==========================================================
+# HTTP ACCESS RULES
+# ==========================================================
+
+http_access allow localhost
+
+# No per-request login to check anymore (see the PORT/TLS section above) --
+# identity is resolved from the client's source IP instead, inside
+# sni_helper.py/authz_helper.py themselves. Every device that reaches this
+# proxy at all is still ultimately gated by nftables' bump_v4 redirect,
+# which only ever applies to an already-authenticated, admin-opted-in
+# device (see the internal development log's "two independent axes" section) -- for port
+# 3129 (plain HTTP) that's a direct redirect; for port 3140 (HTTPS) the
+# same bump_v4-redirected traffic reaches here via sni-router's own
+# relay instead (see the PORT/TLS section above), but the underlying
+# device-eligibility gate is identical either way. There is deliberately
+# no `http_access deny !authenticated` equivalent left here.
+
+# This is an HTTPS filtering proxy: CONNECT is only ever needed to port 443.
+# Refusing everything else stops the proxy being used as a generic TCP tunnel
+# (SSH-over-CONNECT, SMTP, etc.).
+http_access deny CONNECT !SSL_ports
+
+# Allow the CONNECT tunnel and TLS peek/bump negotiation -- the actual
+# allow/deny decision happens in the ssl_bump rules below (splice/bump/
+# terminate) and, for bump-mode domains, in authz_allowed.
+#
+# step1/step2 MUST be qualified with CONNECT here, not left bare. Squid's
+# at_step state for a connection does not reset once ssl_bump reaches step2
+# -- the first decrypted HTTP request that follows a bump decision is *also*
+# evaluated with step2 still true. A bare `http_access allow step2` therefore
+# grants that real, decrypted request unconditional access via this rule,
+# before authz_allowed is ever reached -- completely bypassing per-domain,
+# per-path, and per-show enforcement for every bump-mode request (Crunchyroll
+# included). Confirmed against a real Squid instance: an unapproved show's
+# page loaded successfully with a bare `allow step2`, and was correctly
+# denied once qualified with CONNECT (see the internal development history). The
+# decrypted inner request's method is GET/POST/etc., never CONNECT, so
+# qualifying these rules with CONNECT confines them to the tunnel/negotiation
+# phase exactly as intended, leaving authz_allowed as the real gate.
+http_access allow CONNECT
+http_access allow CONNECT step1
+http_access allow CONNECT step2
+
+# Final decision for fully-decrypted (bump-mode) requests.
+http_access allow authz_allowed
+# A deny_info line for authz_allowed (pointing blocked bump-mode requests
+# at a friendly page) is appended here by entrypoint.sh if DASHBOARD_URL
+# is configured -- omitted entirely otherwise, since deny_info requires a
+# non-empty argument and envsubst can't conditionally drop a line.
+
+# Deliberately NOT flipped to `allow all`: this is the final deny for a
+# bump-enabled device's plain HTTP (which falls through to here directly,
+# no ssl_bump involved) and for any bump-mode HTTPS request authz_allowed
+# didn't approve. (HTTPS to an unconfigured domain no longer reaches Squid
+# at all: sni-router relays it directly, internal #84.)
+#
+# The line before it is what makes the deny_info redirect happen (GH
+# #209). Squid picks a deny_info page by the last ACL of the line that
+# DENIES; a refusal that fell through to `deny all` got Squid's own
+# "Access Denied" page and never the block page (seen on Squid 5.7 on the
+# smoke-test VM, 2026-10-10). The helper is asked a second time for a
+# refused request only (ttl=0); should it answer differently, `deny all`
+# still refuses.
+http_access deny !authz_allowed
+http_access deny all
+
+
+# ==========================================================
+# SSL BUMP DECISION CHAIN
+# ==========================================================
+# Order matters -- first match wins.
+
+ssl_bump peek step1
+
+# trusted: always splice, never checked (raw CDN traffic)
+ssl_bump splice step2 sni_trusted
+
+# bump: fully decrypt for path/show-level rules
+ssl_bump bump step2 sni_bump
+
+# splice (default mode): host-only check via SNI, no decryption
+ssl_bump splice step2 sni_splice_allowed
+
+# Everything else is already going to be denied -- an unconfigured domain,
+# or a splice-mode domain this user isn't permitted. If block_page_mode is
+# 'redirect' (chosen in Settings), bump it anyway so the HTTP-layer deny
+# (authz_helper.py) can serve a real page instead of a bare connection
+# failure -- this means the proxy briefly sees that one connection's
+# Host+Path before denying it, a deliberate tradeoff for a better
+# experience. If block_page_mode is 'terminate' (the default), this rule
+# always says no, and nothing here is ever decrypted.
+ssl_bump bump step2 sni_show_block_page
+
+# True catch-all: terminate rather than bump-and-deny, since there's
+# nothing to gain from decrypting traffic we're not going to explain either.
+#
+# Deliberately kept as `terminate`, NOT flipped to `splice`, despite
+# the internal development log's changes-needed checklist listing that flip as part of this
+# item. That checklist entry itself flagged the reason to look closer before
+# doing it: "whether sni_trusted_check/sni_splice_check/sni_block_page_check
+# still each pull their own weight once AdGuard is the domain-level gate
+# needs a closer look... not assumed here." Looking closer: flipping this
+# now, before the AdGuard hard-deny integration exists (a separate,
+# not-yet-started checklist item), would be a real regression, not a
+# no-op -- this exact line is what `block_page_mode = 'terminate'` (the
+# default) relies on to actually deny an unconfigured domain or a
+# splice-mode domain this user isn't assigned. sni_show_block_page's ERR
+# falls through to precisely this line; flipping it to splice would make
+# 'terminate' mode silently splice those domains through unfiltered instead
+# -- worse than doing nothing, since the setting would say one thing and do
+# another. Revisit together with the AdGuard item, once it's actually the
+# authoritative gate this comment would need it to be.
+ssl_bump terminate step2 all
+
+
+# ==========================================================
+# RESPONSE HEADER HYGIENE
+# ==========================================================
+# finding #2 (the internal development log, QUIC fallback UX): a bump_v4 device shows
+# Chrome's ERR_QUIC_PROTOCOL_ERROR on first navigation to an
+# h3-advertising origin, because nftables-manager drops udp/443 for
+# that device (correctly refusing QUIC) but Chrome still ATTEMPTS it.
+# controller/adguard_sync.py's build_ech_strip_rules() (item 17)
+# already withholds the DNS HTTPS/SVCB record's alpn="h3" hint for
+# every mode='bump' domain -- but confirmed live 2026-09-11 (the same
+# window that verified item 17 working) that this alone did NOT stop
+# the error: Chrome also learns "this origin speaks h3" from a real
+# `Alt-Svc: h3=...` HTTP response header, cached independently of DNS
+# for hours/days. Any real household device has almost certainly
+# already cached that header from browsing the origin unfiltered
+# before an interception window ever ran, so the DNS-side fix alone
+# can't retroactively un-cache it.
+#
+# This strips the header at its OTHER source: once a bump-mode
+# connection is fully decrypted, Squid parses it as an ordinary HTTP/1.1
+# response (ssl_bump restricts the upstream ALPN offer to http/1.1, so
+# there is no HTTP/2 response framing here to complicate this) and
+# reply_header_access can deny individual headers from ever reaching
+# the client.
+#
+# **CORRECTED 2026-09-11, same day, after a real production failure**:
+# the original version of this rule scoped itself with `acl bumped
+# ssl::bumped` -- confirmed live against the real production Squid 5.7
+# that `ssl::bumped` is NOT a valid Squid ACL type at all ("FATAL:
+# Invalid ACL type 'ssl::bumped'", crash-looping the proxy container
+# immediately on deploy; caught within seconds of the rollout, before
+# any household device was affected, since traffic isn't redirected
+# through Squid at all while the interception profile is off). No such
+# ACL type exists in real Squid, despite earlier research claiming
+# otherwise -- that claim was wrong and should have been verified
+# against a real Squid instance before shipping, not just trusted.
+#
+# Fixed by dropping the ACL entirely: `reply_header_access Alt-Svc deny
+# all` fires unconditionally, but this is still safe and still mostly
+# achieves the original scoping intent structurally, not because of an
+# ACL condition -- a spliced (raw TCP relay) connection is NEVER
+# HTTP-parsed by Squid at all, so an unscoped reply_header_access
+# cannot touch splice-mode traffic regardless. The one thing this
+# broader form ALSO catches that the (nonexistent) scoped version
+# wouldn't have: plain-HTTP intercepted responses (bump_v4's own plain
+# :80 traffic, which Squid does HTTP-parse) also get Alt-Svc stripped.
+# Harmless -- Alt-Svc over plain HTTP is rare and stripping it costs
+# nothing -- and was already flagged as the acceptable fallback shape
+# in this feature's own original design research, before the scoped
+# version was (incorrectly) chosen instead.
+#
+# **Still needs live verification**: Squid's header table only
+# recognizes a fixed set of header names specially; an unrecognized
+# name falls into its generic "Other" bucket, and denying "Other"
+# would be far too broad (it would strip every header Squid doesn't
+# specifically enumerate, not just Alt-Svc). `squid -k parse` only
+# checks this directive's syntax, not which bucket "Alt-Svc" actually
+# resolves to -- confirm with a real request against an h3-advertising
+# origin in the next interception window (or a disposable smoke-test
+# rig) that ONLY Alt-Svc is missing from the response and every other
+# header survives untouched.
+reply_header_access Alt-Svc deny all
+
+# Don't tell upstream sites about this network (internal #106): by default Squid
+# adds `X-Forwarded-For: <device LAN IP>` and `Via: 1.1 <host> (squid/x.y)`
+# to every request it forwards for a bumped (decrypted) site.
+forwarded_for delete
+via off
+
+# Together with item 17's DNS-side strip, this closes both channels a
+# FRESH browser profile (no prior unfiltered visit to the origin) could
+# ever learn h3 support through while behind this proxy. It cannot
+# retroactively clear a real device's pre-existing Alt-Svc cache from
+# before interception started -- that's a one-time-per-origin Chrome
+# quirk that self-heals on its own (Chrome marks h3 "broken" for an
+# origin after one failed attempt and stops retrying it), not something
+# any server-side config can un-cache.
+
+
+# ==========================================================
+# PERFORMANCE
+# ==========================================================
+
+# No disk cache is configured. Also refuse to hold responses in the memory
+# cache: on a bumped connection that would mean one user's decrypted content
+# could be served to another.
+cache deny all
+
+quick_abort_min -1 KB
+quick_abort_max 0 KB
+quick_abort_pct 95
+
+read_ahead_gap 1 MB
+
+client_persistent_connections on
+server_persistent_connections on
+
+persistent_request_timeout 60 seconds

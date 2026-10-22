@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#2f6fed" />
+    <!-- The embedded player must receive this page's origin as its Referer
+         (the proxy's embed check, and YouTube's own requirement). The server
+         also sends Referrer-Policy: origin (dashboard/watch_page.py). -->
+    <meta name="referrer" content="origin" />
+    <link rel="icon" href="/static/icons/favicon.ico" />
+    <title>OptiGate Watch</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <noscript>The Watch page needs JavaScript enabled.</noscript>
+    <script type="module" src="/src/watch/main.tsx"></script>
+  </body>
+</html>

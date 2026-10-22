@@ -1,0 +1,11 @@
+{
+  "title": "System events",
+  "hint": "Real failures and recoveries from this box's own background sync/discovery loops (AdGuard sync, category subscription fetch, active ARP scan, device discovery, the controller↔arp-worker heartbeat) -- somewhere to look besides <code>docker compose logs</code> when something's wrong. Deliberately NOT a firehose: a routine successful cycle is never logged here, only an actual failure (one row per occurrence, so consecutive timestamps show how long something's been broken), the specific moment it recovers, and a small number of genuinely rare, admin-relevant info events -- an admin's own manual action completing, or a brand-new device being seen for the very first time.",
+  "search": "Search events…",
+  "columns": { "when": "When", "source": "Source", "severity": "Severity", "message": "Message" },
+  "severity": { "error": "error", "info": "info", "recovery": "recovery" },
+  "empty": "No events recorded yet.",
+  "empty_hint": "Nothing has failed since this table existed, or the interception layer isn't running (see <health>Health</health>).",
+  "limit_one": "Showing the most recent {{count}} event.",
+  "limit_other": "Showing the most recent {{count}} events."
+}

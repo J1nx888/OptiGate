@@ -1,0 +1,46 @@
+[Unit]
+Description=OptiGate NIC RX-steering + interrupt-coalescing tuning
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/optigate-nic-tuning.sh
+# The script waits up to 2 minutes for a default route (internal #86).
+TimeoutStartSec=180
+RemainAfterExit=yes
+
+# Least privilege (internal #34). It has to change the kernel's settings --
+# net.* sysctls, the NIC's rps_cpus/rps_flow_cnt in /sys, the CPU
+# governor, and `ethtool -C/-K/--set-eee` -- so it stays root (those files
+# are root-owned), but with only CAP_NET_ADMIN, which the rps and ethtool
+# writes check for. No module loading: /etc/modules-load.d/
+# optigate-nf_conntrack.conf loads nf_conntrack at boot and setup.sh
+# loads it at install time.
+CapabilityBoundingSet=CAP_NET_ADMIN
+NoNewPrivileges=yes
+
+# Everything else read-only or hidden. NOT ProtectKernelTunables=: it
+# would make /proc/sys and /sys read-only, and writing them is this
+# unit's whole job. Checked with `systemd-analyze security`.
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

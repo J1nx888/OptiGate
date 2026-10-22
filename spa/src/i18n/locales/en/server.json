@@ -1,0 +1,765 @@
+{
+  "network": {
+    "unreachable": "The dashboard could not be reached."
+  },
+  "http": {
+    "unexpected": "Unexpected response from the dashboard.",
+    "404": "No such API endpoint.",
+    "405": "That method isn't allowed here.",
+    "413": "That upload is too large."
+  },
+  "client": {
+    "unexpected": "Something went wrong in this page. Reload and try again."
+  },
+  "server": {
+    "internal": "Something went wrong on the dashboard. Details are in the dashboard container's log."
+  },
+  "request": {
+    "json_required": "Send this request as JSON.",
+    "bad_json": "The request body isn't a JSON object.",
+    "too_large": "That upload is too large."
+  },
+  "validation": {
+    "required": "{{field}} is required.",
+    "invalid": "{{field}} isn't valid.",
+    "too_long": "{{field}} is too long.",
+    "out_of_range": "{{field}} is out of range.",
+    "too_many": "{{field}} has too many entries."
+  },
+  "auth": {
+    "required": "Sign in to continue.",
+    "invalid_credentials": "That username or password isn't right.",
+    "rate_limited": "Too many failed login attempts. Wait a minute and try again.",
+    "csrf": "This request is missing its security token. Reload the page and try again.",
+    "logout": {
+      "done": "Signed out."
+    }
+  },
+  "common": {
+    "stale_selection": "Something you selected was removed in the meantime (e.g. a device or category). Nothing was saved -- reload the page and try again.",
+    "no_selection": "Nothing selected."
+  },
+  "settings": {
+    "admin": {
+      "saved": "Saved.",
+      "username_required": "Admin username can't be empty.",
+      "username_invalid": "The admin username can't contain a colon or control characters.",
+      "save_password_again": "To use the new username on sni-router's stats page too, save your password again."
+    },
+    "sni": {
+      "applied": "sni-router's stats-page login was updated too.",
+      "pending": "sni-router's stats-page login should switch over within a few seconds; if it doesn't, the SNI routing card on the Health page says why.",
+      "rejected": "sni-router couldn't use the new stats-page login (HAProxy rejected the file), so that page keeps its previous login — see 'docker logs optigate-sni-router'. Nothing else is affected.",
+      "failed": "Could not update sni-router's own stats-page login automatically ({{detail}}) — that page (an optional escape hatch, not required for normal use) may keep accepting the previous credential until this is resolved."
+    },
+    "ca": {
+      "pick_both": "Pick both a certificate file and a private key file.",
+      "too_large": "That file is too large to be a certificate or key.",
+      "not_x509": "That doesn't look like a valid X.509 certificate.",
+      "not_ca": "This isn't a CA certificate (missing \"basicConstraints CA:TRUE\") — Squid can't mint per-site certificates from it.",
+      "no_cert_sign": "This certificate's key usage doesn't allow certificate signing (\"keyCertSign\") — Squid can't mint per-site certificates from it.",
+      "bad_key": "That doesn't look like a valid private key (or it's encrypted/password-protected — Squid needs an unencrypted key).",
+      "mismatch": "The certificate and private key don't match each other.",
+      "fields_required": "Org and Common Name can't be empty.",
+      "no_slash": "Org and Common Name can't contain \"/\".",
+      "generate_failed": "Certificate generation failed — see the dashboard container logs.",
+      "replaced": "CA certificate replaced. Restart the proxy container (docker compose restart proxy) for Squid to actually use it — unlike everything else in this dashboard, cert=/key= is only read at Squid startup, not live. Every device also needs the new certificate re-trusted; the old one no longer matches.",
+      "regenerated": "New CA certificate generated. Restart the proxy container (docker compose restart proxy) for Squid to actually use it — unlike everything else in this dashboard, cert=/key= is only read at Squid startup, not live. Every device also needs the new certificate re-trusted; the old one no longer matches."
+    },
+    "backup": {
+      "bad_kind": "Pick a full or a configuration-only backup.",
+      "passphrase_short": "Use a passphrase of at least {{count}} characters.",
+      "wrong_password": "That isn't the admin password."
+    },
+    "restore": {
+      "no_file": "Pick a backup file to restore.",
+      "preview_required": "Check what this restore will change first, then agree to it.",
+      "preview_changed": "What this restore would change is different now. Nothing was restored: check the list again.",
+      "too_large": "That backup file is too large.",
+      "not_zip": "That doesn't look like a valid backup file (not a zip archive).",
+      "missing_config": "That doesn't look like an OptiGate backup (missing config.json).",
+      "corrupt": "That backup's config.json is corrupted.",
+      "invalid": "{{detail}}",
+      "done": "Configuration restored.",
+      "ca_invalid": "CA certificate NOT restored ({{detail}}) — the rest of the configuration was.",
+      "ca_unchanged": "CA certificate unchanged (already matched what's currently installed).",
+      "ca_replaced": "Restart the proxy container (docker compose restart proxy) for Squid to actually use it — unlike everything else in this dashboard, cert=/key= is only read at Squid startup, not live. Every device also needs the new certificate re-trusted; the old one no longer matches.",
+      "login_changed": "The dashboard login is now the one saved in the backup.",
+      "passphrase_required": "This backup's secrets are encrypted. Enter the passphrase it was made with.",
+      "wrong_passphrase": "That passphrase doesn't open this backup (or the file was changed). Nothing was restored.",
+      "secrets_unreadable": "This backup's encrypted secrets can't be read ({{detail}}). Nothing was restored.",
+      "unprotected": "This backup held its passwords and the certificate's private key in plain text. Make a new backup now, then delete this file everywhere it was saved.",
+      "no_secrets": "This was a configuration-only backup: this install's certificate, AdGuard account and YouTube API key were left as they are.",
+      "youtube_key_missing": "YouTube is switched on but this install has no API key: enter it under Integrations > YouTube."
+    },
+    "adguard": {
+      "not_configured": "Set AdGuard's connection details below first.",
+      "unreachable": "Couldn't reach AdGuard: {{detail}}",
+      "refreshed": "Checked now — {{count}} list(s) had new content.",
+      "up_to_date": "Checked now — everything was already up to date.",
+      "rewrite_problem": "(optigate.home not active: {{problem}})",
+      "sync_failed": "Could not update AdGuard's own login automatically ({{detail}}) — AdGuard-dependent features (filter updates, SafeSearch, category blocking) may stop working until this is resolved.",
+      "sync_pending": "AdGuard will switch to its restored login by itself within about 10 seconds (it restarts briefly to apply it, so DNS pauses for a moment).",
+      "switched": "AdGuard's API now uses its own generated account ({{username}}); your admin password is no longer stored in plain text."
+    },
+    "filtering": {
+      "saved": "Saved. Blocked-site experience takes effect on the next new connection, no restart needed.",
+      "bad_mode": "Invalid blocked-site experience option."
+    },
+    "catalog": {
+      "saved": "Saved.",
+      "refreshed": "Checked now — catalog has {{count}} categories.",
+      "unreachable": "Couldn't reach the category catalog source: {{detail}}"
+    },
+    "network": {
+      "bad_network": "'{{token}}' isn't a network address like 192.168.1.0/24. Nothing was saved.",
+      "ipv6": "'{{token}}' is IPv6; only IPv4 networks are supported here. Nothing was saved.",
+      "bad_interval": "Interval must be a whole number of minutes, 1 or more.",
+      "saved": "Saved. Sweeping every {{count}} minute(s).",
+      "saved_no_lan": "Saved. LAN restriction disabled — access is now controlled only by each device's own rules.",
+      "saved_sweep_off": "Saved. Network discovery sweep is now off."
+    },
+    "sweep": {
+      "requested": "Requested — will run within about 30 seconds.",
+      "queued_not_running": "Queued, but the interception profile isn't running right now, so nothing will act on it yet — start it first (docker compose --profile interception up -d). This request will still run the moment it comes up."
+    },
+    "household": {
+      "bad_zone": "That doesn't look like a real time zone.",
+      "bad_prefix": "Invalid address — letters, numbers, and hyphens only (no dots; the .home suffix is fixed and can't be changed).",
+      "saved_live": "Saved and pushed to AdGuard — {{host}} is live now.",
+      "saved_renamed": "Saved and pushed to AdGuard — {{host}} is live now. Restart the proxy container so its block page uses the new address.",
+      "saved_pending": "Saved — {{host}} will take effect once you fix this: {{problem}}."
+    },
+    "stale": {
+      "saved": "Saved.",
+      "off": "Saved. Outdated-device cleanup is now off.",
+      "invalid": "Enter a whole number of days (1 or more).",
+      "no_threshold": "Set a threshold first.",
+      "nothing": "Nothing to clean up.",
+      "cleaned_one": "Removed {{count}} device.",
+      "cleaned_other": "Removed {{count}} devices."
+    }
+  },
+  "health": {
+    "dns_pinning": {
+      "unknown_mode": "Unknown mode.",
+      "on": "Report-only checking is on -- nothing is blocked. Findings appear on this page within about a minute.",
+      "off": "DNS-pinned connection checking is off."
+    },
+    "nic": {
+      "unavailable": "Can't reset -- no NIC currently detected to baseline.",
+      "reset": "NIC counters reset for {{interface}}."
+    }
+  },
+  "users": {
+    "not_found": "That user no longer exists.",
+    "add": {
+      "done": "Added user {{username}}.",
+      "duplicate": "Username {{username}} already exists.",
+      "invalid_username": "Username can only contain letters, numbers, _ . -",
+      "required": "Username and password are required."
+    },
+    "delete": {
+      "done": "User deleted."
+    },
+    "bulk_delete": {
+      "done_one": "Deleted {{count}} user.",
+      "done_other": "Deleted {{count}} users."
+    },
+    "bulk_pause": {
+      "done_one": "Paused {{count}} device.",
+      "done_other": "Paused {{count}} devices."
+    },
+    "bulk_resume": {
+      "done_one": "Resumed {{count}} device.",
+      "done_other": "Resumed {{count}} devices."
+    },
+    "pause": {
+      "done_one": "Paused the internet for {{count}} device.",
+      "done_other": "Paused the internet for {{count}} devices."
+    },
+    "resume": {
+      "done_one": "Resumed {{count}} device.",
+      "done_other": "Resumed {{count}} devices."
+    },
+    "password": {
+      "required": "Password is required.",
+      "done": "Password updated."
+    },
+    "cert_banner": {
+      "dismissed": "Dismissed -- find the CA certificate under Settings from now on."
+    }
+  },
+  "shows": {
+    "approve": {
+      "done": "Approved {{name}}."
+    },
+    "remove": {
+      "done": "Removed."
+    },
+    "not_on_record": "That show is no longer on record.",
+    "bad_url": "That doesn't look like a Crunchyroll series URL. Expected something like https://www.crunchyroll.com/series/GYE5K0XVR/ace-attorney"
+  },
+  "schedules": {
+    "not_found": "That schedule no longer exists.",
+    "windows": {
+      "no_day": "Pick at least one day for every time window.",
+      "no_time": "Every time window needs a start and end time.",
+      "none": "Add at least one time window.",
+      "over_limit": "A schedule can have at most {{max}} time windows."
+    },
+    "time_zone": {
+      "invalid": "That doesn't look like a real time zone."
+    },
+    "name": {
+      "required": "Name is required.",
+      "taken": "Another schedule is already called '{{name}}'."
+    },
+    "add": {
+      "done": "Added {{name}}.",
+      "duplicate": "'{{name}}' already exists."
+    },
+    "delete": {
+      "done": "Schedule removed."
+    },
+    "copy": {
+      "done": "Copied {{source}} to {{name}}, with the same times, blocks and people. Change what you need and save."
+    },
+    "bulk_delete": {
+      "done_one": "Deleted {{count}} schedule.",
+      "done_other": "Deleted {{count}} schedules."
+    },
+    "bulk_access": {
+      "done_one": "Access updated for {{count}} schedule.",
+      "done_other": "Access updated for {{count}} schedules.",
+      "skipped_too_large": " Skipped (they block a category too large for anyone but Everyone): {{names}}."
+    },
+    "categories": {
+      "too_large": "Too large to block on a schedule that isn't for Everyone, so they would not be blocked: {{names}}. Take them off this schedule, or set it for Everyone."
+    },
+    "update": {
+      "done": "Saved."
+    }
+  },
+  "overrides": {
+    "add": {
+      "done": "\"{{name}}\" forced active until {{expires_at}}."
+    },
+    "cancel": {
+      "done": "Override cancelled -- normal schedule resumed."
+    },
+    "already_running": "\"{{name}}\" is already running on its own right now -- pick a duration or an end time instead.",
+    "no_start_within_day": "\"{{name}}\" doesn't start on its own in the next 24 hours -- pick a duration or an end time instead.",
+    "bad_until_time": "Pick a valid end time.",
+    "bad_duration": "Pick a duration between 1 minute and 24 hours.",
+    "no_target": "Pick who this applies to.",
+    "not_assigned": "\"{{name}}\" isn't assigned to that kid/group/device yet -- assign it from the schedule's Manage page first."
+  },
+  "integrations": {
+    "crunchyroll": {
+      "no_users": "Pick at least one user to approve the show for.",
+      "users_gone": "None of those users exist anymore.",
+      "approved_one": "Approved {{name}} for {{count}} user.",
+      "approved_other": "Approved {{name}} for {{count}} users.",
+      "not_approved": "That show wasn't approved for anyone.",
+      "removed_all_one": "Removed the show from {{count}} user.",
+      "removed_all_other": "Removed the show from {{count}} users.",
+      "removed_from_user": "Removed."
+    },
+    "unwatched": {
+      "not_found": "That is no longer on the list.",
+      "kept": "Kept. If nobody has it in {{days}} days, it will be listed again."
+    },
+    "not_found": "There is no integration by that name to switch here.",
+    "disabled": "Turn on {{name}} integration first.",
+    "switch": {
+      "on": "{{name}} integration is on. Switch it on for the people it should manage.",
+      "off": "{{name}} integration is off. Approvals and settings are kept."
+    },
+    "person": {
+      "not_found": "That person no longer exists.",
+      "on": "{{name}} integration is on for {{who}}.",
+      "off": "{{name}} integration is off for {{who}}. It no longer restricts them."
+    }
+  },
+  "adguard": {
+    "apply": {
+      "soon": "Usually takes effect within about a minute.",
+      "not_running": "Won't take effect until interception is started (docker compose --profile interception up -d)."
+    }
+  },
+  "patterns": {
+    "required": "Pattern is required.",
+    "too_long": "Pattern too long (200 characters max).",
+    "looks_like_url": "That looks like a URL, not a domain -- paste just the hostname (e.g. example.com), no scheme or path.",
+    "bad_regex": "Not a valid regex: {{detail}}",
+    "regex_unsupported": "That regex uses a feature AdGuard's regex engine doesn't support (lookahead/lookbehind or a backreference).",
+    "bad_wildcard": "{{detail}}"
+  },
+  "groups": {
+    "not_found": "That group no longer exists.",
+    "name": {
+      "required": "Group name is required.",
+      "too_long": "Group name too long (100 characters max)."
+    },
+    "add": {
+      "done": "Added group {{name}}.",
+      "duplicate": "A group named '{{name}}' already exists."
+    },
+    "delete": {
+      "done": "Group removed."
+    },
+    "remove_device": {
+      "done": "Removed {{name}} from this group.",
+      "not_member": "That device isn't in this group anymore."
+    },
+    "bypass": {
+      "on": "Skip login turned on: devices in this group go online without logging in, and are still filtered.",
+      "off": "Skip login turned off: devices in this group need to log in again."
+    },
+    "ignored": {
+      "on": "Ignore mode enabled for this group.",
+      "off": "Ignore mode disabled for this group."
+    },
+    "pause": {
+      "done_one": "Paused the internet for {{count}} device.",
+      "done_other": "Paused the internet for {{count}} devices.",
+      "ignored": "This group is in Ignore mode -- pausing it would have no effect."
+    },
+    "resume": {
+      "done_one": "Resumed {{count}} device.",
+      "done_other": "Resumed {{count}} devices."
+    },
+    "add_devices": {
+      "done_one": "Added {{count}} device to {{group}}.",
+      "done_other": "Added {{count}} devices to {{group}}."
+    }
+  },
+  "devices": {
+    "not_found": "That device no longer exists.",
+    "mac": {
+      "invalid": "Enter a valid MAC address, e.g. aa:bb:cc:dd:ee:ff."
+    },
+    "add": {
+      "done": "Added {{mac}}.",
+      "duplicate": "{{mac}} is already tracked."
+    },
+    "import": {
+      "done_one": "Imported {{count}} device.",
+      "done_other": "Imported {{count}} devices.",
+      "no_file": "Choose a CSV file first.",
+      "not_text": "Couldn't read that file as text -- is it really a CSV?",
+      "empty": "That CSV had no rows.",
+      "too_large": "That CSV is too large (1 MB max).",
+      "duplicates": "Already known ({{names}}).",
+      "invalid": "No valid MAC address ({{names}})."
+    },
+    "bypass": {
+      "done": "Device will no longer be asked to log in."
+    },
+    "dismiss": {
+      "done": "Dismissed -- it'll reappear here on its own if it's active again."
+    },
+    "pause": {
+      "done": "Paused.",
+      "ignored": "This device is ignored (or in an Ignore-mode group), so pausing it would have no effect."
+    },
+    "resume": {
+      "done": "Resumed."
+    },
+    "spoof": {
+      "cleared": "Cleared the quarantine on {{ip}}; it takes effect within a few seconds.",
+      "not_found": "That address isn't quarantined any more."
+    },
+    "pause_all": {
+      "done_one": "Paused the internet for {{count}} device.",
+      "done_other": "Paused the internet for {{count}} devices.",
+      "exempt": "This device stays online so you can resume."
+    },
+    "resume_all": {
+      "done_one": "Resumed {{count}} device.",
+      "done_other": "Resumed {{count}} devices."
+    },
+    "update": {
+      "done": "Saved."
+    },
+    "delete": {
+      "done": "Device removed."
+    },
+    "bulk_group": {
+      "done_one": "Added {{count}} device to {{group}}.",
+      "done_other": "Added {{count}} devices to {{group}}.",
+      "no_group": "Pick a group first."
+    },
+    "bulk_ignore": {
+      "on_one": "Set {{count}} device to Ignore.",
+      "on_other": "Set {{count}} devices to Ignore.",
+      "off_one": "Removed Ignore from {{count}} device.",
+      "off_other": "Removed Ignore from {{count}} devices."
+    },
+    "bulk_pause": {
+      "done_one": "Paused {{count}} device.",
+      "done_other": "Paused {{count}} devices."
+    },
+    "bulk_resume": {
+      "done_one": "Resumed {{count}} device.",
+      "done_other": "Resumed {{count}} devices."
+    },
+    "bulk_delete": {
+      "done_one": "Deleted {{count}} device.",
+      "done_other": "Deleted {{count}} devices."
+    }
+  },
+  "domains": {
+    "not_found": "That domain no longer exists.",
+    "invalid_mode": "Invalid mode.",
+    "add": {
+      "done": "Added {{pattern}}.",
+      "duplicate": "'{{existing}}' already covers this domain -- no need to add it again.",
+      "already_configured": "'{{pattern}}' is already configured."
+    },
+    "delete": {
+      "done": "Domain removed.",
+      "crunchyroll_builtin": "The Crunchyroll domain is built into the show-approval feature and can't be deleted (edit its mode/paths from Manage instead).",
+      "protected": "This domain is required for Crunchyroll to work and can't be deleted -- see the Crunchyroll integration page."
+    },
+    "bulk_delete": {
+      "done_one": "Deleted {{count}} domain.",
+      "done_other": "Deleted {{count}} domains.",
+      "skipped_one": "Deleted {{count}} domain. Skipped {{skipped}} required for Crunchyroll to work (can't be deleted).",
+      "skipped_other": "Deleted {{count}} domains. Skipped {{skipped}} required for Crunchyroll to work (can't be deleted)."
+    },
+    "access": {
+      "done": "Access updated."
+    },
+    "bulk_access": {
+      "done_one": "Access updated for {{count}} domain.",
+      "done_other": "Access updated for {{count}} domains."
+    },
+    "approve_page": {
+      "done": "Approved {{host}}{{page}} for this user. Page rules belong to the site, so anyone else already allowed on {{host}} can open this page too.",
+      "no_user": "This shortcut approves a page for a specific person -- use it from that person's filtered Domains view (via the Users page's \"N assigned\" link).",
+      "bad_url": "That doesn't look like a valid URL.",
+      "wrong_mode": "{{host}} is already configured, but in {{mode}} mode -- a page-level rule needs bump mode. Switch it from Manage first, then try again."
+    },
+    "update": {
+      "done": "Saved."
+    },
+    "paths": {
+      "add": {
+        "done": "Path added."
+      },
+      "delete": {
+        "done": "Path removed."
+      },
+      "required": "A path or URL is required.",
+      "too_long": "That's too long (500 characters max).",
+      "not_bump": "Page rules only apply to bump-mode domains -- switch the mode first.",
+      "not_found": "That path no longer exists."
+    }
+  },
+  "allowlist": {
+    "not_found": "That entry no longer exists.",
+    "add": {
+      "done": "Added {{pattern}} to Global Always Allow.",
+      "done_in_group": "Added {{pattern}} to Global Always Allow (group “{{group}}”).",
+      "duplicate": "'{{existing}}' already covers this domain -- no need to add it again.",
+      "has_domain_row": "'{{existing}}' has its own entry on this page. Give people access there (its Applies to), not in Always Allow.",
+      "already_present": "'{{pattern}}' is already in Global Always Allow."
+    },
+    "delete": {
+      "done": "Removed {{pattern}} from Global Always Allow."
+    },
+    "update": {
+      "done": "Saved.",
+      "duplicate": "'{{existing}}' already covers this domain.",
+      "already_present": "'{{pattern}}' is already in Global Always Allow."
+    },
+    "access": {
+      "done": "Access updated.",
+      "in_group": "This domain is in a group -- change who it applies to on the group's page."
+    },
+    "group": {
+      "joined": "Now in {{name}}.",
+      "left": "Taken out of the group.",
+      "gone": "That entry or group no longer exists."
+    }
+  },
+  "allowlist_groups": {
+    "not_found": "That group no longer exists.",
+    "rename": {
+      "done": "Saved.",
+      "required": "A group needs a name.",
+      "taken": "There's already a group called {{name}}."
+    },
+    "access": {
+      "done_one": "Updated who this applies to, for all {{count}} domain.",
+      "done_other": "Updated who this applies to, for all {{count}} domains."
+    },
+    "delete": {
+      "done_one": "Removed the group {{name}} and its {{count}} domain from Global Always Allow.",
+      "done_other": "Removed the group {{name}} and its {{count}} domains from Global Always Allow."
+    }
+  },
+  "categories": {
+    "not_found": "That category no longer exists.",
+    "url": {
+      "invalid": "That doesn't look like a valid URL.",
+      "private": "That URL points at a private/internal address, which isn't allowed for a subscription URL -- it gets fetched automatically by a background job with no further checks."
+    },
+    "add": {
+      "required": "Name is required.",
+      "duplicate": "'{{name}}' already exists.",
+      "done": "Added {{name}}.",
+      "done_synced": "Added {{name}} and synced {{count}} domains.",
+      "sync_failed": "Added {{name}}, but the initial sync failed ({{detail}}) -- use \"Sync now\" on its own page to retry.",
+      "sync_empty": "Added {{name}}, but the initial sync found 0 recognizable domains -- this almost always means the URL isn't a supported format. Use \"Sync now\" on its own page after fixing it."
+    },
+    "delete": {
+      "done": "Category removed."
+    },
+    "bulk_delete": {
+      "done_one": "Deleted {{count}} category.",
+      "done_other": "Deleted {{count}} categories."
+    },
+    "access": {
+      "done": "Access updated.",
+      "too_large": "This category is too large to scope to specific people/devices -- it can only be blocked for Everyone."
+    },
+    "bulk_access": {
+      "done_one": "Access updated for {{count}} category.",
+      "done_other": "Access updated for {{count}} categories.",
+      "skipped_too_large": "Skipped (too large to scope to specific people/devices): {{names}}."
+    },
+    "bulk_sync": {
+      "done_one": "Synced {{count}} category, {{total}} domains total.",
+      "done_other": "Synced {{count}} categories, {{total}} domains total.",
+      "empty": "0 domains found (likely an unsupported URL format): {{names}}.",
+      "failed": "Failed: {{names}}.",
+      "manual_only": "Skipped (manual-only, no subscription set): {{names}}."
+    },
+    "sync_all": {
+      "done_one": "Synced {{count}} category, {{total}} domains total.",
+      "done_other": "Synced {{count}} categories, {{total}} domains total.",
+      "empty": "{{names}} came back with 0 domains -- likely means that URL isn't a supported format (see the hint on the category's own page), not that the list is empty."
+    },
+    "sync": {
+      "done": "Synced {{count}} domains.",
+      "failed": "Sync failed: {{detail}}",
+      "empty": "Fetched successfully but found 0 recognizable domains -- this almost always means the URL isn't a supported format (see the hint above), not that the list is genuinely empty."
+    },
+    "subscription": {
+      "no_change": "No change.",
+      "set": "Subscription URL updated -- click \"Sync now\" to fetch it.",
+      "cleared": "Subscription removed -- this category is manual-only now. Existing manually-added domains are untouched."
+    },
+    "schedules": {
+      "added": "{{name}} is now blocked while {{schedule}} is on.",
+      "already_in": "{{name}} is already in {{schedule}}.",
+      "removed": "{{name}} is no longer blocked by {{schedule}}.",
+      "not_in": "{{name}} isn't in {{schedule}}.",
+      "lockout_note": " {{schedule}} is a full lockout: it blocks all internet, so its categories have no effect.",
+      "too_large": "{{name}} is too large to block on a schedule that isn't for Everyone -- it would not be enforced. Use a schedule set for Everyone."
+    },
+    "domains": {
+      "not_found": "That domain no longer exists.",
+      "add": {
+        "done": "Domain added."
+      },
+      "bulk_add": {
+        "done_one": "Added {{count}} domain.",
+        "done_other": "Added {{count}} domains.",
+        "none_usable": "No usable domains found in the pasted text."
+      },
+      "delete": {
+        "done": "Domain removed."
+      }
+    }
+  },
+  "report": {
+    "approve": {
+      "not_found": "Couldn't find that log entry.",
+      "bad_scope": "Unknown approval scope.",
+      "unapprovable": "This block can't be approved: no grant would change it.",
+      "no_user": "This entry has no associated user.",
+      "no_device": "This entry has no associated device.",
+      "no_group": "This device isn't in a group.",
+      "show_needs_person": "Shows can only be approved for a specific kid or everyone, not a device or group.",
+      "domain_gone": "Couldn't find that domain anymore.",
+      "bump_site": "{{domain}} is a bump (decrypted) site, so it can't be allowed from here: that would skip its show and page approvals. To let this device use it, turn on SSL-Bump for the device on its Devices page, then approve individual shows or pages as they come up.",
+      "show_done": "Approved {{name}} for {{who}}.",
+      "show_done_everyone": "Approved {{name}} for everyone.",
+      "allowed": "Allowed {{domain}} for {{who}}.",
+      "allowed_everyone": "Allowed {{domain}} for everyone.",
+      "allowed_group": "Allowed {{domain}} for this group.",
+      "allowed_parent": "Allowed all of {{parent}} for {{who}}.",
+      "allowed_parent_everyone": "Allowed all of {{parent}} for everyone.",
+      "allowed_parent_group": "Allowed all of {{parent}} for this group.",
+      "in_group": "{{domain}} is in the group “{{group}}”, which decides who all of its domains apply to. To allow it, add them under Applies to below — that allows the whole group.",
+      "domain_done": "Approved {{domain}} for {{who}}.",
+      "domain_done_everyone": "Approved {{domain}} for everyone.",
+      "domain_done_group": "Approved {{domain}} for this group."
+    },
+    "dismiss": {
+      "done": "Dismissed."
+    }
+  },
+  "youtube": {
+    "lookup_failed": "Couldn't reach YouTube to look that up. Try again in a minute.",
+    "quota_exceeded": "Today's YouTube API quota is used up. Try again after midnight Pacific time.",
+    "api_key": {
+      "missing": "Add a YouTube API key first.",
+      "invalid": "That doesn't look like a YouTube API key (they start with AIza and are 39 characters).",
+      "rejected": "YouTube rejected that key ({{reason}}). Check that the YouTube Data API v3 is enabled for it.",
+      "saved": "API key saved and checked.",
+      "cannot_store": "The key can't be stored safely on this install right now, so it wasn't saved. The dashboard container's log says why.",
+      "saved_unchecked": "API key saved. YouTube couldn't be reached to check it; it's checked on first use.",
+      "cleared": "API key removed. Approved videos keep playing; approving, syncing and searching stop until a key is added."
+    },
+    "settings": {
+      "out_of_range": "Must be between {{min}} and {{max}}.",
+      "saved": "YouTube settings saved."
+    },
+    "search_limit": {
+      "out_of_range": "Must be between {{min}} and {{max}}."
+    },
+    "person": {
+      "not_found": "That person no longer exists.",
+      "saved": "Saved YouTube settings for {{name}}."
+    },
+    "access": {
+      "required": "Choose who this is approved for.",
+      "saved": "Saved who {{title}} is approved for."
+    },
+    "channel": {
+      "bad_input": "Paste a channel link, an @handle or a channel ID.",
+      "not_found": "YouTube has no channel at that address.",
+      "gone": "That's no longer approved.",
+      "approved": "Approved {{title}}. Its videos appear on the Watch page after the next sync, within a few minutes.",
+      "removed": "Removed {{title}}. Its videos stop playing right away.",
+      "shorts_on": "Shorts from {{title}} are on, for people who have Shorts included.",
+      "shorts_off": "Shorts from {{title}} are off.",
+      "bad_content": "Choose videos, Shorts or both.",
+      "content_shorts": "{{title}} now shows its Shorts only, to people who have Shorts included.",
+      "content_both": "{{title}} now shows its videos, and its Shorts to people who have Shorts included.",
+      "content_videos": "{{title}} now shows its regular videos only.",
+      "live_on": "Live streams from {{title}} are on. They appear on the Watch page after the next sync, within a few minutes.",
+      "live_off": "Live streams from {{title}} are off."
+    },
+    "video": {
+      "bad_input": "Paste a video link or a video ID.",
+      "not_found": "YouTube has no video at that address.",
+      "gone": "That's no longer approved.",
+      "approved": "Approved {{title}}.",
+      "not_embeddable": " Its owner doesn't allow it to play outside YouTube, so it won't play on the Watch page.",
+      "removed": "Removed {{title}}."
+    },
+    "approval": {
+      "still_everyone": " It was already approved for everyone, and still is.",
+      "kept": " Everyone who already had it approved keeps it."
+    },
+    "request": {
+      "not_found": "That request no longer exists.",
+      "already_decided": "That request was already answered.",
+      "declined": "Declined {{title}}.",
+      "no_channel": "This request has no channel to approve.",
+      "bad_action": "That isn't a way to answer this request."
+    },
+    "sync": {
+      "requested": "Sync requested. It runs within about five minutes."
+    },
+    "disabled": "Turn on YouTube integration first.",
+    "enable": {
+      "needs_key": "Add a YouTube API key first.",
+      "on": "YouTube integration is on. Switch it on for the people who should use it.",
+      "off": "YouTube integration is off. Nothing about YouTube is changed for anyone; approvals are kept."
+    },
+    "approvals": {
+      "bad_ids": "That isn't a list of approvals.",
+      "none_selected": "Nothing was selected to remove.",
+      "removed": "Removed {{channels}} channel(s) and {{videos}} video(s). They stop playing right away."
+    },
+    "unwatched": {
+      "not_found": "That is no longer on the list.",
+      "kept": "Kept. If nobody has it in {{days}} days, it will be listed again."
+    },
+    "search_bonus": {
+      "out_of_range": "Must be between {{min}} and {{max}}.",
+      "added": "{{name}} has {{extra}} more YouTube searches today ({{total}} extra in all). It ends when the day resets."
+    },
+    "blocked": {
+      "unblock_first": "{{title}} is on the block list (the video or its channel). Unblock it first.",
+      "channel_added": "Blocked {{title}}. Nothing from this channel can be played, searched for or asked for.",
+      "video_added": "Blocked {{title}}. It can't be played, searched for or asked for.",
+      "not_found": "That's no longer on the block list.",
+      "removed": "Unblocked {{title}}. It isn't approved for anyone; approve it if it should play."
+    }
+  },
+  "kids": {
+    "bad_request": "This request isn't allowed.",
+    "unknown_device": "OptiGate doesn't know this device yet.",
+    "check": {
+      "not_a_site": "That doesn't look like a site address.",
+      "too_many": "That's a lot of checks. Wait a minute and try again."
+    },
+    "ask": {
+      "not_found": "That can't be asked for anymore.",
+      "cannot": "That can't be asked for.",
+      "declined": "A parent already said no to this. You can ask again later.",
+      "limit": "You have {{count}} requests waiting. Wait for a parent to answer some first."
+    },
+    "approved": {
+      "not_found": "There is no such list.",
+      "not_yours": "That isn't on your list.",
+      "removed": "Removed from your list. You can put it back any time.",
+      "put_back": "It's back on your list."
+    }
+  },
+  "watch": {
+    "unknown_device": "OptiGate doesn't know this device yet.",
+    "not_curated": "YouTube on this page isn't turned on for {{name}}.",
+    "needs_bump": "This device needs OptiGate's filtering certificate before videos can play here.",
+    "bad_request": "This request isn't allowed.",
+    "channel": {
+      "not_approved": "That channel isn't approved for you."
+    },
+    "list": {
+      "unknown": "That list doesn't exist."
+    },
+    "search": {
+      "disabled": "YouTube search isn't turned on for you.",
+      "empty": "Type something to search for."
+    },
+    "request": {
+      "bad_kind": "That can't be requested.",
+      "unknown": "Search for it first, then ask.",
+      "already_approved": "You can already watch that.",
+      "already_pending": "You already asked for this. A parent will look at it.",
+      "limit_reached": "You have lots of requests waiting. Wait for a parent to answer some first.",
+      "sent": "Request sent. A parent will see it on the dashboard.",
+      "blocked": "A parent has blocked that, so it can't be asked for.",
+      "not_found": "That request isn't on your list any more.",
+      "already_answered": "A parent already answered that one.",
+      "cancelled": "Request cancelled.",
+      "still_waiting": "A parent hasn't answered that yet. Cancel it instead.",
+      "dismissed": "Removed from your list.",
+      "dismissed_all": "Answered requests removed from your list."
+    },
+    "event": {
+      "bad": "Unknown player event."
+    },
+    "blocked_now": "YouTube isn't available right now.",
+    "removed": {
+      "bad_kind": "That can't be removed.",
+      "not_yours": "That isn't on your Watch page.",
+      "done": "Removed from your Watch page. You can put it back any time.",
+      "restored": "It's back on your Watch page."
+    },
+    "video": {
+      "not_approved": "That video isn't approved for you."
+    },
+    "favorite": {
+      "no_person": "Favorites need a person on this device."
+    }
+  }
+}

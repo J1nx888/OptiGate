@@ -1,0 +1,199 @@
+{
+  "title": "OptiGate Kids Dashboard",
+  "hello": "Hi, {{name}}",
+  "errors": {
+    "unreachable": "The Kids Dashboard can't be reached right now. Try again in a moment."
+  },
+  "unknown": {
+    "title": "This device isn't set up yet",
+    "body": "OptiGate doesn't know this device. Show this page to a parent."
+  },
+  "device": {
+    "status": {
+      "filtered": "Filtered",
+      "not_filtered": "Not filtered",
+      "paused": "Paused",
+      "signing_in": "Waiting for sign-in"
+    }
+  },
+  "rules": {
+    "heading": "Right now",
+    "until": "until {{time}}",
+    "shifted": "A parent changed this for now.",
+    "paused": {
+      "title": "Paused by a parent",
+      "body": "The internet is off on this device until a parent turns it back on."
+    },
+    "not_filtered": {
+      "title": "This device isn't filtered",
+      "body": "No schedules apply to it."
+    },
+    "lockout": {
+      "body": "The internet is off."
+    },
+    "none": {
+      "title": "No schedule right now",
+      "body": "Your everyday rules apply."
+    },
+    "blocks_one": "{{list}} is blocked.",
+    "blocks_other": "{{list}} are blocked.",
+    "next": {
+      "schedules": "Next: {{names}} at {{time}}",
+      "lockout": "Next: {{names}} at {{time}}. The internet turns off.",
+      "none": "Next: this ends at {{time}}"
+    }
+  },
+  "tiles": {
+    "heading": "Your services",
+    "new": "{{count}} new",
+    "empty": "No services are turned on for you yet. A parent can turn them on.",
+    "type": {
+      "video": "Videos",
+      "streaming": "Shows",
+      "live": "Live streams",
+      "chat": "Chat",
+      "games": "Games",
+      "learning": "Learning"
+    },
+    "blocked": {
+      "schedule": "Blocked during {{name}}",
+      "category": "{{name}} is blocked",
+      "domain": "Not allowed right now",
+      "off": "Off right now"
+    },
+    "open": "Open {{name}}",
+    "open_site": "Open {{name}} (its own site)"
+  },
+  "troubleshooting": "Something not working?",
+  "nav": {
+    "label": "Kids Dashboard sections",
+    "home": "Home",
+    "news": "My Content",
+    "news_unseen": "My Content, something new",
+    "check": "Check",
+    "requests": "Requests",
+    "requests_waiting": "Requests ({{count}})"
+  },
+  "check": {
+    "title": "Is it blocked?",
+    "intro": "Type or paste a site address to see whether you can open it.",
+    "label": "Site address",
+    "placeholder": "example.com",
+    "submit": "Check",
+    "checking": "Checking",
+    "empty": "Enter a site address first.",
+    "not_enforced": "Filtering isn't running at the moment, so this may not be blocked right now.",
+    "allowed": {
+      "title": "{{host}} is allowed",
+      "body": "Nothing blocks it for you right now.",
+      "body_rules_only": "OptiGate's rules don't block it. A safety filter can still block some sites."
+    },
+    "unknown": {
+      "title": "We couldn't check {{host}}",
+      "body": "The safety filter didn't answer. Try again in a minute."
+    },
+    "not_filtered": {
+      "title": "Nothing is blocked on this device",
+      "body": "This device isn't filtered."
+    },
+    "watch_page": {
+      "title": "{{service}} is watched on the Watch page",
+      "body": "The {{service}} site and app are off for you. The videos a parent approved are on the Watch page.",
+      "open": "Open the Watch page"
+    },
+    "blocked": {
+      "title": "{{host}} is blocked",
+      "domain": "A parent hasn't allowed this site for you.",
+      "category": "{{name}} is blocked for you.",
+      "safety_filter": "A safety filter blocks this site. It can't be asked for.",
+      "paused": "A parent paused this device, so everything is off.",
+      "needs_certificate": "This site only opens on a device that has OptiGate's certificate. A parent can install it."
+    },
+    "blocked_now": {
+      "title": "{{host}} is blocked right now",
+      "schedule": "{{category}} is blocked during {{name}}.",
+      "lockout": "{{name}}: the internet is off.",
+      "until": "It ends at {{time}}."
+    }
+  },
+  "ask": {
+    "button": "Ask a parent",
+    "button_for": "Ask a parent for {{name}}",
+    "waiting": "Waiting for a parent",
+    "declined": "A parent said no. You can ask again later."
+  },
+  "recent": {
+    "title": "Recently blocked on this device",
+    "cause": {
+      "category": "{{name}} is blocked",
+      "domain": "Not allowed by a parent",
+      "show": "This show isn't approved",
+      "page": "This page isn't allowed",
+      "schedule": "Blocked during {{name}}"
+    }
+  },
+  "requests": {
+    "title": "My requests",
+    "empty": "You haven't asked for anything yet. On Check you can ask a parent for a blocked site.",
+    "state": {
+      "waiting": "Waiting for a parent",
+      "approved": "Approved",
+      "declined": "Not approved"
+    },
+    "youtube_one": "You have {{count}} YouTube request waiting.",
+    "youtube_other": "You have {{count}} YouTube requests waiting.",
+    "youtube_open": "See them on the Watch page"
+  },
+  "news": {
+    "screen_title": "My Content",
+    "title": "New",
+    "intro": "Things a parent just said yes to.",
+    "empty": "Nothing new yet. When a parent says yes to something for you, it shows up here.",
+    "clear": "Clear all",
+    "new": "New",
+    "note": "A parent wrote: \"{{note}}\"",
+    "item": {
+      "channel": "A parent said yes to: {{title}}",
+      "video": "A parent said yes to: {{title}}",
+      "show": "{{title}} is now available",
+      "other": "A parent said yes to: {{title}}"
+    }
+  },
+  "mine": {
+    "heading": "My Content",
+    "intro": "Everything a parent said yes to. Remove what you don't want any more. You can always put it back.",
+    "count": {
+      "channel_one": "{{count}} channel",
+      "channel_other": "{{count}} channels",
+      "video_one": "{{count}} video",
+      "video_other": "{{count}} videos",
+      "show_one": "{{count}} show",
+      "show_other": "{{count}} shows",
+      "other_one": "{{count}} item",
+      "other_other": "{{count}} items"
+    },
+    "kind": {
+      "channel": "Channels",
+      "video": "Videos",
+      "show": "Shows",
+      "other": "Others"
+    },
+    "note": {
+      "shorts": "Shorts",
+      "live": "Live streams"
+    },
+    "nothing": "Nothing yet",
+    "hidden": "Hidden",
+    "remove": "Remove",
+    "remove_label": "Remove {{title}} from your list",
+    "put_back": "Put back",
+    "put_back_label": "Put {{title}} back on your list",
+    "more": "Show more",
+    "change_failed": "That didn't work. Try again.",
+    "blocked_links": "You can't open these right now.",
+    "ask": {
+      "watch_page": "Want something else? Ask for it on the Watch page.",
+      "site": "Want something else? When it's blocked, ask a parent from Requests."
+    }
+  }
+}

@@ -1,0 +1,25 @@
+# Build context hygiene (spa/steps/08-build-deploy-ci.md). Every
+# root-context Dockerfile copies explicit paths; none needs these.
+# Security: .env (dashboard and AdGuard passwords) never reaches the
+# build daemon.
+.git
+.github
+.claude
+.env
+.pytest_cache
+**/__pycache__
+**/*.pyc
+.scratch_*
+docs
+tests
+
+# SPA: dependencies and outputs are rebuilt inside the image.
+**/node_modules
+spa/dist
+spa/coverage
+spa/playwright-report
+spa/test-results
+spa/blob-report
+spa/e2e/.auth
+spa/.yarn/cache
+spa/.yarn/install-state.gz

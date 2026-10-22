@@ -1,0 +1,116 @@
+{
+  "list": {
+    "title_one": "Users ({{count}})",
+    "title_other": "Users ({{count}})",
+    "aria": "Users"
+  },
+  "columns": {
+    "username": "Username",
+    "display_name": "Display name",
+    "sites": "Sites",
+    "shows": "Shows"
+  },
+  "sites_assigned_one": "{{count}} assigned",
+  "sites_assigned_other": "{{count}} assigned",
+  "shows_approved_one": "{{count}} approved",
+  "shows_approved_other": "{{count}} approved",
+  "download": "Download users",
+  "selection_hint": "Check users below to Enable/Disable/Delete several at once.",
+  "selected_one": "{{count}} user selected.",
+  "selected_other": "{{count}} users selected.",
+  "enable_disable_hint": "\"Enable\"/\"Disable\" pause or resume every checked user's own devices -- same as each kid's own Pause card on their Manage page, just for several kids at once.",
+  "search": "Search users…",
+  "empty": "No users yet.",
+  "confirm_delete_one": "Delete {{username}}? This removes their login, site access, and show approvals.",
+  "confirm_delete_many": "Delete every checked user? This removes their login, site access, and show approvals, and cannot be undone.",
+  "cert_banner": {
+    "title": "Setting up a new device or user?",
+    "body": "Each person needs their own login (below) -- it's what they type on the sign-in page a new device shows before it's allowed online. Devices using SSL-Bump also need the CA certificate trusted.",
+    "download": "Download CA certificate",
+    "dismiss": "Dismiss",
+    "dismiss_hint": "Dismissing moves this permanently to Settings -- it won't come back here."
+  },
+  "form": {
+    "username": "Username",
+    "username_placeholder": "username, e.g. kid1",
+    "display_name": "Display name",
+    "display_name_placeholder": "Display name, e.g. Alex",
+    "password": "Password",
+    "submit": "Add user",
+    "required": "Required",
+    "username_rule": "Letters, numbers, _ . - only",
+    "hint": "This username/password is what the person types on the sign-in page a new device shows before it's allowed online (not the dashboard login)."
+  },
+  "back_all": "All users",
+  "active": {
+    "title": "Active right now",
+    "none": "Nothing active right now -- no schedule currently applies to {{name}}.",
+    "hint": "Computed live from <a>Schedules</a> assigned to {{name}} (directly, or Everyone) -- reflects any active \"Shift mode now\" override, not just the clock."
+  },
+  "schedules": {
+    "gaps": "<strong>No schedule active {{spans}}</strong> -- only the household-wide categories apply to {{name}} then. Adjust a window or add a fallback schedule on the <a>Schedules</a> page."
+  },
+  "shift": {
+    "title": "Shift mode now",
+    "hint": "Force a schedule active for {{name}} right now, for a set amount of time or until a set time of day -- e.g. school let out early, so give Free Time now instead of waiting for School's window to end. Every other schedule normally targeting {{name}} is suppressed for the duration.",
+    "none": "No schedule is assigned to {{name}} yet, so there is nothing to shift to. Assign one to them (or to Everyone) on the <a>Schedules</a> page, and you can force it on from here."
+  },
+  "pause": {
+    "title": "Pause the internet",
+    "hint_one": "Pauses every device assigned to {{name}} at once ({{count}} device, {{paused}} currently paused) -- immediate and indefinite, until resumed. Manage an individual device's pause from the <a>Devices</a> page instead if you only want to pause one.",
+    "hint_other": "Pauses every device assigned to {{name}} at once ({{count}} devices, {{paused}} currently paused) -- immediate and indefinite, until resumed. Manage an individual device's pause from the <a>Devices</a> page instead if you only want to pause one.",
+    "paused_since": "<strong>{{name}} is paused</strong> since {{at}}, including any new device they log in until you resume.",
+    "button": "Pause {{name}}'s internet",
+    "confirm": "Pause the internet for all of {{name}}’s devices?",
+    "resume": "Resume",
+    "no_devices": "{{name}} has no devices assigned yet -- assign one from the <a>Devices</a> page to pause their internet from here."
+  },
+  "devices": {
+    "title": "Devices ({{count}})",
+    "aria": "Devices",
+    "columns": {
+      "mac": "MAC address",
+      "label": "Label",
+      "status": "Status"
+    },
+    "status": {
+      "ignored": "Ignored",
+      "paused": "Paused",
+      "active": "Active"
+    },
+    "empty": "No devices assigned.",
+    "hint": "Assign or reassign a device to {{name}} from its own row on the <a>Devices</a> page."
+  },
+  "sites": {
+    "title": "Assigned sites ({{count}})",
+    "aria": "Assigned sites",
+    "columns": {
+      "domain": "Domain",
+      "mode": "Mode"
+    },
+    "empty": "No per-user sites assigned (still gets global sites, see below).",
+    "hint": "Manage assignment from the <a>Domains</a> page -- pick the site there and check this user."
+  },
+  "shows": {
+    "title": "Approved Crunchyroll shows ({{count}})",
+    "aria": "Approved Crunchyroll shows",
+    "columns": {
+      "series_id": "Series ID",
+      "name": "Name"
+    },
+    "empty": "No shows approved yet.",
+    "confirm_remove": "Remove {{name}}?",
+    "picker": "Already approved for someone else…",
+    "picker_empty": "No other shows approved yet.",
+    "or": "— or —",
+    "url": "Paste a new Crunchyroll series URL",
+    "name": "Name (auto-filled, editable)",
+    "submit": "Approve show",
+    "hint": "Picking one already approved for someone else skips typing/re-resolving the URL -- if both a picked show and a URL are given, the picked one wins."
+  },
+  "password": {
+    "title": "Change password",
+    "label": "New password",
+    "submit": "Update password"
+  }
+}

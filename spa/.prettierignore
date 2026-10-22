@@ -1,0 +1,12 @@
+dist
+coverage
+playwright-report
+test-results
+blob-report
+.yarn
+yarn.lock
+# Kept exactly as the owner specified (npmMinimalAgeGate: "7d", double quotes).
+.yarnrc.yml
+# The migration plan itself is hand-formatted Markdown.
+*.md
+steps

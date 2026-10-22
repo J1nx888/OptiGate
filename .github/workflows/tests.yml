@@ -1,0 +1,159 @@
+name: Tests
+
+# Tier-1 (no-Docker) suite only -- see tests/README.md. Phase 2/3 (real
+# Squid, real Docker networking, a real device) are not covered here and
+# still need to be run manually against a real deployment.
+#
+# Every action is pinned to a full commit SHA (tag in the comment), so a
+# moved tag can't change what runs. Each SHA was a release at least 7 days
+# old when pinned (same rule as the SPA's package age gate); update them
+# deliberately (spa/steps/08-build-deploy-ci.md).
+#
+# Where the jobs run is the repository variable CI_RUNNER: a self-hosted
+# runner label (optigate-ci, .github/self-hosted-runner/start.sh) costs no
+# GitHub-hosted minutes; unset, they run on ubuntu-latest. Jobs for a
+# self-hosted runner wait in the queue until that machine is up.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# A newer push to the same branch replaces a run that is still waiting or
+# running, so a queue that built up while the runner was off costs one run.
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pytest:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements-dev.txt
+          pip install -r dashboard/requirements.txt
+
+      # One worker per CPU (pytest-xdist); every test has its own tmp_path,
+      # so order does not matter. The 15 slowest tests are listed at the end.
+      - name: Run pytest
+        run: pytest -v -n auto --durations=15
+
+  # The two Go services' unit tests (internal #125). Pure-logic and knftables-Fake
+  # tests only -- nothing here needs CAP_NET_ADMIN or a real network.
+  go:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    strategy:
+      matrix:
+        module: [phase3/arp-worker, phase3/nftables-manager]
+    defaults:
+      run:
+        working-directory: ${{ matrix.module }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: ${{ matrix.module }}/go.mod
+          cache-dependency-path: ${{ matrix.module }}/go.sum
+
+      - name: gofmt
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go test
+        run: go test ./...
+
+  # Syntax check for every shell script that runs in a container or on the
+  # host (internal #125) -- a typo in an entrypoint otherwise shows up only as a
+  # crash-looping container.
+  shell:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: sh -n
+        run: |
+          for f in setup.sh */entrypoint.sh nic-tuning/*.sh diagnostic-poller/*.sh .github/self-hosted-runner/*.sh; do
+            echo "checking $f"
+            bash -n "$f"
+          done
+
+  # SPA: lint, format, types, unit/component tests with coverage
+  # thresholds, production build (spa/steps/08-build-deploy-ci.md).
+  spa:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    defaults:
+      run:
+        working-directory: spa
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: spa/.nvmrc
+
+      - name: Corepack and Yarn (same setup as the dev machine, spa/steps/01)
+        run: |
+          npm config set min-release-age 7 --location=user
+          npm install -g corepack
+          corepack enable yarn
+          yarn -v
+
+      - name: Install (lockfile only; .yarnrc.yml applies the 7-day age gate)
+        run: yarn install --immutable
+
+      - run: yarn lint
+      - run: yarn format:check
+      - run: yarn typecheck
+      - run: yarn coverage
+      - run: yarn build
+
+  # End-to-end: the built SPA against the real Flask app, desktop and phone,
+  # with axe accessibility checks (spa/steps/07).
+  e2e:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    needs: spa
+    defaults:
+      run:
+        working-directory: spa
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+
+      - name: Python dependencies
+        working-directory: .
+        run: pip install -r dashboard/requirements.txt
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: spa/.nvmrc
+
+      - name: Corepack and Yarn
+        run: |
+          npm config set min-release-age 7 --location=user
+          npm install -g corepack
+          corepack enable yarn
+
+      - run: yarn install --immutable
+      - run: yarn playwright install --with-deps chromium
+      - run: yarn e2e
+
+      - name: Keep the report when something failed
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: playwright-report
+          path: spa/playwright-report
+          retention-days: 7

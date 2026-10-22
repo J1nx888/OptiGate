@@ -1,0 +1,53 @@
+[Unit]
+Description=OptiGate path probe (the box's own gateway/internet/TCP reachability, logged second by second when it goes wrong)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/optigate-path-probe.sh
+Restart=always
+RestartSec=5
+Nice=10
+
+# Least privilege (internal #34): the unprivileged optigate-diag account, with
+# the one capability `ping` needs. Unprivileged ICMP sockets would need
+# none, but whether a host allows them varies (net.ipv4.ping_group_range:
+# open on the production box, "1 0" -- off -- on the Ubuntu 24.04 test VM),
+# and widening it would change it for every user on the box. With
+# NoNewPrivileges ping's own file capability doesn't apply, so the
+# capability is granted here instead; the TCP checks need nothing.
+User=optigate-diag
+Group=optigate-diag
+AmbientCapabilities=CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_RAW
+NoNewPrivileges=yes
+
+# /var/log/optigate, created by systemd (same directory and owner as the
+# diagnostic poller's).
+LogsDirectory=optigate
+LogsDirectoryMode=0755
+UMask=0022
+
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

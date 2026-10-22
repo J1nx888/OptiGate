@@ -1,0 +1,60 @@
+[Unit]
+Description=OptiGate diagnostic poller (NIC, softnet and conntrack counters, logged on change)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/optigate-diagnostic-poller.sh
+# The whole point (internal #32): the ad-hoc version died silently and
+# stayed dead for 13 hours. The dashboard also watches its heartbeat.
+Restart=always
+RestartSec=5
+Nice=10
+
+# Least privilege (internal #34): its own unprivileged account
+# (optigate-diag.sysusers.conf), holding one capability. CAP_NET_ADMIN is
+# what `conntrack -S`/`conntrack -L` and `nft list table ip filter` need
+# to read the kernel's netlink state; everything else it reads (/proc,
+# /sys, `ethtool -k/-c/--show-eee`, `tc -s qdisc`) works unprivileged.
+User=optigate-diag
+Group=optigate-diag
+AmbientCapabilities=CAP_NET_ADMIN
+CapabilityBoundingSet=CAP_NET_ADMIN
+NoNewPrivileges=yes
+
+# /var/log/optigate and /var/lib/optigate/diagnostics, created by systemd
+# and owned by the account above. 0755 dirs (and 0644 files, UMask) so
+# the dashboard container (uid 13) can read the heartbeat and tuning
+# report through its read-only bind mount.
+LogsDirectory=optigate
+LogsDirectoryMode=0755
+StateDirectory=optigate/diagnostics
+StateDirectoryMode=0755
+UMask=0022
+
+# It only reads counters and settings: nothing writable outside the two
+# directories above, and no way to change the kernel's tunables, modules
+# or clock. Checked with `systemd-analyze security`.
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target
