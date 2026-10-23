@@ -12,7 +12,7 @@ let authHooks: AuthHooks = {
   onUnauthorized: () => undefined,
 };
 
-/** Called once by the auth store (spa/steps/04). */
+/** Called once by the auth store (the internal planning notes). */
 export function configureAuth(hooks: AuthHooks): void {
   authHooks = hooks;
 }

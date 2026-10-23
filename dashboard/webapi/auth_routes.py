@@ -1,5 +1,5 @@
 """POST /auth/login, GET /auth/session, POST /auth/logout
-(spa/steps/04-auth-sessions.md)."""
+(the internal planning notes)."""
 from __future__ import annotations
 
 import logging

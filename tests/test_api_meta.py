@@ -1,4 +1,4 @@
-"""GET /api/v1/meta and /lookups/* (spa/steps/03 and 06)."""
+"""GET /api/v1/meta and /lookups/* (the internal planning notes and 06)."""
 from __future__ import annotations
 
 import pytest

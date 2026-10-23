@@ -1,4 +1,4 @@
-"""The Report (spa/steps/18-page-report.md section 3)."""
+"""The Report (the internal planning notes section 3)."""
 from __future__ import annotations
 
 from flask import jsonify, request

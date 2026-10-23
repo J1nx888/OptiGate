@@ -38,7 +38,7 @@ import { useServerFieldErrors } from '@/hooks/useServerFieldErrors';
 
 import { CATEGORY_INVALIDATE, RICH } from './shared';
 
-/** Block lists and who they block (legacy /categories, spa/steps/15). */
+/** Block lists and who they block (legacy /categories, the internal planning notes). */
 export function CategoriesPage() {
   const list = useCategoriesQuery();
   return (

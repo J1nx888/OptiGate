@@ -42,7 +42,7 @@ The `spa/` project: the admin single-page app served at `/app/` and the kid-faci
 
 ## History: the classic interface
 
-The SPA replaced the classic Flask/Jinja admin pages area by area (internal #135), with both interfaces running side by side from step 09 and sharing one sign-in. Step 20 retired the classic one: 20a (2026-10-02) made the SPA the default, 20b (2026-10-08) redirected the classic pages, and 20c (2026-10-15) removed the classic code, its HTTP Basic sign-in, the `ui_default` switch, and the SPA's migration plumbing (`migration.ts`, `NotYetMigratedPage`, each nav item's `legacyPath`). `AppLink` is now a plain router link styled as an MUI link. The private planning notes are in `spa/steps/`, `spa/migration.md` and `spa/tracking.md`; the internal planning notes records the replacement for every classic test that was deleted.
+The SPA replaced the classic Flask/Jinja admin pages area by area (internal #135), with both interfaces running side by side from step 09 and sharing one sign-in. Step 20 retired the classic one: 20a (2026-10-02) made the SPA the default, 20b (2026-10-08) redirected the classic pages, and 20c (2026-10-15) removed the classic code, its HTTP Basic sign-in, the `ui_default` switch, and the SPA's migration plumbing (`migration.ts`, `NotYetMigratedPage`, each nav item's `legacyPath`). `AppLink` is now a plain router link styled as an MUI link. The internal planning notes record the replacement for every classic test that was deleted (the internal planning notes, the internal planning notes, the internal planning notes, the internal planning notes).
 
 ## Technology stack
 
@@ -126,7 +126,6 @@ CI (`.github/workflows/tests.yml`) runs the same steps: job `spa` (install `--im
 | `spa/e2e/` | Playwright specs (`*.spec.ts`), `global.setup.ts` (signs in once), `helpers.ts` (axe check, API seeding) |
 | `spa/design/brand/` | Source brand graphics (not bundled; `src/assets/optigate-mark.webp` is cut from them) |
 | the internal planning notes | Classic-test replacement audit |
-| `spa/steps/`, `spa/migration.md`, `spa/tracking.md` | Private planning notes (never published) |
 | `spa/src/main.tsx`, `App.tsx` | Admin entry: i18n + auth hooks, providers, `RouterProvider`, `Notifier`, `ConfirmDialog` |
 | `spa/src/router.tsx` | Every admin route, lazy page chunks, `RouteHandle` |
 | `spa/src/navigation.ts` | `NavKey` union and `NAV_ITEMS` (side navigation) |

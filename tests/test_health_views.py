@@ -1,6 +1,6 @@
 """Two of services/health.py's card views, tested directly: the sni-router
 stats-page login check and the DNS-pinned connections rows. Moved from the
-classic interface's test file (spa/steps/20c); the API tests cover the
+classic interface's test file (the internal planning notes); the API tests cover the
 Health page as a whole."""
 from __future__ import annotations
 

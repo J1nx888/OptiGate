@@ -1,5 +1,5 @@
-"""Settings API (spa/steps/09 creates it with the interface switch; step 19
-fills in the rest of the Settings page, spa/steps/19 section 3)."""
+"""Settings API (the internal planning notes creates it with the interface switch; step 19
+fills in the rest of the Settings page, the internal planning notes section 3)."""
 from __future__ import annotations
 
 from flask import Response, jsonify, request

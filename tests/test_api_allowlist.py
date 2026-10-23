@@ -1,5 +1,5 @@
 """The Global Always Allow API: entries and groups
-(spa/steps/14-page-domains.md section 4)."""
+(the internal planning notes section 4)."""
 from __future__ import annotations
 
 import time

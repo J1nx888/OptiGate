@@ -1,4 +1,4 @@
-# Build context hygiene (spa/steps/08-build-deploy-ci.md). Every
+# Build context hygiene (the internal planning notes). Every
 # root-context Dockerfile copies explicit paths; none needs these.
 # Security: .env (dashboard and AdGuard passwords) never reaches the
 # build daemon.

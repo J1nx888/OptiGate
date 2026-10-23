@@ -18,11 +18,11 @@ const TONE: Record<EventSeverity, StatusTone> = {
 };
 
 /** System events (legacy /events): the newest 200 operational failures,
- *  recoveries and rare info events, newest first (spa/steps/10). */
+ *  recoveries and rare info events, newest first (the internal planning notes). */
 export function EventsPage() {
   const { t } = useTranslation('events');
   // Event messages are often the Health page's warnings/findings: same
-  // lookup-table localisation (spa/steps/11 §5d).
+  // lookup-table localisation (the internal planning notes §5d).
   const { t: th } = useTranslation('health');
   const { t: tc } = useTranslation('common');
   const query = useEventsQuery();

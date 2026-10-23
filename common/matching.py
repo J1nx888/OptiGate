@@ -672,7 +672,7 @@ def find_categories_for_hostname(conn: sqlite3.Connection, hostname: str) -> lis
     # wildcard_to_pattern(), which leaves hyphens unescaped
     # (`my-site\.com`); re.escape() writes `my\-site\.com`. Both spellings
     # are plain literals, so look up both -- otherwise a hand-added
-    # hyphenated domain was invisible to this lookup (spa/steps/15).
+    # hyphenated domain was invisible to this lookup (the internal planning notes).
     candidates += [c.replace(r"\-", "-") for c in candidates if r"\-" in c]
     placeholders = ",".join("?" for _ in candidates)
     for row in conn.execute(

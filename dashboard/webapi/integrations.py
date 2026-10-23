@@ -1,6 +1,6 @@
 """Integrations API: the list of integrations and their state (internal #172),
 and Crunchyroll show approvals across users
-(spa/steps/13-page-integrations.md)."""
+(the internal planning notes)."""
 from __future__ import annotations
 
 from flask import jsonify

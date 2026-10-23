@@ -1,4 +1,4 @@
-"""The Domains page's "whose domains" filter (spa/steps/14 §2c; the Report
+"""The Domains page's "whose domains" filter (the internal planning notes §2c; the Report
 reuses the target encoding in step 18). Moved from dashboard.py's
 _parse_filter_target / _get_filtered_target."""
 from __future__ import annotations

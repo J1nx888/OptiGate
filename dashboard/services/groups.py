@@ -1,4 +1,4 @@
-"""Device groups: the group page and the group actions (spa/steps/17). Moved
+"""Device groups: the group page and the group actions (the internal planning notes). Moved
 from dashboard.py's group routes with the same checks and wording."""
 from __future__ import annotations
 

@@ -189,7 +189,7 @@ def conn(monkeypatch, tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# JSON API / SPA host fixtures (spa/steps/03-api-foundation.md)
+# JSON API / SPA host fixtures (the internal planning notes)
 # ---------------------------------------------------------------------------
 
 API_ADMIN_USER = "admin"
@@ -222,7 +222,7 @@ def api_client(api_app):
 class ApiSession:
     """A signed-in test client: keeps the session cookie (the Werkzeug test
     client has a cookie jar) and adds the CSRF header and a JSON body to
-    every write (spa/steps/04)."""
+    every write (the internal planning notes)."""
 
     def __init__(self, client, csrf_token: str):
         self.client = client

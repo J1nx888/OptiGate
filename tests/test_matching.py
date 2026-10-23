@@ -515,7 +515,7 @@ def test_find_categories_for_hostname_no_categories_at_all(conn):
 def test_find_categories_for_hostname_finds_a_typed_hyphenated_domain(conn):
     r"""The add form stores `casino-site\.example` (wildcard_to_pattern
     leaves hyphens alone); a pasted or synced row is re.escape()'d with
-    `\-`. Both must be found (spa/steps/15)."""
+    `\-`. Both must be found (the internal planning notes)."""
     typed = _add_category(conn, "Typed")
     synced = _add_category(conn, "Synced")
     _add_category_domain(conn, typed["id"], matching.wildcard_to_pattern("casino-site.example"))

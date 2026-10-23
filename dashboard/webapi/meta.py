@@ -58,7 +58,7 @@ def register(bp) -> None:
     @bp.get("/lookups/origin")
     def lookup_origin():
         """The page a detail page was opened from (?from=user:3), for the
-        SPA's "Back to ..." link; null when invalid or gone (spa/steps/06)."""
+        SPA's "Back to ..." link; null when invalid or gone (the internal planning notes)."""
         return jsonify(backlinks.resolve_origin(context.conn(), request.args.get("from")))
 
     @bp.get("/lookups/time-zones")

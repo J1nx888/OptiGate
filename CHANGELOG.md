@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.1 (2026-10-22)
+
+Documentation only; no change to how OptiGate works.
+
+- README: what the Report records and how stored secrets are protected,
+  stated precisely.
+- Code comments and docs no longer refer to internal notes by file paths
+  that aren't part of this repository.
+
 ## 1.0.0 (2026-10-22)
 
 The first public release.

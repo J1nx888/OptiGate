@@ -1,5 +1,5 @@
 """'Back to where you came from' (internal #133), shared by the classic back_link
-helper and the API's GET /lookups/origin (spa/steps/06).
+helper and the API's GET /lookups/origin (the internal planning notes).
 
 A link from one detail page into another carries `from=<kind>:<id>` (e.g. a
 user's device list links to /devices/7?from=user:3), and the destination's

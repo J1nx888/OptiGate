@@ -1,5 +1,5 @@
 """Server-side admin sessions for the dashboard's SPA login
-(spa/steps/04-auth-sessions.md).
+(the internal planning notes).
 
 The browser holds a random token in the HttpOnly `og_session` cookie; the
 admin_sessions table holds only its SHA-256, the session's CSRF token and

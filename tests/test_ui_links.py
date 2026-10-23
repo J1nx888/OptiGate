@@ -1,4 +1,4 @@
-"""Old classic URL -> admin app URL mapping (spa/steps/09 and 20)."""
+"""Old classic URL -> admin app URL mapping (the internal planning notes and 20)."""
 from __future__ import annotations
 
 import pytest

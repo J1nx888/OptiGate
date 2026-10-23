@@ -1,6 +1,6 @@
 import { isAxiosError } from 'axios';
 
-/** Shape of every error body the OptiGate API returns (spa/steps/03). */
+/** Shape of every error body the OptiGate API returns (the internal planning notes). */
 export interface ApiErrorBody {
   error: {
     code: string;

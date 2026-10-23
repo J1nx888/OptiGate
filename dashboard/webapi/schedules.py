@@ -1,4 +1,4 @@
-"""Schedules API (spa/steps/16-page-schedules.md). "Shift mode now" is
+"""Schedules API (the internal planning notes). "Shift mode now" is
 /schedule-overrides (webapi/overrides.py)."""
 from __future__ import annotations
 

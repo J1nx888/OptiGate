@@ -1,6 +1,6 @@
 """The dashboard's public, server-rendered routes: the kid-facing /blocked
 page and its Request approval button, /ca-cert and /sw.js. They stayed
-when the classic interface was removed (spa/steps/20c); these tests moved
+when the classic interface was removed (the internal planning notes); these tests moved
 here from the classic interface's test file with them."""
 from __future__ import annotations
 
@@ -57,7 +57,7 @@ def test_service_worker_is_revalidated_and_never_caches_navigations(api_client):
 
 def test_every_asset_the_service_worker_installs_exists(api_app, api_client):
     """cache.addAll() fails the worker's whole install on one 404, which
-    would leave every browser on the previous worker for good (spa/steps/20c
+    would leave every browser on the previous worker for good (the internal planning notes
     deleted two of the files it used to list)."""
     import re
     # A Windows checkout (core.autocrlf) serves sw.js with CRLF, and the

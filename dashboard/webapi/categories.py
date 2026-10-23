@@ -1,4 +1,4 @@
-"""Categories API (spa/steps/15-page-categories.md)."""
+"""Categories API (the internal planning notes)."""
 from __future__ import annotations
 
 from flask import Response, jsonify, request

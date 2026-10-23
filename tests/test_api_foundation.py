@@ -1,5 +1,5 @@
 """Contract tests for the API foundation and the SPA host
-(spa/steps/03-api-foundation.md)."""
+(the internal planning notes)."""
 from __future__ import annotations
 
 
@@ -86,7 +86,7 @@ def test_app_without_trailing_slash_redirects(api_client):
     assert resp.headers["Location"].endswith("/app/")
 
 
-# ---- spa/steps/20b: replacements for tests/test_dashboard.py's header and
+# ---- the internal planning notes: replacements for tests/test_dashboard.py's header and
 # Origin-check rows (the internal planning notes)
 
 def test_same_origin_and_origin_less_writes_pass_the_origin_check(api_client):

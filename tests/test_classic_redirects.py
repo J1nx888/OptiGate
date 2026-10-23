@@ -1,4 +1,4 @@
-"""Old classic-interface addresses redirect to the admin app (spa/steps/20).
+"""Old classic-interface addresses redirect to the admin app (the internal planning notes).
 
 The classic pages were removed in 20c; their addresses live on in
 bookmarks, browser history and an installed app's old start address, so

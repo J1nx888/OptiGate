@@ -23,6 +23,6 @@ export function useEventsQuery() {
   return useQuery({
     queryKey: eventKeys.list,
     queryFn: async () => (await api.get<EventsResponse>('/events')).data,
-    refetchInterval: 60_000, // deliberate change D10-1 (spa/steps/10 §8)
+    refetchInterval: 60_000, // deliberate change D10-1 (the internal planning notes §8)
   });
 }

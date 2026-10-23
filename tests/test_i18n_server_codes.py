@@ -1,6 +1,6 @@
 """Every message code the API can return has an entry in the SPA's
 English server.json, and every {{placeholder}} in it is a param the code
-sends (spa/steps/05-i18n-and-datetime.md)."""
+sends (the internal planning notes)."""
 from __future__ import annotations
 
 import ast
@@ -90,7 +90,7 @@ def test_server_translations_only_use_params_the_code_sends():
 
 
 def test_every_report_reason_has_an_english_label():
-    """The SPA translates access_log reasons itself (spa/steps/18 section 4);
+    """The SPA translates access_log reasons itself (the internal planning notes section 4);
     a reason added in services/report.py must be added to report.json too."""
     from services import report  # dashboard/ is on sys.path (conftest)
 

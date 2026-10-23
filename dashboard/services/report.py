@@ -1,5 +1,5 @@
 """The Report: filters, the activity query, and approving or dismissing a
-row (spa/steps/18-page-report.md section 2). Moved from dashboard.py's
+row (the internal planning notes section 2). Moved from dashboard.py's
 report(), approve_from_report() and dismiss_request() with the same order
 of checks and the same wording; the classic routes map the outcomes back to
 their old redirects."""

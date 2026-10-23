@@ -1,4 +1,4 @@
-"""Domains API (spa/steps/14-page-domains.md)."""
+"""Domains API (the internal planning notes)."""
 from __future__ import annotations
 
 from flask import Response, jsonify, request

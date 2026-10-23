@@ -2,7 +2,7 @@ import { createTheme } from '@mui/material/styles';
 
 // Same tokens as dashboard/static/css/app.css (light and dark), except the
 // light primary: app.css's #2f6fed is 4.17:1 on the #f3f5fa page background,
-// under WCAG AA's 4.5:1 for normal text (axe, spa/steps/07). #2563eb is the
+// under WCAG AA's 4.5:1 for normal text (axe, the internal planning notes). #2563eb is the
 // same hue, a shade deeper: 4.74:1 there, 5.17:1 for white text on it.
 export const theme = createTheme({
   // A data attribute (not only the media query) so Settings → Appearance

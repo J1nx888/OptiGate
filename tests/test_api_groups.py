@@ -1,4 +1,4 @@
-"""The device groups API (spa/steps/17-page-devices-groups.md section 4)."""
+"""The device groups API (the internal planning notes section 4)."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone

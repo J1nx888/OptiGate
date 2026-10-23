@@ -1,4 +1,4 @@
-"""GET /api/v1/events (spa/steps/10-page-events.md)."""
+"""GET /api/v1/events (the internal planning notes)."""
 from __future__ import annotations
 
 import db
@@ -53,6 +53,6 @@ def test_events_need_a_session(api_client):
 
 
 def test_the_classic_events_address_opens_the_new_page(signed_in):
-    """The classic page is gone (spa/steps/20c); its address redirects."""
+    """The classic page is gone (the internal planning notes); its address redirects."""
     resp = signed_in.get("/events")
     assert resp.status_code == 302 and resp.headers["Location"] == "/app/events"

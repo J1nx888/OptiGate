@@ -43,7 +43,7 @@ import { AssignmentPicker } from './AssignmentPicker';
 import { DEVICE_INVALIDATE, RICH } from './shared';
 import { deviceStatus } from './status';
 
-/** Who gets filtered at all (legacy /devices, spa/steps/17). */
+/** Who gets filtered at all (legacy /devices, the internal planning notes). */
 export function DevicesPage() {
   const params = useListParams();
   const list = useDevicesQuery({ q: params.q, page: params.page, per_page: params.perPage });

@@ -826,7 +826,7 @@ def _purge_offlan_discovery_junk(conn: sqlite3.Connection) -> int:
             removed += 1
     if removed:
         conn.commit()
-        log.info("purged %d off-LAN discovery-junk device row(s) (RoadMap finding #3)", removed)
+        log.info("purged %d off-LAN discovery-junk device row(s) (the internal development log finding #3)", removed)
     return removed
 
 

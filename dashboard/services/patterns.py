@@ -1,5 +1,5 @@
 """Domain patterns: how a typed domain, a pasted URL or a stored regex is
-parsed, compared and shown (spa/steps/12 §2c, 14 §2b). The parsing rules
+parsed, compared and shown (the internal planning notes §2c, 14 §2b). The parsing rules
 moved here verbatim from dashboard.py, which keeps the old names as
 aliases; every domain form (Domains, Always Allow, Categories) uses them so
 they can't diverge."""

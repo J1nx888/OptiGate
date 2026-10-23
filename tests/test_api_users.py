@@ -1,4 +1,4 @@
-"""The Users API (spa/steps/12-page-users.md section 4)."""
+"""The Users API (the internal planning notes section 4)."""
 from __future__ import annotations
 
 import re

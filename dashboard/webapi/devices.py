@@ -1,4 +1,4 @@
-"""Devices API (spa/steps/17-page-devices-groups.md)."""
+"""Devices API (the internal planning notes)."""
 from __future__ import annotations
 
 import ipaddress

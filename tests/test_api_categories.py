@@ -1,4 +1,4 @@
-"""The Categories API (spa/steps/15-page-categories.md section 4)."""
+"""The Categories API (the internal planning notes section 4)."""
 from __future__ import annotations
 
 import json

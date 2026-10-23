@@ -40,7 +40,7 @@ the G1 decision on 2026-09-02).
 
 See the internal design notes
 for the design this implements, and
-`../../the internal development log` for how Milestone 2 fits the
+the internal development log for how Milestone 2 fits the
 overall plan.
 
 ## Layout

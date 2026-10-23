@@ -1,4 +1,4 @@
-"""GET /api/v1/health and its two actions (spa/steps/11-page-health.md)."""
+"""GET /api/v1/health and its two actions (the internal planning notes)."""
 from __future__ import annotations
 
 import json

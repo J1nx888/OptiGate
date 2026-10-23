@@ -1,6 +1,6 @@
 """dashboard/Dockerfile must copy every local module dashboard.py (and
 the webapi/services packages) import. Regression guard for the flat /app
-layout (spa/steps/03-api-foundation.md)."""
+layout (the internal planning notes)."""
 from __future__ import annotations
 
 import ast
@@ -49,7 +49,7 @@ def test_services_and_webapi_packages_are_copied_into_the_image():
         assert f"COPY dashboard/{package} /app/{package}" in DOCKERFILE
 
 
-# ---- SPA build stage (spa/steps/08-build-deploy-ci.md) ----
+# ---- SPA build stage (the internal planning notes) ----
 
 def test_the_spa_build_is_copied_into_the_runtime_image():
     assert "COPY --from=spa-build /spa/dist /app/spa_dist" in DOCKERFILE

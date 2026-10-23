@@ -31,7 +31,7 @@ export interface WidenOffer {
 }
 
 /** Approve from the Report. The server answers with one of four outcomes
- *  (spa/steps/18 section 2c) instead of the classic page's four different
+ *  (the internal planning notes section 2c) instead of the classic page's four different
  *  redirects; only "approved" and "in_allowlist_group" carry a notice. */
 export function useApprove() {
   const navigate = useNavigate();

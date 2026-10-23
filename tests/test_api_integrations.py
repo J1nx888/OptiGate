@@ -1,4 +1,4 @@
-"""The Crunchyroll integration API (spa/steps/13-page-integrations.md)."""
+"""The Crunchyroll integration API (the internal planning notes)."""
 from __future__ import annotations
 
 import db

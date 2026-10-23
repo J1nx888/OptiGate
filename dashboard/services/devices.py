@@ -1,4 +1,4 @@
-"""The Devices page: who gets filtered at all (spa/steps/17). Moved from
+"""The Devices page: who gets filtered at all (the internal planning notes). Moved from
 dashboard.py's device routes with the same checks, order and wording;
 dashboard.py keeps the old names as aliases. Several rules here were written
 after real lock-outs -- keep every one.

@@ -240,7 +240,7 @@ EXCLUDED_SETTINGS = {
     "yt_live_checked_at": "status, not configuration",
     "yt_live_check_requested_at": "a one-off request from the Watch page",
     # Was configuration (internal #135) until the classic interface was retired
-    # (spa/steps/20c). Nothing reads it now; an older backup that carries it
+    # (the internal planning notes). Nothing reads it now; an older backup that carries it
     # still restores, because restore only writes allowlisted keys.
     "ui_default": "retired classic/new interface switch",
 }

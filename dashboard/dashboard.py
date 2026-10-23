@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Web dashboard for OptiGate (formerly "parental proxy v2").
 
-Since spa/steps/20c this module is only the host: the admin interface is
+Since the internal planning notes this module is only the host: the admin interface is
 the single-page app in spa/ (served at /app/ by spa_host.py) and the JSON
 API it calls (webapi/, /api/v1), with the rules in services/. What lives
 here: the app and its security headers, the Origin check, the public
@@ -70,7 +70,7 @@ app = Flask(__name__)
 # Global backstop against a huge request body. The largest legitimate
 # upload is a backup zip, capped at services/settings.BACKUP_UPLOAD_MAX_BYTES
 # (50 MB) by the restore itself; this only stops something far larger from
-# ever being buffered (spa/steps/03).
+# ever being buffered (the internal planning notes).
 app.config["MAX_CONTENT_LENGTH"] = 64 * 1024 * 1024
 
 # First, ahead of every other check: nothing but the kids' paths answers
@@ -409,7 +409,7 @@ def request_approval():
 
 
 def classic_page_moved(**_ids):
-    """An old classic-interface page (removed in spa/steps/20c): its
+    """An old classic-interface page (removed in the internal planning notes): its
     address answers with a redirect to the same page in the admin app, so
     bookmarks, history and an installed app's old start address keep
     working. The target comes from ui_links' fixed route table and
@@ -429,11 +429,11 @@ for _rule in (*ui_links.CLASSIC_PAGE_RULES, "/logout"):
 
 
 def _current_admin_session():
-    """The SPA session for this request's cookie, or None (spa/steps/04)."""
+    """The SPA session for this request's cookie, or None (the internal planning notes)."""
     return admin_sessions.lookup(api_context.conn(), request.cookies.get(admin_sessions.COOKIE_NAME))
 
 
-# JSON API + SPA host (spa/steps/03). Deps gives the API what only this
+# JSON API + SPA host (the internal planning notes). Deps gives the API what only this
 # module owns; lambdas read module globals at call time so monkeypatched
 # values (tests) are honoured.
 app.extensions["optigate"] = api_context.Deps(

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""YouTube catalogue sync for the Curated stage (docs/design/
+"""YouTube catalogue sync for the Curated stage (the internal design notes
 youtube-curated.md, "Catalogue sync").
 
 Keeps yt_videos current for every approved channel, refreshes stored

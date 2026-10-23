@@ -7,7 +7,7 @@ name: Tests
 # Every action is pinned to a full commit SHA (tag in the comment), so a
 # moved tag can't change what runs. Each SHA was a release at least 7 days
 # old when pinned (same rule as the SPA's package age gate); update them
-# deliberately (spa/steps/08-build-deploy-ci.md).
+# deliberately (the internal planning notes).
 #
 # Where the jobs run is the repository variable CI_RUNNER: a self-hosted
 # runner label (optigate-ci, .github/self-hosted-runner/start.sh) costs no
@@ -88,7 +88,7 @@ jobs:
           done
 
   # SPA: lint, format, types, unit/component tests with coverage
-  # thresholds, production build (spa/steps/08-build-deploy-ci.md).
+  # thresholds, production build (the internal planning notes).
   spa:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     defaults:
@@ -101,7 +101,7 @@ jobs:
         with:
           node-version-file: spa/.nvmrc
 
-      - name: Corepack and Yarn (same setup as the dev machine, spa/steps/01)
+      - name: Corepack and Yarn (same setup as the dev machine, the internal planning notes)
         run: |
           npm config set min-release-age 7 --location=user
           npm install -g corepack
@@ -118,7 +118,7 @@ jobs:
       - run: yarn build
 
   # End-to-end: the built SPA against the real Flask app, desktop and phone,
-  # with axe accessibility checks (spa/steps/07).
+  # with axe accessibility checks (the internal planning notes).
   e2e:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     needs: spa

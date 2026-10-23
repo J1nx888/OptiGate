@@ -1,4 +1,4 @@
-"""When an Always Allow change reaches AdGuard (spa/steps/14 §2a)."""
+"""When an Always Allow change reaches AdGuard (the internal planning notes §2a)."""
 from __future__ import annotations
 
 from services import health

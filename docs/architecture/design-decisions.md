@@ -2,7 +2,7 @@
 
 The complete cross-cutting catalogue of decisions that look wrong, arbitrary or removable but are load-bearing, grouped by area. Read the matching group before changing Squid or HAProxy config, the proxy helpers, pattern matching, AdGuard rule generation, the interception layer, the dashboard's auth, the SPA build, or the YouTube integration.
 
-**Source:** `proxy/`, `sni-router/`, `adguard/entrypoint.sh`, `common/`, `controller/`, `phase3/arp-worker/`, `phase3/nftables-manager/`, `dashboard/`, `dashboard-tls/`, `spa/`, `defaults/`, `docker-compose.yml`, every `*/Dockerfile`, `nic-tuning/`, `conntrack-tuning/`, `diagnostic-poller/`, `publish/`, `tests/`
+**Source:** `proxy/`, `sni-router/`, `adguard/entrypoint.sh`, `common/`, `controller/`, `phase3/arp-worker/`, `phase3/nftables-manager/`, `dashboard/`, `dashboard-tls/`, `spa/`, `defaults/`, `docker-compose.yml`, every `*/Dockerfile`, `nic-tuning/`, `conntrack-tuning/`, `diagnostic-poller/`, the internal publishing tools, `tests/`
 
 **Related:** [architecture overview](overview.md) · [security overview](../security/overview.md) · [testing overview](../testing/overview.md) · [proxy helpers](../backend/proxy-helpers.md) · [DNS filtering](../features/dns-filtering.md) · [YouTube](../features/youtube.md)
 
@@ -12,7 +12,7 @@ The complete cross-cutting catalogue of decisions that look wrong, arbitrary or 
 - Scope docs repeat the subset that concerns them in their own Gotchas; this file is the full list that the internal contributor notes points to.
 - Three principles recur. Policy code fails closed (malformed input, unknown identity or a failed lookup denies). The interception layer fails open (a fault costs filtering, not the household's internet). Anything two tiers must agree on has exactly one definition (`matching.domain_suffix_regex_body()`, `matching.device_domain_reason()`, the policy set names).
 - Config that no unit test can execute (Squid, HAProxy, Dockerfiles, compose) is guarded by text regression tests: `tests/test_squid_conf_regressions.py`, `tests/test_haproxy_conf_regressions.py`, `tests/test_dashboard_tls_front.py`, `tests/test_dashboard_dockerfile.py`.
-- Most entries come from live incidents. The comment at the enforcement point carries the full story; the 2026-08-28 review records the first live Squid findings. `docs/design/` holds historical rationale; where it disagrees with code, the code wins.
+- Most entries come from live incidents. The comment at the enforcement point carries the full story; the 2026-08-28 review records the first live Squid findings. Where older design notes (the internal design notes) disagree with the code, the code wins.
 - "GH #n" refers to the project's issue tracker; it is the fastest route to the original discussion.
 - Entries marked "Test: none" need a live check (test VM or the real box) before being changed; see [testing](../testing/overview.md).
 
@@ -779,10 +779,6 @@ The complete cross-cutting catalogue of decisions that look wrong, arbitrary or 
   - Why: every compose variable is documented in `.env.example`, every variable without a default is written by `setup.sh`, every host unit, script and drop-in is installed, and the firewall helper opens every port devices are sent to.
   - Where: `setup.sh` (`lan_ports()`, host installs).
   - Test: `tests/test_setup_script.py::test_every_compose_variable_is_documented_in_env_example`, `tests/test_setup_script.py::test_every_systemd_unit_and_sysusers_file_is_installed`, `tests/test_setup_script.py::test_firewall_ports_cover_every_port_devices_are_sent_to`.
-- **Everything outside the private paths is published, and CI fails on household-identifying text.**
-  - Why: `publish/export.py` builds the public snapshot from committed files, drops the entries in `publish/private-paths.txt` (the internal development log, `docs/research/`, the SPA planning notes, `publish/`), relabels private issue references, and refuses a snapshot that `publish/check.py` flags. Never put real names, device names, addresses or MACs in code, tests or docs.
-  - Where: `publish/`.
-  - Test: `tests/test_publish.py::test_nothing_household_identifying_in_files_that_would_be_published`, `tests/test_publish.py::test_export_refuses_a_dirty_snapshot_and_removes_it`.
 - **The Python suite needs no Docker and no network.**
   - Why: CI and the dev sandbox have neither. `tests/conftest.py` builds the flat `sys.path`, gives every database test its own throwaway file and blocks network access; Squid, HAProxy and kernel behavior is covered by config text tests plus manual checks on a test VM.
   - Where: `tests/conftest.py`; `pytest.ini`.

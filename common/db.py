@@ -979,7 +979,7 @@ CREATE TABLE IF NOT EXISTS dns_unpinned (
     PRIMARY KEY (device_ip, dst_ip, proto, dport)
 );
 
--- Admin sign-in sessions for the dashboard's SPA (spa/steps/04). Only a
+-- Admin sign-in sessions for the dashboard's SPA (the internal planning notes). Only a
 -- SHA-256 of each session token is stored; the token itself lives only in
 -- the admin's browser, in an HttpOnly cookie. Rows expire on their own
 -- (idle 12 h, absolute 7 days) and are deleted on logout, on a password

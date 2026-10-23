@@ -8,7 +8,7 @@ const MODES = ['system', 'light', 'dark'] as const;
 const DEFAULT_MODE = MODES[0];
 
 /** General page: Appearance. (The classic/new switch went with the
- *  classic pages, spa/steps/20b.) */
+ *  classic pages, the internal planning notes.) */
 export function InterfaceCard() {
   const { t } = useTranslation('settings');
   // MUI keeps the choice per browser (localStorage, guarded) and applies it

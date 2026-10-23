@@ -29,7 +29,7 @@ import { useServerFieldErrors } from '@/hooks/useServerFieldErrors';
 const USERNAME_PATTERN = /^[A-Za-z0-9_.-]+$/;
 const NEW_USER: NewUser = { username: '', display_name: '', password: '' };
 
-/** Kid accounts (captive-portal logins), legacy /users (spa/steps/12). */
+/** Kid accounts (captive-portal logins), legacy /users (the internal planning notes). */
 export function UsersPage() {
   const { t } = useTranslation(['users', 'common']);
   const query = useUsersQuery();

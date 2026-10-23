@@ -1,5 +1,5 @@
 """Interception-health helpers shared by the Health page, the sidebar
-badges (legacy render() and the API's /meta) -- spa/steps/03. Moved
+badges (legacy render() and the API's /meta) -- the internal planning notes. Moved
 verbatim from dashboard.py (the private names there are aliases now);
 step 11 moves the rest of the Health page's logic here."""
 from __future__ import annotations
@@ -139,7 +139,7 @@ def pending_approval_count(conn) -> int:
     ).fetchone()["c"]
 
 
-# ---- Health page helpers, moved from dashboard.py (spa/steps/11) ----
+# ---- Health page helpers, moved from dashboard.py (the internal planning notes) ----
 
 def arp_stall_duration_display(started_at: str, ended_at: str | None, note: str | None = None) -> str:
     """Human-readable elapsed time for one arp_stall_incidents row --
@@ -361,7 +361,7 @@ def interception_controller_is_up(conn) -> bool:
     )
 
 
-# ---- The Health page as JSON (spa/steps/11 §2-3) ----
+# ---- The Health page as JSON (the internal planning notes §2-3) ----
 #
 # health_view() returns data (modes, flags, timestamps, numbers), not
 # sentences -- except diagnostic strings that already come from other

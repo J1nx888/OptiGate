@@ -1,5 +1,5 @@
 """No GET endpoint may ever return a credential or secret
-(spa/steps/07-testing-strategy.md). Detail endpoints with ids get the same
+(the internal planning notes). Detail endpoints with ids get the same
 assertion in their own area tests."""
 from __future__ import annotations
 

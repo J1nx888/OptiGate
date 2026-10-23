@@ -373,10 +373,6 @@ Two different pages, depending on which tier blocked:
 | [database/schema.md](../database/schema.md) | every table, column, setting key, enum; the `access_log` reason table |
 | [security/overview.md](../security/overview.md) | threat model, auth, CSRF/CSP, CA trust, secrets, privileges |
 | [testing/overview.md](../testing/overview.md) | test layers, commands, CI, fixtures, conventions |
-| `docs/design/` | design records cited by code comments (historical rationale; code wins) |
-| `docs/plans/youtube-curated/` | the YouTube implementation plan |
-| `docs/history/` | historical records: the 2026-08-28 live review, the Crunchyroll trace |
-| `docs/research/` | private research briefs, never published |
 
 ## Gotchas
 

@@ -1,5 +1,5 @@
 """Global Always Allow API: entries and their groups
-(spa/steps/14-page-domains.md)."""
+(the internal planning notes)."""
 from __future__ import annotations
 
 from flask import jsonify

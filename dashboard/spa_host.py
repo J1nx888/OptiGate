@@ -1,5 +1,5 @@
 """Serves the built SPA (spa/dist, copied to /app/spa_dist in the image)
-at /app/ -- spa/steps/03-api-foundation.md.
+at /app/ -- the internal planning notes.
 
 - /app/assets/<file>: Vite's content-hashed files, cached for a year.
 - /app/ and any other /app/<path>: index.html, never cached, so a deploy
@@ -39,7 +39,7 @@ def spa_dist_dir(app: Flask) -> Path:
 
 
 def is_built(app: Flask) -> bool:
-    """Whether this image/checkout has the SPA build (spa/steps/09: nothing
+    """Whether this image/checkout has the SPA build (the internal planning notes: nothing
     may point the admin at /app/ when it would only answer 503)."""
     return (spa_dist_dir(app) / "index.html").is_file()
 

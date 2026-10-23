@@ -1,4 +1,4 @@
-"""Old classic-interface page URL -> its page in the admin app (spa/steps/20).
+"""Old classic-interface page URL -> its page in the admin app (the internal planning notes).
 
 The classic interface is gone (20c), but its addresses live on in
 bookmarks, browser history and an installed app's old start address, so

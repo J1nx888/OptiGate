@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 import { E2E_PASSWORD, E2E_USER, expectNoA11yViolations } from './helpers';
 
 // The shell itself (Not found, login) and the classic addresses, which
-// redirect into the new interface since spa/steps/20b.
+// redirect into the new interface since the internal planning notes.
 
 test('the shell passes accessibility checks in light and dark mode', async ({ page }) => {
   await page.goto('no-such-page');
@@ -29,7 +29,7 @@ test('nothing slides or fades when the device asks for reduced motion', async ({
 });
 
 test('the classic addresses open their pages in the new interface', async ({ page }) => {
-  // spa/steps/20b: bookmarks and an installed app's old start address.
+  // the internal planning notes: bookmarks and an installed app's old start address.
   await page.goto('/');
   await expect(page).toHaveURL(/127\.0\.0\.1:8799\/app\/report$/);
   await expect(page.getByRole('heading', { name: 'Recent activity' })).toBeVisible();

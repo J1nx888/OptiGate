@@ -2,7 +2,7 @@
 
 How OptiGate is tested: every test layer and its commands, the CI pipeline, the Python fixtures and fakes, a map of every test file, and the conventions to follow. Read it before writing or moving a test, or when a CI job fails.
 
-**Source:** `tests/` (`conftest.py`, `api_factories.py`, `test_*.py`), `pytest.ini`, `requirements-dev.txt`, `.github/workflows/tests.yml`, `phase3/arp-worker/**/*_test.go`, `phase3/nftables-manager/**/*_test.go`, `spa/vitest.config.ts`, `spa/src/test/`, `spa/src/**/*.test.ts(x)`, `spa/playwright.config.ts`, `spa/e2e/`, `dashboard/e2e_server.py`, `dashboard/dev_server.py`, `publish/check.py`, the internal planning notes
+**Source:** `tests/` (`conftest.py`, `api_factories.py`, `test_*.py`), `pytest.ini`, `requirements-dev.txt`, `.github/workflows/tests.yml`, `phase3/arp-worker/**/*_test.go`, `phase3/nftables-manager/**/*_test.go`, `spa/vitest.config.ts`, `spa/src/test/`, `spa/src/**/*.test.ts(x)`, `spa/playwright.config.ts`, `spa/e2e/`, `dashboard/e2e_server.py`, `dashboard/dev_server.py`, the internal publishing tools, the internal planning notes
 **Related:** [Design decisions](../architecture/design-decisions.md) · [Backend overview](../backend/overview.md) · [JSON API](../dashboard/api.md) · [Frontend overview](../frontend/overview.md) · [G1 runbook](../server/g1-runbook.md)
 
 ## At a glance
@@ -54,7 +54,6 @@ How OptiGate is tested: every test layer and its commands, the CI pipeline, the 
 | SPA unit/component | `spa/src/**/*.test.ts(x)`, `spa/src/test/` | `yarn test`, `yarn coverage` | Node 24, Yarn 4 via Corepack | The real API (MSW fixtures can drift), real layout, Flask/SPA navigation |
 | SPA end-to-end | `spa/e2e/`, `spa/playwright.config.ts`, `dashboard/e2e_server.py` | `yarn e2e` | the above + Chromium + Python with `dashboard/requirements.txt` | Background threads, interception, AdGuard, the network, non-Chromium browsers; only critical paths |
 | Shell syntax | CI job `shell` | `bash -n <script>` | bash | Behavior; POSIX `sh` parsing of `#!/bin/sh` scripts |
-| Publish privacy | `tests/test_publish.py`, `publish/check.py` | `pytest tests/test_publish.py` | the private repo (`publish/denylist.private.txt`), git | Untracked files; anything not in the denylist |
 
 "Tier-1" and "Phase 1" are the names the first test plan used for "Python tests, no containers" (review history). Its Phase 2 and 3 (container smoke test, real devices) remain manual.
 
@@ -124,13 +123,6 @@ E2E_SEED=watch python dashboard/e2e_server.py   # the e2e backend alone on :8799
 
 Both force `LOCAL_NETWORK` empty (no LAN restriction) and are never copied into an image. `dev_server.py` leaves `OG_SPA_DIST` unset, so `/app/` on :8787 answers 503 unless a build is there; use Vite instead. Vite proxies `/api`, `/static`, `/ca-cert`, `/watch/api` and `/watch/yt` to `OG_FLASK_DEV_URL` (default `http://127.0.0.1:8787`) with `changeOrigin: false`, so Flask's cross-origin write check passes. In development the Watch app is `/app/watch.html`. See [Frontend overview](../frontend/overview.md).
 
-### Privacy check
-
-```bash
-python publish/check.py                   # tracked files that would be published
-python publish/check.py OUT_DIR           # an exported snapshot (publish/export.py)
-git add <new files> && python -m pytest -q tests/test_publish.py
-```
 
 ## CI pipeline
 
@@ -262,7 +254,6 @@ Not covered by the guard: `adguard_client._OPENER` and raw sockets (`destination
 | no `ip` (iproute2) | `test_controller_discovery.py::test_snapshot_once_against_the_real_ip_neigh_command` | Windows |
 | no `openssl` | `test_dashboard_tls.py`; the CA tests in `test_api_settings.py` | machines without an OpenSSL CLI |
 | no `sh` / `bash` / `awk` | entrypoint tests in `test_adguard_config_sync.py` and `test_adguard_ratelimit.py`; script tests in `test_setup_script.py`, `test_nic_tuning_script.py`, `test_diagnostic_poller.py`, `test_path_probe.py`, `test_host_tuning_status.py`, `test_device_performance.py` | shells without Git's tools on `PATH` |
-| no `publish/denylist.private.txt` | the two scanning tests in `test_publish.py` | a published copy |
 
 On Linux CI nothing is skipped, so CI is the first real run of an AF_UNIX test written on Windows.
 
@@ -628,7 +619,7 @@ Helpers in `spa/e2e/helpers.ts`: `expectNoA11yViolations(page)` runs axe with `w
 
 ## Classic-test parity
 
-the internal planning notes lists every test that was in `tests/test_dashboard.py` (772 rows, plus 9 added after the audit) with a class and its replacement:
+An audit table (the internal planning notes) lists every test that was in `tests/test_dashboard.py` (772 rows, plus 9 added after the audit) with a class and its replacement:
 
 | Class | Meaning | Needed before the classic test could go |
 |---|---|---|
@@ -697,7 +688,6 @@ A test that still passes in step 3 is not exercising the code path it claims to.
 | Conntrack sysctl drop-in or NIC tuning values | the poller expects the same values | `test_host_tuning_status.py::test_the_poller_expects_what_the_boot_configuration_sets` |
 | `dashboard/Dockerfile` SPA stage or `.dockerignore` | the digest pin, lockfile install, order and ignores hold | `test_dashboard_dockerfile.py` |
 | A service that mounts `optigate_config`, or its `USER` or capabilities | it runs as `proxy`, or as root with `CAP_CHOWN` | `test_db_sidecar_ownership.py` |
-| Any file that will be published | it passes the denylist (after `git add`) | `test_publish.py::test_nothing_household_identifying_in_files_that_would_be_published` |
 | The runbook's interception kill-switch command | `docs/server/g1-runbook.md` still contains it (compared with whitespace collapsed) | `test_diagnostic_poller.py::test_runbook_kill_switch_names_only_the_interception_services` |
 
 ## Gotchas
@@ -711,7 +701,6 @@ A test that still passes in step 3 is not exercising the code path it claims to.
 - **Default-argument clocks can't be monkeypatched.** `wait_for_worker(sleep=time.sleep, now=time.monotonic)` captured the real functions at import, so patching `readiness.time` silently does nothing. Pass them explicitly (`tests/test_controller_readiness.py` docstring).
 - **A fixed sleep in a thread test flakes under a loaded full run.** Use `wait_until`, which returns as soon as the condition holds.
 - **A test written on Windows may never have run.** AF_UNIX, POSIX-mode and SIGALRM tests skip there and first execute in CI. Check `pytest -rs`.
-- **The publish check scans tracked files only.** `check.tracked_publishable()` uses `git ls-files`, so stage a new file before running `tests/test_publish.py`.
 - **A test reads the runbook.** `test_diagnostic_poller.py::test_runbook_kill_switch_names_only_the_interception_services` opens `docs/server/g1-runbook.md` and asserts the kill-switch command, with whitespace collapsed so rewrapping is safe. Moving the file or changing the command breaks the suite.
 - **The settings-key scan skips `dashboard/services/` and `dashboard/webapi/`.** `_setting_keys_used_in_code()` in `test_backup.py` reads only top-level files of `common/`, `dashboard/`, `controller/`, `proxy/`, `defaults/`. A key used only in those packages must be added to backup's lists by hand.
 - **The server-code scan reads only `services/` and `webapi/`.** A code raised elsewhere is unchecked: `watch_page.py`'s `watch.bad_request` has no `server.json` entry and shows the server's English text.

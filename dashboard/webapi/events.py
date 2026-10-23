@@ -1,4 +1,4 @@
-"""GET /events (spa/steps/10-page-events.md)."""
+"""GET /events (the internal planning notes)."""
 from __future__ import annotations
 
 from flask import jsonify

@@ -1,4 +1,4 @@
-"""JSON API for the SPA, mounted at /api/v1 (spa/steps/03-api-foundation.md).
+"""JSON API for the SPA, mounted at /api/v1 (the internal planning notes).
 
 create_api_blueprint() builds a fresh Blueprint on every call on purpose:
 the test suite importlib.reload()s dashboard.py for every test, which

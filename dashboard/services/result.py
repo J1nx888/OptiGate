@@ -20,7 +20,7 @@ class Notice:
     params: dict[str, str | int] = field(default_factory=dict)
     level: NoticeLevel = "success"
     # A second sentence with its own code, e.g. "Usually takes effect within
-    # about a minute." after an Always Allow change (spa/steps/14 §2a).
+    # about a minute." after an Always Allow change (the internal planning notes §2a).
     followup: "Notice | None" = None
 
     @property

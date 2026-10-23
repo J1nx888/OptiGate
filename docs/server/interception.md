@@ -226,7 +226,7 @@ time, driven only by `ApplyGeneration` and `Shutdown`:
   relationship the active generation is poisoning, instead of waiting for
   the next tick. Without it a target's unicast probe went unanswered, it
   fell back to a broadcast the real gateway answered, and it briefly left
-  interception (RoadMap 2026-09-26). It matches the requester on IP **and**
+  interception (the internal development log 2026-09-26). It matches the requester on IP **and**
   MAC and replies to the generation's known MAC, never the requester's
   claimed one, so a forged request can't aim the lie elsewhere (internal #95). It
   answers nothing when no generation is active.
@@ -270,7 +270,7 @@ payload's sender MAC into the Ethernet source — fine for ordinary poisoning
 (the payload names the worker's MAC anyway) but wrong for a *corrective*
 reply naming the real gateway/target MAC: sent that way, the upstream switch
 would move that MAC's forwarding-table entry onto the box's port and break
-connectivity (RoadMap 2026-09-26). `arpio.Dial` also opens a second raw send
+connectivity (the internal development log 2026-09-26). `arpio.Dial` also opens a second raw send
 socket with a `dropAll` BPF filter so it never queues every ARP frame on the
 box (internal #94); `Resolve` drains stale queued frames and bounds the exchange
 with a read deadline.
@@ -673,7 +673,7 @@ languages. In order:
   Why: `(*arp.Client).WriteTo` copies the ARP payload's sender MAC into the
   Ethernet header, so a corrective reply would make the upstream switch move
   the real gateway's/target's forwarding entry onto the box's port and drop
-  connectivity (RoadMap 2026-09-26). Fix lives in
+  connectivity (the internal development log 2026-09-26). Fix lives in
   `arpio.Client.Reply` — no unit guard (raw-socket boundary), verified live.
 - **A direct generation switch only corrects targets *leaving* scope.** Why:
   sending a real-MAC "corrective" to a target still in the new generation

@@ -1,4 +1,4 @@
-"""The Devices API (spa/steps/17-page-devices-groups.md section 4). These
+"""The Devices API (the internal planning notes section 4). These
 rules decide who gets filtered at all; several were written after real
 lock-outs."""
 from __future__ import annotations

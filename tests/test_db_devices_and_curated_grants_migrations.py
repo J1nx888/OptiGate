@@ -1,6 +1,6 @@
 """Two of common/db.py's migrations: devices.last_seen_at, and internal #45's
 one-time copy of Always Allow grants on a curated site. Moved from the
-classic interface's test file (spa/steps/20c)."""
+classic interface's test file (the internal planning notes)."""
 from __future__ import annotations
 
 

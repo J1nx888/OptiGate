@@ -48,7 +48,7 @@ import { UnwatchedCard } from './UnwatchedCard';
 const INVALIDATE = [integrationKeys.crunchyroll, userKeys.all];
 
 /** Every user's Crunchyroll show approvals in one place (legacy
- *  /integrations/crunchyroll, spa/steps/13). Off by default (internal #172):
+ *  /integrations/crunchyroll, the internal planning notes). Off by default (internal #172):
  *  until it is turned on the page is only the setup card. */
 export function CrunchyrollPage() {
   const query = useCrunchyrollQuery();

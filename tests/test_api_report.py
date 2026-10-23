@@ -1,4 +1,4 @@
-"""The Report API (spa/steps/18-page-report.md section 4)."""
+"""The Report API (the internal planning notes section 4)."""
 from __future__ import annotations
 
 import zoneinfo

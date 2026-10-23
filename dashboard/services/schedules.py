@@ -1,4 +1,4 @@
-"""Schedules: structured data for the API (spa/steps/12 section 2e) and the
+"""Schedules: structured data for the API (the internal planning notes section 2e) and the
 Schedules pages' rules (step 16, moved from dashboard.py with the same
 checks and wording). Window labels and gap spans are sent as data -- the SPA
 formats them in the viewer's language."""
@@ -396,7 +396,7 @@ def detail(conn, schedule_id, household_time_zone: str) -> dict:
 def update_schedule(conn, schedule_id, *, name: str | None, windows: list[WindowInput], time_zone: str,
                     lockout_all: bool, is_fallback: bool, access: AccessSelection,
                     category_ids: set[int] | None) -> Notice:
-    """One atomic save (RoadMap item 3): a bad value anywhere leaves the
+    """One atomic save (the internal development log item 3): a bad value anywhere leaves the
     whole schedule unchanged. `name` None = unchanged. `category_ids` None =
     leave the categories as they are: the form hides that section during a
     full lockout, so saving a lockout schedule never wipes its categories.

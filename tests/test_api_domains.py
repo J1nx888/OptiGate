@@ -1,4 +1,4 @@
-"""The Domains API (spa/steps/14-page-domains.md section 4)."""
+"""The Domains API (the internal planning notes section 4)."""
 from __future__ import annotations
 
 import pytest

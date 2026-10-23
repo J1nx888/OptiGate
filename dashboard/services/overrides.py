@@ -1,5 +1,5 @@
 """The "Shift mode now" action: a one-off, time-boxed override that forces one
-schedule active for a single user/group/device (spa/steps/12 section 2f;
+schedule active for a single user/group/device (the internal planning notes section 2f;
 reused by the Groups and Schedules pages in steps 16-17). Moved from
 dashboard.add_schedule_override() unchanged in order and wording; the
 helpers keep aliases in dashboard.py."""

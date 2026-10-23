@@ -232,7 +232,7 @@ acl sni_show_block_page external sni_block_page_check
 # Squid 5.7 also takes the older %>{Referer} spelling, but logs a
 # "deprecated" warning for it at every start.
 # The YouTube Curated stage only lets an embedded player load when the
-# page embedding it is OptiGate's own Watch page (docs/design/
+# page embedding it is OptiGate's own Watch page (the internal design notes
 # youtube-curated.md, "Referer gating"). Squid percent-encodes the value
 # like every other field; common/squid_helper.py decodes it.
 external_acl_type authz_check children-max=20 ttl=0 negative_ttl=0 \

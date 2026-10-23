@@ -1,4 +1,4 @@
-"""The "Shift mode now" overrides API (spa/steps/12 section 3; also used by the
+"""The "Shift mode now" overrides API (the internal planning notes section 3; also used by the
 Groups and Schedules pages)."""
 from __future__ import annotations
 

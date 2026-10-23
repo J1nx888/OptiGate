@@ -1,4 +1,4 @@
-"""SPA sign-in sessions (spa/steps/04-auth-sessions.md)."""
+"""SPA sign-in sessions (the internal planning notes)."""
 from __future__ import annotations
 
 import base64
@@ -62,7 +62,7 @@ def test_sixth_attempt_within_a_minute_is_rate_limited_even_with_the_right_passw
 
 
 def test_basic_auth_opens_nothing_even_with_the_right_password(api_client):
-    """The classic interface's Basic auth is gone (spa/steps/20c): a
+    """The classic interface's Basic auth is gone (the internal planning notes): a
     browser's remembered login, or a script's, is never a sign-in, and no
     response asks the browser for one."""
     good = base64.b64encode(f"{API_ADMIN_USER}:{API_ADMIN_PASSWORD}".encode()).decode()
@@ -156,10 +156,10 @@ def test_a_bogus_session_cookie_is_signed_out_without_a_basic_auth_prompt(api_ap
 # login, ends the other sessions: tests/test_api_settings.py
 # (test_new_password_keeps_this_session_and_ends_the_others and the
 # restore tests). The classic-form versions went with the classic
-# interface (spa/steps/20c).
+# interface (the internal planning notes).
 
 
-# ---- the classic Basic-auth login's rules, on the session login (spa/steps/20b:
+# ---- the classic Basic-auth login's rules, on the session login (the internal planning notes:
 # replacements for tests/test_dashboard.py's rows in the internal planning notes)
 
 def test_four_wrong_passwords_then_the_right_one_still_signs_in(api_client):

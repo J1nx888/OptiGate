@@ -15,7 +15,7 @@ export interface RouteHandle {
 }
 
 /** A ported page, lazy-loaded: one chunk per area, so the first load only
- *  fetches the shell (spa/steps/06 §4). `name` is the module's export. */
+ *  fetches the shell (the internal planning notes §4). `name` is the module's export. */
 function page(
   path: string,
   titleKey: NavKey,

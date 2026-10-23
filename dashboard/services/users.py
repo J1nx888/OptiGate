@@ -1,5 +1,5 @@
 """The Users area: kid accounts (captive-portal logins), their approved
-Crunchyroll shows and the per-user detail page (spa/steps/12). Moved from
+Crunchyroll shows and the per-user detail page (the internal planning notes). Moved from
 dashboard.py's users routes with the same checks and wording."""
 from __future__ import annotations
 

@@ -6,7 +6,7 @@ already uses for proxy/squid.conf.template.
 
 Covers the load-bearing design decisions from this feature's own Phase
 0 live-verification pass and the 2026-09-21+ Bug 3b redesign (see
-RoadMap.md): client-IP spoofing (not PROXY protocol) to Squid, a
+the internal development log): client-IP spoofing (not PROXY protocol) to Squid, a
 `transparent` frontend bind (needed for set-dst/set-dst-port to actually
 recover SO_ORIGINAL_DST), an AF_UNIX (not TCP) admin socket restricted
 to root, and entrypoint.sh's narrowly-scoped relay rules.

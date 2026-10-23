@@ -1,5 +1,5 @@
 """The Domains page: curated per-site rules and who gets them
-(spa/steps/14 §2d). Moved from dashboard.py's domain routes with the same
+(the internal planning notes §2d). Moved from dashboard.py's domain routes with the same
 checks, order and wording; every rule here exists because of a real bug
 (the GH numbers are in the comments)."""
 from __future__ import annotations

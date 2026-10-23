@@ -1,4 +1,4 @@
-"""POST/DELETE /api/v1/schedule-overrides (spa/steps/12 section 4)."""
+"""POST/DELETE /api/v1/schedule-overrides (the internal planning notes section 4)."""
 from __future__ import annotations
 
 import zoneinfo

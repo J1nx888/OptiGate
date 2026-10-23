@@ -1,6 +1,6 @@
 """The SPA's diagnostic-message lookup table (spa/src/i18n/diagnosticPatterns.json)
 must recognise every message shape the dashboard-side producers write
-(spa/steps/11 §5d, owner decision Q3). A producer whose wording changes, or
+(the internal planning notes §5d, owner decision Q3). A producer whose wording changes, or
 a new message shape, fails here until the table and health.json are
 updated. Messages written by other processes (controller/Go fail reasons,
 relay errors) can't be generated here; unknown ones are shown verbatim by

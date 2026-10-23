@@ -1,4 +1,4 @@
-"""Settings page logic shared by the classic page and the API (spa/steps/09
+"""Settings page logic shared by the classic page and the API (the internal planning notes
 created it with the interface switch; step 19 moved the rest of the
 Settings page here from dashboard.py with the same checks and wording).
 
@@ -463,7 +463,7 @@ def restore_backup(conn, raw: bytes | None, paths: CaPaths, passphrase: str = ""
     if after["admin_username"] != before["admin_username"] or after["admin_password_hash"] != before["admin_password_hash"]:
         credential_parts.append(Notice("settings.restore.login_changed",
                                        " The dashboard login is now the one saved in the backup.", level="warning"))
-        # Every existing sign-in was made with the old login (spa/steps/04).
+        # Every existing sign-in was made with the old login (the internal planning notes).
         admin_sessions.revoke_all(conn)
     adguard_changed = (after["adguard_username"], after["adguard_password"]) != (
         before["adguard_username"], before["adguard_password"])
@@ -660,7 +660,7 @@ def update_admin(conn, username: str, password: str, *, keep_token: str | None) 
     if password:
         db.set_setting(conn, "admin_password_hash", auth.hash_password(password))
         # A new password ends every other sign-in, including a stolen
-        # session; the admin making the change stays signed in (spa/steps/04).
+        # session; the admin making the change stays signed in (the internal planning notes).
         admin_sessions.revoke_all(conn, keep_token=keep_token)
     elif username_changed:
         followups.append(Notice("settings.admin.save_password_again",

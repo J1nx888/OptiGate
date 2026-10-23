@@ -1,4 +1,4 @@
-"""Test-only launcher for Playwright (spa/steps/07-testing-strategy.md):
+"""Test-only launcher for Playwright (the internal planning notes):
 serves the dashboard app on 127.0.0.1 with a throwaway database and the
 built SPA, without dashboard.main()'s background threads (AdGuard back-fill,
 category catalog download, captive portal, TLS maintainer), so an e2e run

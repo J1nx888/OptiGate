@@ -1,6 +1,6 @@
 """The list of integrations and their state (internal #172), and the
 Crunchyroll integration page: every user's show approvals in one place
-(spa/steps/13). The Crunchyroll part moved from dashboard.py's
+(the internal planning notes). The Crunchyroll part moved from dashboard.py's
 integrations routes with the same checks, order and wording."""
 from __future__ import annotations
 

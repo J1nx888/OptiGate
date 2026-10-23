@@ -1,4 +1,4 @@
-"""The Settings API (spa/steps/19-page-settings.md section 4)."""
+"""The Settings API (the internal planning notes section 4)."""
 from __future__ import annotations
 
 import io

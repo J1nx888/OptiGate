@@ -569,7 +569,7 @@ def _build_domain_deny_rules(
         # can check each embed on a bump device. Everyone else must keep
         # resolving it -- embeds on ordinary websites -- so its DNS is
         # decided per YouTube stage by build_youtube_stage_rules() instead
-        # (docs/plans/youtube-curated, plan decision P2).
+        # (the internal planning notes, plan decision P2).
         domains = [d for d in domains if d["pattern"] != yt_policy.EMBED_DOMAIN_PATTERN]
     if not domains:
         return []

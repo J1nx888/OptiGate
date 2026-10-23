@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from '../client';
 import type { NoticeResponse } from '../types';
 
-/** GET /api/v1/health (spa/steps/11 §3; dashboard/services/health.py). */
+/** GET /api/v1/health (the internal planning notes §3; dashboard/services/health.py). */
 
 export type SubsystemMode = 'stopped' | 'running' | 'repair_only' | 'fail_open';
 export type BadgeClass = 'allowed' | 'blocked' | 'pending' | 'mode-trusted';

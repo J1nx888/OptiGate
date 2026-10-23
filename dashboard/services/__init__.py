@@ -1,5 +1,5 @@
 """Business logic shared by the legacy HTML routes (dashboard.py) and the
-JSON API (webapi/). See spa/steps/03-api-foundation.md.
+JSON API (webapi/). See the internal planning notes.
 
 Rules for every function in this package:
 

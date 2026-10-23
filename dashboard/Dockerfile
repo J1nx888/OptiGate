@@ -1,4 +1,4 @@
-# ---- Stage 1: build the SPA (spa/steps/08-build-deploy-ci.md) ----------
+# ---- Stage 1: build the SPA (the internal planning notes) ----------
 # Pinned by digest (node:24-bookworm-slim, index digest taken 2026-09-29):
 # a moved tag can't change what gets built. Update it deliberately.
 FROM node:24-bookworm-slim@sha256:0e0ff40c39bc087845bfb27465a0df4ea419520094bc35842ff83dd8cbe6f9b6 AS spa-build

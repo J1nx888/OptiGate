@@ -1,4 +1,4 @@
-"""Global Always Allow entries and their groups (spa/steps/14 §2e). Moved
+"""Global Always Allow entries and their groups (the internal planning notes §2e). Moved
 from dashboard.py's adguard-allowlist and allowlist-groups routes with the
 same checks and wording. Every write is one transaction; the group logic
 itself stays in common/allowlist_groups.py. Changes only reach AdGuard via

@@ -1,4 +1,4 @@
-/** A server notice (spa/steps/03, section 3a). */
+/** A server notice (the internal planning notes, section 3a). */
 export interface Notice {
   code: string;
   text: string;

@@ -1,4 +1,4 @@
-"""System events (Events page, spa/steps/10). Writers live elsewhere
+"""System events (Events page, the internal planning notes). Writers live elsewhere
 (common/system_events.py); this is read-only."""
 from __future__ import annotations
 

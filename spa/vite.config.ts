@@ -3,7 +3,7 @@ import { fileURLToPath, URL } from 'node:url';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 
-// The Flask dashboard serves the built SPA at /app/ (spa/steps/03, spa_host.py)
+// The Flask dashboard serves the built SPA at /app/ (the internal planning notes, spa_host.py)
 // and the JSON API at /api/v1/. In development, Vite serves the SPA and
 // forwards everything that belongs to Flask to dashboard/dev_server.py
 // (http://127.0.0.1:8787 by default). changeOrigin stays false so Flask sees

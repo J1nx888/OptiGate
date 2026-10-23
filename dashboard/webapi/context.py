@@ -15,7 +15,7 @@ import db
 @dataclass(frozen=True)
 class Deps:
     # dashboard._ADMIN_LOGIN_LIMITER: one budget per client IP (the
-    # classic Basic-auth check shared it until spa/steps/20c).
+    # classic Basic-auth check shared it until the internal planning notes).
     login_limiter: Any
     # dashboard._log_failed_admin_login(client_ip, username)
     log_failed_login: Callable[[str, str], None]

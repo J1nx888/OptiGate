@@ -749,7 +749,7 @@ No layer owns a table: any module can, and does, read and write any table. Schem
 
 ### 7.4 Target shape, aligned with the internal coding guidance
 
-the internal coding guidance asks for:
+The project's coding guidance asks for:
 - one role per class (reader, writer, model, policy, resolver);
 - private data;
 - collaborators passed through the constructor;

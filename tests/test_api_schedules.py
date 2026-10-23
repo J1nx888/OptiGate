@@ -1,4 +1,4 @@
-"""The Schedules API (spa/steps/16-page-schedules.md section 4)."""
+"""The Schedules API (the internal planning notes section 4)."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone

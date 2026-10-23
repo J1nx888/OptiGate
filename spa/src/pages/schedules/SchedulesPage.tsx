@@ -43,7 +43,7 @@ import { TimeZoneSelect } from './TimeZoneSelect';
 import { WindowEditor } from './WindowEditor';
 
 /** Schedules, coverage gaps and "Shift mode now" (legacy /schedules,
- *  spa/steps/16). */
+ *  the internal planning notes). */
 export function SchedulesPage() {
   const list = useSchedulesQuery();
   return (

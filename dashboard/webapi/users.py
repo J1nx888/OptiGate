@@ -1,4 +1,4 @@
-"""Users API (spa/steps/12-page-users.md)."""
+"""Users API (the internal planning notes)."""
 from __future__ import annotations
 
 from datetime import datetime, timezone

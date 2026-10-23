@@ -1,5 +1,5 @@
 """The Categories pages: block lists, their subscriptions and who they block
-(spa/steps/15). Moved from dashboard.py's category routes with the same
+(the internal planning notes). Moved from dashboard.py's category routes with the same
 checks, order and wording; dashboard.py keeps the old names as aliases."""
 from __future__ import annotations
 

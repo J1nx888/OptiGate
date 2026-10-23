@@ -10,7 +10,7 @@ behavior can be exercised safely.
 
 See the internal design notes
 section 5 for the design this implements, and
-`../../the internal development log` for how Milestones 5/7 fit the
+the internal development log for how Milestones 5/7 fit the
 overall plan.
 
 ## Layout

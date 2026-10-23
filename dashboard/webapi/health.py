@@ -1,4 +1,4 @@
-"""Health page API (spa/steps/11-page-health.md)."""
+"""Health page API (the internal planning notes)."""
 from __future__ import annotations
 
 from flask import jsonify, request

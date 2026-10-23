@@ -38,7 +38,7 @@ import { DOMAIN_INVALIDATE } from './shared';
 import { useDomainFilter } from './useDomainFilter';
 
 /** Curated per-site rules and Global Always Allow (legacy /domains,
- *  spa/steps/14). */
+ *  the internal planning notes). */
 export function DomainsPage() {
   const { params, target, setTarget } = useDomainFilter();
   const list = useDomainsQuery({

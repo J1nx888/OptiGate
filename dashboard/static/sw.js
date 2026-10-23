@@ -28,10 +28,10 @@
 // old worker kept serving its own cache and stayed the active worker
 // until every tab closed. This revision, once active, only ever touches
 // /static/ (see the fetch handler) and never a navigation.
-// Bumped v3 -> v4 (2026-10-08, spa/steps/20b): the classic pages now
+// Bumped v3 -> v4 (2026-10-08, the internal planning notes): the classic pages now
 // redirect to the new interface, so every browser should drop the classic
 // stylesheet and script it cached and pick this worker up afresh.
-// Bumped v4 -> v5 (spa/steps/20c): that stylesheet and script are deleted.
+// Bumped v4 -> v5 (the internal planning notes): that stylesheet and script are deleted.
 // They must leave STATIC_ASSETS too: cache.addAll() fails the whole
 // install on a single 404, which would leave every browser on v4 for good.
 // (The admin app's own files live under /app/assets/, content-hashed and

@@ -56,8 +56,8 @@ from one dashboard.
   any moment.
 - **Visibility without spying.** The Report shows which sites were allowed
   or blocked, for whom and when, so a conversation can start from facts.
-  It records site names (and page addresses only on the few sites with
-  page-level rules), never messages or what is on a page.
+  It records site names, and a page's address only where OptiGate
+  decrypts a connection; never messages or what is on a page.
 - **Kids can ask.** When something is blocked, a child can ask for it
   from the block page or the Kids Dashboard, and a parent approves or
   declines with one tap. Approvals can be for one child or for everyone.
@@ -213,8 +213,10 @@ layer.
 
 OptiGate holds a certificate authority and a household's rules, so its
 defaults are conservative: the dashboard listens on the box itself unless
-you choose otherwise, the passwords and keys it stores are encrypted, and the interception
-layer fails open rather than cutting the house off the internet. The
+you choose otherwise, sign-in passwords are stored only as hashes while the
+AdGuard password and the YouTube API key are stored encrypted, and the
+interception layer fails open rather than cutting the house off the
+internet. The
 [security overview](docs/security/overview.md) describes the threat model
 and the accepted trade-offs.
 

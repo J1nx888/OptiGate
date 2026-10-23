@@ -1,4 +1,4 @@
-"""Small row factories for API tests (spa/steps/07-testing-strategy.md).
+"""Small row factories for API tests (the internal planning notes).
 Direct SQL, so API tests don't depend on other endpoints working. Each
 returns the new row's id. Column lists must match common/db.py's schema;
 check it when adding a factory. Page steps add what they need

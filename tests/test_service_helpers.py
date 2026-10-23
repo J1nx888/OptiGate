@@ -1,5 +1,5 @@
 """Small pure rules in dashboard/services/, tested directly. Moved from the
-classic interface's test file (spa/steps/20c), which reached them through
+classic interface's test file (the internal planning notes), which reached them through
 dashboard.py aliases; the API tests cover the same rules end to end
 (the internal planning notes)."""
 from __future__ import annotations
