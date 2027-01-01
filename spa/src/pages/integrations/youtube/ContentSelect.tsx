@@ -32,6 +32,8 @@ export function ContentSelect({
       label={showLabel ? label : undefined}
       value={value}
       disabled={disabled}
+      // Room for the longest label.
+      sx={{ minWidth: showLabel ? 280 : undefined }}
       slotProps={{
         htmlInput: { 'aria-label': label },
         select: { native: true },

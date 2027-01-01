@@ -34,26 +34,17 @@ def _code(resp):
 
 # ---- list ----
 
-def test_list_shape_and_counts(signed_in):
-    alex = make_user("kid1", "Alex")
-    make_user("kid2", "Sam")
-    mine = make_domain(r"mine\.example")
-    make_domain(r"global\.example", is_global=1)
-    make_domain(r"infra\.example", is_global=1, protected=1)  # not counted
-    _exec("INSERT INTO user_domains (user_id, domain_id) VALUES (?, ?)", (alex, mine))
-    _exec("INSERT INTO user_shows (user_id, series_id, series_name) VALUES (?, 'G1', 'One')", (alex,))
+def test_the_list_is_homes_cards_with_their_devices(signed_in):
+    make_user("kid1", "Chloe")
+    ava = make_user("kid2", "Ava")
+    make_device(user_id=ava)
+
     body = signed_in.get("/api/v1/users").get_json()
-    assert body["cert_banner_dismissed"] is False
-    assert body["items"][0] == {"id": alex, "username": "kid1", "display_name": "Alex", "paused_at": None,
-                                "domain_count": 2, "show_count": 1}
-    assert [u["username"] for u in body["items"]] == ["kid1", "kid2"]
-    assert body["items"][1]["domain_count"] == 1
 
-
-def test_dismissing_the_banner(signed_in):
-    resp = signed_in.post("/api/v1/users/cert-banner/dismiss")
-    assert _code(resp) == "users.cert_banner.dismissed"
-    assert signed_in.get("/api/v1/users").get_json()["cert_banner_dismissed"] is True
+    [card, chloes] = signed_in.get("/api/v1/home").get_json()["children"]
+    assert body == {"items": [{**card, "device_count": 1, "online_count": 0},
+                              {**chloes, "device_count": 0, "online_count": 0}]}
+    assert (card["name"], chloes["name"]) == ("Ava", "Chloe")
 
 
 # ---- create ----
@@ -61,8 +52,8 @@ def test_dismissing_the_banner(signed_in):
 def test_create_user(signed_in):
     resp = signed_in.post("/api/v1/users", json={"username": "kid9", "display_name": "", "password": "pw"})
     assert resp.status_code == 201
-    assert resp.get_json()["notice"] == {"code": "users.add.done", "text": "Added user kid9.",
-                                         "params": {"username": "kid9"}, "level": "success"}
+    assert resp.get_json()["notice"] == {"code": "users.add.done", "text": "Added kid9.",
+                                         "params": {"name": "kid9"}, "level": "success"}
     row = _one("SELECT display_name, password_hash FROM users WHERE username = 'kid9'")
     assert row["display_name"] == "kid9"  # blank display name falls back to the username
     assert row["password_hash"] and row["password_hash"] != "pw"
@@ -90,14 +81,12 @@ def test_missing_password(signed_in):
     assert resp.get_json()["error"]["field"] == "password"
 
 
-# ---- delete / bulk ----
+# ---- delete, and pausing several ----
 
-def test_delete_and_bulk_delete(signed_in):
-    a, b, c = make_user("a"), make_user("b"), make_user("c")
-    assert _code(signed_in.delete(f"/api/v1/users/{a}")) == "users.delete.done"
-    resp = signed_in.post("/api/v1/users/bulk-delete", json={"ids": [b, c]})
-    assert resp.get_json()["notice"]["params"] == {"count": 2}
-    assert _one("SELECT COUNT(*) c FROM users")["c"] == 0
+def test_delete(signed_in):
+    ava, _ben = make_user("ava"), make_user("ben")
+    assert _code(signed_in.delete(f"/api/v1/users/{ava}")) == "users.delete.done"
+    assert _one("SELECT username FROM users")["username"] == "ben"
 
 
 def test_deleting_a_user_keeps_their_devices_unassigned(signed_in):
@@ -108,7 +97,7 @@ def test_deleting_a_user_keeps_their_devices_unassigned(signed_in):
     assert row is not None and row["user_id"] is None
 
 
-@pytest.mark.parametrize("path", ["bulk-delete", "bulk-pause", "bulk-resume"])
+@pytest.mark.parametrize("path", ["bulk-pause", "bulk-resume"])
 def test_bulk_actions_need_a_selection(signed_in, path):
     resp = signed_in.post(f"/api/v1/users/{path}", json={"ids": []})
     assert resp.status_code == 400 and _code(resp) == "common.no_selection"
@@ -134,10 +123,24 @@ def test_csv_export_guards_formulas(signed_in):
     make_user("kid1", "=HYPERLINK(1)")
     resp = signed_in.get("/api/v1/users/export.csv")
     assert resp.mimetype == "text/csv"
-    assert resp.headers["Content-Disposition"] == "attachment; filename=users.csv"
+    assert resp.headers["Content-Disposition"] == "attachment; filename=children.csv"
     lines = resp.get_data(as_text=True).splitlines()
-    assert lines[0] == "Username,Display name,Sites assigned,Shows approved"
+    assert lines[0] == "Sign-in name,Name,Sites assigned,Shows approved"
     assert lines[1] == "kid1,'=HYPERLINK(1),0,0"  # internal #114
+
+
+def test_the_csv_counts_the_sites_and_shows_each_child_has(signed_in):
+    ava = make_user("ava", "Ava")
+    make_user("ben", "Ben")
+    mine = make_domain(r"mine\.example")
+    make_domain(r"global\.example", is_global=1)
+    make_domain(r"infra\.example", is_global=1, protected=1)  # not counted
+    _exec("INSERT INTO user_domains (user_id, domain_id) VALUES (?, ?)", (ava, mine))
+    _exec("INSERT INTO user_shows (user_id, series_id, series_name) VALUES (?, 'G1', 'One')", (ava,))
+
+    lines = signed_in.get("/api/v1/users/export.csv").get_data(as_text=True).splitlines()
+
+    assert lines[1:] == ["ava,Ava,2,1", "ben,Ben,1,0"]
 
 
 # ---- detail ----
@@ -145,7 +148,8 @@ def test_csv_export_guards_formulas(signed_in):
 def test_unknown_user_is_404(signed_in):
     resp = signed_in.get("/api/v1/users/999")
     assert resp.status_code == 404 and _code(resp) == "users.not_found"
-    for method, path in [("put", "/password"), ("post", "/pause"), ("post", "/resume"), ("post", "/shows")]:
+    for method, path in [("put", "/password"), ("post", "/pause"), ("post", "/resume"), ("post", "/shows"),
+                         ("put", "/safesearch")]:
         resp = getattr(signed_in, method)(f"/api/v1/users/999{path}", json={"password": "x", "url": ""})
         assert resp.status_code == 404, path
     assert signed_in.get("/api/v1/users/999/domains").status_code == 404
@@ -159,16 +163,18 @@ def test_detail_shape(signed_in):
     make_schedule("Everyone time", is_global=1)
     make_schedule("School", user_ids=[alex], device_ids=[ipad], lockout_all=1)
     make_schedule("Not Alex's", user_ids=[sam])
-    make_domain(r"global\.example", is_global=1, note="Shared")
     _exec("INSERT INTO user_shows (user_id, series_id, series_name) VALUES (?, 'G1', 'Mine')", (alex,))
     _exec("INSERT INTO user_shows (user_id, series_id, series_name) VALUES (?, 'G1', 'Mine')", (sam,))
     _exec("INSERT INTO user_shows (user_id, series_id, series_name) VALUES (?, 'G2', 'Sams')", (sam,))
 
     body = signed_in.get(f"/api/v1/users/{alex}").get_json()
     assert set(body) == {"user", "active_schedules", "schedules", "schedule_gaps", "active_override",
-                         "override_schedules", "pause", "devices", "global_domains", "shows",
-                         "other_approved_shows", "blocked_categories"}
-    assert body["user"] == {"id": alex, "username": "kid1", "display_name": "Alex", "paused_at": None}
+                         "override_schedules", "devices", "youtube_search",
+                         "shows", "other_approved_shows", "safesearch", "blocked_categories", "youtube_live", "holiday",
+                         "dns_pin_enforce", "dns_pinning_checking", "now"}
+    assert body["youtube_live"] is None and body["youtube_search"] is None, "YouTube isn't on for Alex"
+    assert body["user"] == {"id": alex, "username": "kid1", "display_name": "Alex"}
+    assert body["holiday"] is None
     by_name = {s["name"]: s for s in body["schedules"]}
     assert set(by_name) == {"Everyone time", "School"}
     assert by_name["Everyone time"]["via"] == [{"kind": "everyone"}]
@@ -177,10 +183,8 @@ def test_detail_shape(signed_in):
                                              "start_time": "08:00", "end_time": "15:00"}]
     assert by_name["School"]["lockout_all"] is True and isinstance(by_name["School"]["on_now"], bool)
     assert [s["name"] for s in body["override_schedules"]] == ["Everyone time", "School"]
-    assert body["pause"] == {"pausable_device_count": 1, "paused_device_count": 0}
+    assert body["now"]["pause"] == {"by": None, "since": None, "device_count": 1, "paused_count": 0}
     assert [d["ignored"] for d in body["devices"]] == [False, True]  # labelled first, then by MAC
-    assert body["global_domains"] == [{"pattern": r"global\.example", "pattern_display": "global.example",
-                                       "is_regex": False, "mode": "splice", "note": "Shared"}]
     assert body["shows"] == [{"series_id": "G1", "series_name": "Mine"}]
     assert body["other_approved_shows"] == [{"series_id": "G2", "series_name": "Sams"}]
     assert body["active_override"] is None
@@ -214,17 +218,6 @@ def test_detail_shows_an_active_override(signed_in):
     assert override["schedule_name"] == "School" and override["expires_at"] == "2999-01-01T00:00:00Z"
 
 
-def test_assigned_domains_paginate(signed_in):
-    alex = make_user("kid1")
-    for i in range(30):
-        _exec("INSERT INTO user_domains (user_id, domain_id) VALUES (?, ?)", (alex, make_domain(rf"d{i:02}\.example")))
-    body = signed_in.get(f"/api/v1/users/{alex}/domains?page=2&per_page=25").get_json()
-    assert len(body["items"]) == 5 and body["items"][0]["pattern_display"] == "d25.example"
-    assert body["page"]["page"] == 2 and body["page"]["total"] == 30
-    clamped = signed_in.get(f"/api/v1/users/{alex}/domains?page=99&per_page=7").get_json()
-    assert clamped["page"]["per_page"] == 50 and clamped["page"]["page"] == 1
-
-
 # ---- password / pause ----
 
 def test_password(signed_in):
@@ -244,7 +237,8 @@ def test_pause_and_resume_one_user(signed_in):
     assert resp.get_json()["notice"]["text"] == "Paused the internet for 1 device."
     assert _one("SELECT quarantined_at FROM devices WHERE id = ?", (sams,))["quarantined_at"] is None
     detail = signed_in.get(f"/api/v1/users/{alex}").get_json()
-    assert ISO.match(detail["user"]["paused_at"]) and detail["pause"]["paused_device_count"] == 1
+    pause = detail["now"]["pause"]
+    assert ISO.match(pause["since"]) and (pause["by"], pause["paused_count"]) == ("person", 1)
     _exec("UPDATE devices SET quarantined_at = ? WHERE id = ?", (db.now_iso(), sams))
     assert _code(signed_in.post(f"/api/v1/users/{alex}/resume")) == "users.resume.done"
     assert _one("SELECT quarantined_at FROM devices WHERE id = ?", (sams,))["quarantined_at"] is not None
@@ -304,7 +298,6 @@ def test_remove_show(signed_in):
 def test_users_api_needs_a_session(api_client):
     assert api_client.get("/api/v1/users").status_code == 401
     assert api_client.get("/api/v1/users/export.csv").status_code == 401
-    assert api_client.post("/api/v1/users/cert-banner/dismiss", json={}).status_code == 401
 
 
 def test_users_writes_need_the_csrf_token(signed_in):
@@ -313,5 +306,41 @@ def test_users_writes_need_the_csrf_token(signed_in):
     assert client.post("/api/v1/users", json={"username": "x", "password": "y"}).status_code == 403
     assert client.delete(f"/api/v1/users/{alex}").status_code == 403
     assert client.put(f"/api/v1/users/{alex}/password", json={"password": "y"}).status_code == 403
-    assert client.post("/api/v1/users/cert-banner/dismiss", json={}).status_code == 403
+    assert client.put(f"/api/v1/users/{alex}/safesearch", json={"safesearch": "on"}).status_code == 403
     assert _one("SELECT COUNT(*) c FROM users")["c"] == 1
+
+
+# ---- SafeSearch ----
+
+def test_safesearch_override_round_trip(signed_in):
+    alex = make_user("kid1")
+    assert signed_in.get(f"/api/v1/users/{alex}").get_json()["safesearch"] == {
+        "choice": "inherit", "household_enabled": False}
+
+    notice = signed_in.put(f"/api/v1/users/{alex}/safesearch", json={"safesearch": "on"}).get_json()["notice"]
+    assert notice["code"] == "users.safesearch.saved"
+    assert notice["followup"]["code"].endswith(".apply.not_running")  # no controller in the test app
+    assert _one("SELECT safesearch FROM users WHERE id = ?", (alex,))["safesearch"] == "on"
+    assert signed_in.get(f"/api/v1/users/{alex}").get_json()["safesearch"]["choice"] == "on"
+
+    assert _code(signed_in.put(f"/api/v1/users/{alex}/safesearch", json={"safesearch": "inherit"})) == \
+        "users.safesearch.saved"
+    assert _one("SELECT safesearch FROM users WHERE id = ?", (alex,))["safesearch"] is None
+
+
+def test_safesearch_refuses_anything_but_inherit_on_or_off(signed_in):
+    alex = make_user("kid1")
+    resp = signed_in.put(f"/api/v1/users/{alex}/safesearch", json={"safesearch": "sometimes"})
+
+    assert resp.status_code == 400
+    assert (resp.get_json()["error"]["code"], resp.get_json()["error"]["field"]) == ("users.safesearch.bad_value", "safesearch")
+    assert _one("SELECT safesearch FROM users WHERE id = ?", (alex,))["safesearch"] is None
+
+
+def test_the_detail_says_which_way_inherit_goes(signed_in):
+    alex = make_user("kid1")
+    _exec("INSERT INTO settings (key, value) VALUES ('safesearch_enabled', '1') "
+          "ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+
+    assert signed_in.get(f"/api/v1/users/{alex}").get_json()["safesearch"] == {
+        "choice": "inherit", "household_enabled": True}

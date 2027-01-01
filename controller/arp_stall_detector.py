@@ -2,7 +2,7 @@
 """Detects a per-target ARP-poisoning stall by watching
 `Worker.SentCounters()` (phase3/arp-worker/internal/worker/worker.go),
 relayed to this process every heartbeat as `HeartbeatAck.sent_counters`
-(see controller/main.py's `arp_send_health`). That counter is
+(see controller/worker_link.py's `ArpSendHealth`). That counter is
 incremented unconditionally, once per target per poison tick, by
 arp-worker's own send loop -- it never depends on the target device's
 own activity (idle vs. actively browsing) or reachability, only on
@@ -47,7 +47,7 @@ _ENABLED_SETTING_KEY = "arp_stall_detector_enabled"
 # How much older than the check interval a sent_counters snapshot may be
 # before a cycle is skipped outright, rather than risk misattributing a
 # heartbeat-pipeline outage (already covered by ARP_SEND_FAILURE_THRESHOLD
-# in controller/main.py) to a per-target stall. 3x is generous slack for
+# in controller/worker_link.py) to a per-target stall. 3x is generous slack for
 # ordinary scheduling jitter while still catching a snapshot that's
 # genuinely gone stale (the heartbeat pacer itself has stopped updating it).
 _SNAPSHOT_STALE_MULTIPLE = 3
@@ -72,7 +72,7 @@ def check_once(
     `desired_state_factory` takes `conn` explicitly rather than being a
     ready-made zero-arg closure -- a `sqlite3.Connection` is only usable
     from the thread that created it, and run_loop()'s `conn` belongs to
-    THIS module's own background thread, never controller/main.py's
+    THIS module's own background thread, never the control loop's
     main-thread `desired_state_provider` closure (whose connection
     belongs there). Passing `conn` explicitly here is what makes that
     the only connection this function's desired-state read can
@@ -235,19 +235,13 @@ def run_loop(
     missed cycle just delays detecting/closing an incident by one more
     `interval`, it's never load-bearing for interception itself.
     """
-    conn_holder: dict[str, sqlite3.Connection] = {}
     state: dict[str, dict] = {}
     started: list[bool] = []
     prune_due = Throttle(PRUNE_INTERVAL_SECONDS)
 
-    def task() -> None:
+    def task(conn: sqlite3.Connection) -> None:
         import time as _time
 
-        conn = conn_holder.get("conn")
-        if conn is None:
-            conn = db.get_conn()
-            db.init_db_once(conn)
-            conn_holder["conn"] = conn
         if not started:
             # Before the first check, while `state` is still empty: retried
             # next cycle if it fails, like any other DB error here.
@@ -260,6 +254,6 @@ def run_loop(
 
         conn.commit()
 
-    pt = PeriodicTask(interval, task, on_error=on_error, on_success=on_success, thread_name="arp-stall-detector")
-    pt.start()
-    return pt
+    return PeriodicTask.with_connection(
+        interval, task, thread_name="arp-stall-detector", on_error=on_error, on_success=on_success
+    )

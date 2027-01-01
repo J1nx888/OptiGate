@@ -204,3 +204,41 @@ def test_a_version_6_backup_without_its_requests_is_refused(conn):
         assert "yt_requests" in str(exc)
     else:
         raise AssertionError("a malformed backup must be refused")
+
+
+def _live_setup(conn):
+    uid = _user(conn)
+    conn.execute("INSERT INTO yt_channels (channel_id, title, approved_at, include_live) VALUES ('UC1', 'C', ?, 1)",
+                 (db.now_iso(),))
+    conn.execute("INSERT INTO yt_channel_users (channel_id, user_id) VALUES ('UC1', ?)", (uid,))
+    conn.execute("INSERT INTO yt_live_access (channel_id) VALUES ('UC1')")
+    conn.execute("INSERT INTO yt_live_users (channel_id, user_id) VALUES ('UC1', ?)", (uid,))
+    conn.commit()
+    return uid
+
+
+def test_who_live_streams_are_on_for_round_trips(conn):
+    """Format 10 (internal #310)."""
+    uid = _live_setup(conn)
+    data = backup.export_config(conn)
+    assert [r["user_id"] for r in data["yt_live_users"]] == [uid]
+
+    conn.execute("DELETE FROM yt_live_access")
+    conn.commit()
+    backup.restore_config(conn, data)
+
+    assert [tuple(r) for r in conn.execute("SELECT channel_id, user_id FROM yt_live_users")] == [("UC1", uid)]
+
+
+def test_a_backup_from_before_live_was_per_person_turns_it_on_for_who_has_the_channel(conn):
+    """A version 9 backup only says live was on (include_live): on for
+    whoever has the channel, as the upgrade does."""
+    uid = _live_setup(conn)
+    data = backup.export_config(conn)
+    data["format_version"] = 9
+    for table in ("yt_live_access", "yt_live_users", "yt_live_groups", "yt_live_devices"):
+        del data[table]
+
+    backup.restore_config(conn, data)
+
+    assert [tuple(r) for r in conn.execute("SELECT channel_id, user_id FROM yt_live_users")] == [("UC1", uid)]

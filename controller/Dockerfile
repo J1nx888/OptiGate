@@ -4,7 +4,7 @@
 # controller/*.py into one directory, same pattern as proxy/Dockerfile
 # and dashboard/Dockerfile use for common/ -- main.py's own sys.path
 # bootstrap handles both this flat layout and a real repo checkout.
-FROM python:3.12-slim
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 # iproute2 -- controller/discovery.py's snapshot_once() shells out to
 # the real `ip neigh show` command; python:3.12-slim doesn't ship it.
@@ -32,10 +32,16 @@ RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.l
 WORKDIR /app
 
 COPY controller/requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir --require-hashes -r requirements.txt
 
 COPY common/*.py /app/
+# safesearch_table.py reads the SafeSearch engines from common/data, as in dashboard/Dockerfile.
+COPY common/data /app/data
 COPY controller/*.py /app/
+# The Technitium releases OptiGate knows (controller/technitium_versions.py).
+COPY technitium/versions.json /app/technitium_versions.json
+# Integration folders, found by common/integration_folders.py; never named here.
+COPY integrations/ /app/integrations/
 
 # The stored-secrets key file's directory (internal #176); see proxy/Dockerfile.
 # 13 is the `proxy` user of the proxy and dashboard images.

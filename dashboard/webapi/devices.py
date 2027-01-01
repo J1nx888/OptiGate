@@ -22,7 +22,7 @@ def register(bp) -> None:
             options=pagination.LIST_PAGE_SIZE_OPTIONS,
         )
         q = (request.args.get("q") or "").strip()[:200]
-        view = devices.list_view(context.conn(), q, page, per_page)
+        view = devices.list_view(context.conn(), q, request.args.get("owner") or "", page, per_page)
         info = view.pop("page")
         return responses.paginated(view.pop("items"), info, **view)
 
@@ -58,12 +58,14 @@ def register(bp) -> None:
 
     @bp.patch("/devices/<int:device_id>")
     def patch_device(device_id: int):
+        """What is absent stays as it is; an empty "label" clears the name."""
         body = payload.json_body()
         conn = context.conn()
         devices.device_or_404(conn, device_id)
         notice = devices.update_device(
-            conn, device_id, label=body.text("label", max_len=200), assignment=body.text("assignment", max_len=40),
-            bump_enabled=body.flag("bump_enabled"), bypass_login_on=body.flag("bypass_login"),
+            conn, device_id, label=body.optional_text("label", max_len=200),
+            assignment=body.optional_text("assignment", max_len=40),
+            bump_enabled=body.optional_flag("bump_enabled"), bypass_login_on=body.optional_flag("bypass_login"),
         )
         return responses.notice(notice)
 

@@ -3,7 +3,7 @@ import type { QueryKey } from '@tanstack/react-query';
 import { Trans, useTranslation } from 'react-i18next';
 
 import { overridesApi } from '@/api/endpoints/overrides';
-import { formatTimestamp } from '@/datetime/format';
+import { formatUntil } from '@/datetime/format';
 import { useHouseholdZone } from '@/datetime/useHouseholdZone';
 import { useActionMutation } from '@/hooks/useActionMutation';
 
@@ -16,7 +16,7 @@ interface Props {
   invalidate: QueryKey[];
 }
 
-/** The "Active override" card of the user and group pages. */
+/** The schedule someone was put on for now, on their own page. */
 export function ActiveOverrideCard({ override, name, invalidate }: Props) {
   const { t } = useTranslation('schedules');
   const zone = useHouseholdZone();
@@ -29,7 +29,7 @@ export function ActiveOverrideCard({ override, name, invalidate }: Props) {
           i18nKey="override.body"
           values={{
             schedule: override.schedule_name,
-            until: formatTimestamp(override.expires_at, zone),
+            until: formatUntil(override.expires_at, zone),
             name,
           }}
           components={{ strong: <strong /> }}

@@ -10,13 +10,15 @@ import zoneinfo
 from dataclasses import dataclass
 
 import db
-import matching
 import schedule_coverage
 import schedule_eval
 from services import csvexport
-from services.access import AccessSelection
+from services.access import AccessLinks, AccessSelection
+from services.always_blocked import AlwaysBlocked
+from services.applies_to import AppliesTo
 from services.pausing import STALE_SELECTION_MESSAGE
-from services.result import Notice, ServiceError, chain, not_found
+from services.overrides import ScheduleChoices
+from services.result import Notice, ServiceError, not_found
 from services.timefmt import iso_utc_dt
 
 DAY_CODES = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
@@ -137,48 +139,17 @@ def replace_schedule_windows(conn, schedule_id, windows: list[tuple[str, str, st
     )
 
 
+SCHEDULE_ACCESS = AccessLinks("schedules", "schedule_id", "schedule_users", "schedule_groups", "schedule_devices")
+
+
 def replace_schedule_access(conn, schedule_id, access: AccessSelection) -> None:
     """Replaces one schedule's whole target set (Everyone + users + groups +
-    devices). No commit, so a bulk caller can make one transaction. Never
-    touches schedule_categories: what a schedule blocks is a separate
+    devices) and ends the "Use another schedule" choices for whoever it no
+    longer covers. No commit, so a bulk caller can make one transaction.
+    Never touches schedule_categories: what a schedule blocks is a separate
     concern from who it applies to."""
-    conn.execute("UPDATE schedules SET is_global = ? WHERE id = ?", (int(access.is_global), schedule_id))
-    conn.execute("DELETE FROM schedule_users WHERE schedule_id = ?", (schedule_id,))
-    for uid in access.user_ids:
-        conn.execute("INSERT OR IGNORE INTO schedule_users (schedule_id, user_id) VALUES (?,?)", (schedule_id, uid))
-    conn.execute("DELETE FROM schedule_groups WHERE schedule_id = ?", (schedule_id,))
-    for gid in access.group_ids:
-        conn.execute("INSERT OR IGNORE INTO schedule_groups (schedule_id, group_id) VALUES (?,?)", (schedule_id, gid))
-    conn.execute("DELETE FROM schedule_devices WHERE schedule_id = ?", (schedule_id,))
-    for did in access.device_ids:
-        conn.execute("INSERT OR IGNORE INTO schedule_devices (schedule_id, device_id) VALUES (?,?)",
-                     (schedule_id, did))
-
-
-# ---------------------------------------------------------------- too large
-
-_DOMAIN_COUNT_SQL = "(SELECT COUNT(*) FROM category_domains cd WHERE cd.category_id = c.id)"
-
-
-def saved_category_ids(conn, schedule_id) -> set[int]:
-    return {r[0] for r in conn.execute("SELECT category_id FROM schedule_categories WHERE schedule_id = ?",
-                                       (schedule_id,))}
-
-
-def too_large_categories(conn, category_ids: set[int]) -> list[str]:
-    """The names of the categories among `category_ids` over
-    matching.MAX_SCOPED_CATEGORY_DOMAINS. AdGuard can switch a list that
-    size on only for the whole house (adguard_sync's
-    sync_category_subscriptions()), so a schedule that isn't for Everyone
-    would never block them -- the same rule as categories.add_to_schedule()."""
-    if not category_ids:
-        return []
-    placeholders = ",".join("?" * len(category_ids))
-    return [r["name"] for r in conn.execute(
-        f"SELECT c.name FROM categories c WHERE c.id IN ({placeholders}) AND {_DOMAIN_COUNT_SQL} > ? "
-        "ORDER BY c.name COLLATE NOCASE",
-        (*category_ids, matching.MAX_SCOPED_CATEGORY_DOMAINS),
-    )]
+    SCHEDULE_ACCESS.replace(conn, schedule_id, access)
+    ScheduleChoices(conn, schedule_id).end_uncovered()
 
 
 # ---------------------------------------------------------------- pages
@@ -219,8 +190,9 @@ def active_overrides(conn) -> list[dict]:
 
 def list_view(conn, household_time_zone: str) -> dict:
     rows = conn.execute("SELECT * FROM schedules ORDER BY is_global DESC, name").fetchall()
+    applies_to = AppliesTo(conn, SCHEDULE_ACCESS)
     return {
-        "items": [schedule_summary_json(conn, s) for s in rows],
+        "items": [{**schedule_summary_json(conn, s), "applies_to": applies_to.of(s)} for s in rows],
         "household_time_zone": household_time_zone,
         "coverage_gaps": coverage_json(schedule_coverage.with_gaps(conn, household_time_zone or "UTC")),
         "active_overrides": active_overrides(conn),
@@ -228,7 +200,9 @@ def list_view(conn, household_time_zone: str) -> dict:
 
 
 def add_schedule(conn, *, name: str, windows: list[WindowInput], time_zone: str, lockout_all: bool,
-                 is_fallback: bool) -> tuple[Notice, int]:
+                 is_fallback: bool, access: AccessSelection | None = None) -> tuple[Notice, int]:
+    """`access` None: for no one until its page says so. A schedule and who
+    it is for are saved together or not at all."""
     name = (name or "").strip()
     if not name:
         raise ServiceError("schedules.name.required", "Name is required.", field="name")
@@ -242,11 +216,13 @@ def add_schedule(conn, *, name: str, windows: list[WindowInput], time_zone: str,
                 (name, time_zone, int(lockout_all), int(is_fallback), db.now_iso()),
             ).lastrowid
             replace_schedule_windows(conn, schedule_id, parsed)
+            if access is not None:
+                replace_schedule_access(conn, schedule_id, access)
     except sqlite3.IntegrityError as exc:
         if "UNIQUE" in str(exc):
             raise ServiceError("schedules.add.duplicate", f"{name!r} already exists.", params={"name": name},
                                status=409, field="name") from exc
-        raise
+        raise ServiceError("common.stale_selection", STALE_SELECTION_MESSAGE, status=409) from exc
     return Notice("schedules.add.done", f"Added {name}.", {"name": name}), schedule_id
 
 
@@ -272,22 +248,23 @@ SCHEDULE_CHILD_COLUMNS = (
     ("schedule_users", "user_id"),
     ("schedule_groups", "group_id"),
     ("schedule_devices", "device_id"),
+    ("schedule_apps", "package, label"),
 )
 
 
 def copy_schedule(conn, schedule_id) -> tuple[Notice, int]:
     """A new schedule with the same windows, time zone, lockout setting,
-    categories and targets, named "Copy of <name>". Blocks only add up, so
+    categories, targets and apps on managed phones, named "Copy of <name>". Blocks only add up, so
     an unedited copy changes nothing. A "Shift mode now" override isn't
     copied."""
     source = schedule_or_404(conn, schedule_id)
     with db.transaction(conn):
         name = unique_schedule_name(conn, f"Copy of {source['name']}")
         new_id = conn.execute(
-            "INSERT INTO schedules (name, time_zone, lockout_all, is_fallback, is_global, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO schedules (name, time_zone, lockout_all, is_fallback, is_global, created_at, app_mode) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
             (name, source["time_zone"], source["lockout_all"], source["is_fallback"], source["is_global"],
-             db.now_iso()),
+             db.now_iso(), source["app_mode"]),
         ).lastrowid
         for table, columns in SCHEDULE_CHILD_COLUMNS:
             conn.execute(
@@ -314,43 +291,26 @@ def bulk_delete(conn, schedule_ids: set[int]) -> Notice:
 
 def bulk_access(conn, schedule_ids: set[int], access: AccessSelection) -> Notice:
     """The same targets for every checked schedule, one transaction; never
-    touches what they block. Unknown ids are skipped. A schedule with a
-    category too large for anyone but Everyone is skipped too (not fatal to
-    the batch, as in categories.bulk_access()) and named, when the new
-    targets aren't Everyone. Level "error" when nothing applied."""
+    touches what they block. Unknown ids are skipped; level "error" when
+    none of them exists."""
     if not schedule_ids:
         raise ServiceError("common.no_selection", "No schedules selected.", params={"what": "schedules"})
     placeholders = ",".join("?" * len(schedule_ids))
-    rows = conn.execute(f"SELECT id, name FROM schedules WHERE id IN ({placeholders}) ORDER BY name COLLATE NOCASE",
-                        tuple(schedule_ids)).fetchall()
-    blocked = [] if access.is_global else [
-        r for r in rows if too_large_categories(conn, saved_category_ids(conn, r["id"]))
-    ]
-    blocked_ids = {r["id"] for r in blocked}
-    applicable = [r["id"] for r in rows if r["id"] not in blocked_ids]
-    if applicable:
-        try:
-            with db.transaction(conn):
-                for schedule_id in applicable:
-                    replace_schedule_access(conn, schedule_id, access)
-        except sqlite3.IntegrityError as exc:
-            raise ServiceError("common.stale_selection", STALE_SELECTION_MESSAGE, status=409) from exc
-    n = len(applicable)
-    level = "success" if applicable else "error"
-    main = Notice("schedules.bulk_access.done", f"Access updated for {n} schedule{'s' if n != 1 else ''}.",
-                  {"count": n}, level)
-    extra = []
-    if blocked:
-        names = ", ".join(r["name"] for r in blocked)
-        extra.append(Notice(
-            "schedules.bulk_access.skipped_too_large",
-            f" Skipped (they block a category too large for anyone but Everyone): {names}.",
-            {"names": names, "max": matching.MAX_SCOPED_CATEGORY_DOMAINS}, level,
-        ))
-    return chain(main, extra)
+    existing = [r["id"] for r in conn.execute(f"SELECT id FROM schedules WHERE id IN ({placeholders})",
+                                              tuple(schedule_ids))]
+    try:
+        with db.transaction(conn):
+            for schedule_id in existing:
+                replace_schedule_access(conn, schedule_id, access)
+    except sqlite3.IntegrityError as exc:
+        raise ServiceError("common.stale_selection", STALE_SELECTION_MESSAGE, status=409) from exc
+    n = len(existing)
+    return Notice("schedules.bulk_access.done", f"Access updated for {n} schedule{'s' if n != 1 else ''}.",
+                  {"count": n}, "success" if existing else "error")
 
 
 def export_csv(conn) -> str:
+    applies_to = AppliesTo(conn, SCHEDULE_ACCESS)
     rows = []
     for s in conn.execute("SELECT * FROM schedules ORDER BY name").fetchall():
         if s["lockout_all"]:
@@ -362,7 +322,7 @@ def export_csv(conn) -> str:
         if s["is_fallback"]:
             effect += " (fallback)"
         rows.append([s["name"], "; ".join(window_label(w) for w in schedule_eval.windows_for(conn, s["id"])),
-                     s["time_zone"], effect, "Everyone" if s["is_global"] else "Per-user/group/device"])
+                     s["time_zone"], effect, applies_to.text(s)])
     return csvexport.csv_response_text(["Name", "When", "Time zone", "Effect", "Applies to"], rows)
 
 
@@ -374,20 +334,16 @@ def detail(conn, schedule_id, household_time_zone: str) -> dict:
         for table, column in (("schedule_users", "user_id"), ("schedule_groups", "group_id"),
                               ("schedule_devices", "device_id"), ("schedule_categories", "category_id"))
     }
+    always = AlwaysBlocked(conn)
     return {
         "schedule": schedule_summary_json(conn, s),
         "access": {"is_global": bool(s["is_global"]), "user_ids": ids["schedule_users"],
                    "group_ids": ids["schedule_groups"], "device_ids": ids["schedule_devices"]},
         "category_ids": ids["schedule_categories"],
-        # over_threshold: blocked by this schedule only while it is for
-        # Everyone (too_large_categories()).
         "all_categories": [
-            {"id": c["id"], "name": c["name"],
-             "over_threshold": c["domain_count"] > matching.MAX_SCOPED_CATEGORY_DOMAINS}
-            for c in conn.execute(f"SELECT c.id, c.name, {_DOMAIN_COUNT_SQL} AS domain_count FROM categories c "
-                                  "ORDER BY c.name")
+            {"id": c["id"], "name": c["name"], "always": always.of(c["id"])}
+            for c in conn.execute("SELECT id, name FROM categories ORDER BY name")
         ],
-        "max_scoped": matching.MAX_SCOPED_CATEGORY_DOMAINS,
         "coverage_gaps": coverage_json(
             schedule_coverage.with_gaps(conn, household_time_zone or "UTC", schedule_id=schedule_id)),
     }
@@ -399,9 +355,7 @@ def update_schedule(conn, schedule_id, *, name: str | None, windows: list[Window
     """One atomic save (the internal development log item 3): a bad value anywhere leaves the
     whole schedule unchanged. `name` None = unchanged. `category_ids` None =
     leave the categories as they are: the form hides that section during a
-    full lockout, so saving a lockout schedule never wipes its categories.
-    A schedule left not for Everyone may not keep a category too large to
-    be enforced on it (too_large_categories()), lockout or not."""
+    full lockout, so saving a lockout schedule never wipes its categories."""
     if name is not None:
         name = name.strip()
     if name == "":
@@ -413,17 +367,6 @@ def update_schedule(conn, schedule_id, *, name: str | None, windows: list[Window
     ).fetchone():
         raise ServiceError("schedules.name.taken", f"Another schedule is already called {name!r}.",
                            params={"name": name}, status=409, field="name")
-    if not access.is_global:
-        kept = category_ids if category_ids is not None else saved_category_ids(conn, schedule_id)
-        too_large = too_large_categories(conn, kept)
-        if too_large:
-            names = ", ".join(too_large)
-            raise ServiceError(
-                "schedules.categories.too_large",
-                f"Too large to block on a schedule that isn't for Everyone, so they would not be blocked: {names}. "
-                "Take them off this schedule, or set it for Everyone.",
-                params={"names": names, "max": matching.MAX_SCOPED_CATEGORY_DOMAINS}, status=409,
-            )
     try:
         # One transaction (internal #75): a target or category deleted since the
         # page loaded used to fail half-way, after the old targets were

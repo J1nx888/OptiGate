@@ -25,7 +25,7 @@ def _safe_write(conn: sqlite3.Connection, label: str, sql: str, params: tuple) -
     at once, this write can itself raise `sqlite3.OperationalError:
     database is locked` -- and since these functions are most often
     called FROM an except block already handling some other failure
-    (controller/main.py's run_cycle()), an uncaught second exception
+    (controller/worker_link.py's ReconcileCycle), an uncaught second exception
     here would escape past that try/except and crash the entire caller.
     A failure to WRITE a health status is strictly less severe than
     whatever it was trying to report, or than killing the loop that
@@ -48,7 +48,7 @@ def _safe_write(conn: sqlite3.Connection, label: str, sql: str, params: tuple) -
 
 def report_healthy(conn: sqlite3.Connection, applied_generation: int) -> None:
     """Call this once per successful reconciliation cycle (see
-    controller/main.py's run())."""
+    controller/worker_link.py's ReconcileCycle)."""
     now = db.now_iso()
     _safe_write(
         conn,
@@ -58,15 +58,21 @@ def report_healthy(conn: sqlite3.Connection, applied_generation: int) -> None:
         "VALUES (1, ?, 'running', ?, NULL) "
         "ON CONFLICT(singleton_id) DO UPDATE SET "
         "applied_generation = excluded.applied_generation, mode = 'running', "
-        "last_healthy_at = excluded.last_healthy_at, fail_open_reason = NULL",
+        "last_healthy_at = excluded.last_healthy_at, fail_open_reason = NULL, still_intercepting = NULL",
         (applied_generation, now),
     )
 
 
 def report_fail_open(
-    conn: sqlite3.Connection, reason: str, applied_generation: int | None = None
+    conn: sqlite3.Connection, reason: str, applied_generation: int | None = None,
+    *, still_intercepting: bool | None = None,
 ) -> None:
     """Call this when the pipeline is unhealthy.
+
+    still_intercepting says what that means for the devices: True when
+    arp-worker keeps the last targets it was given, False when they go
+    straight to the router, None when neither is known. The Health page
+    words the failure from it.
 
     applied_generation defaults to None, leaving the column untouched --
     the right choice when the reconciliation cycle itself is what
@@ -86,22 +92,23 @@ def report_fail_open(
         _safe_write(
             conn,
             "report_fail_open",
-            "INSERT INTO interception_runtime (singleton_id, mode, fail_open_reason) "
-            "VALUES (1, 'fail_open', ?) "
+            "INSERT INTO interception_runtime (singleton_id, mode, fail_open_reason, still_intercepting) "
+            "VALUES (1, 'fail_open', ?, ?) "
             "ON CONFLICT(singleton_id) DO UPDATE SET mode = 'fail_open', "
-            "fail_open_reason = excluded.fail_open_reason",
-            (reason,),
+            "fail_open_reason = excluded.fail_open_reason, still_intercepting = excluded.still_intercepting",
+            (reason, still_intercepting),
         )
     else:
         _safe_write(
             conn,
             "report_fail_open",
-            "INSERT INTO interception_runtime (singleton_id, applied_generation, mode, fail_open_reason) "
-            "VALUES (1, ?, 'fail_open', ?) "
+            "INSERT INTO interception_runtime "
+            "(singleton_id, applied_generation, mode, fail_open_reason, still_intercepting) "
+            "VALUES (1, ?, 'fail_open', ?, ?) "
             "ON CONFLICT(singleton_id) DO UPDATE SET "
             "applied_generation = excluded.applied_generation, mode = 'fail_open', "
-            "fail_open_reason = excluded.fail_open_reason",
-            (applied_generation, reason),
+            "fail_open_reason = excluded.fail_open_reason, still_intercepting = excluded.still_intercepting",
+            (applied_generation, reason, still_intercepting),
         )
 
 
@@ -175,6 +182,6 @@ def report_repair_only(conn: sqlite3.Connection, reason: str) -> None:
         "INSERT INTO interception_runtime (singleton_id, mode, fail_open_reason) "
         "VALUES (1, 'repair_only', ?) "
         "ON CONFLICT(singleton_id) DO UPDATE SET mode = 'repair_only', "
-        "fail_open_reason = excluded.fail_open_reason",
+        "fail_open_reason = excluded.fail_open_reason, still_intercepting = NULL",
         (reason,),
     )

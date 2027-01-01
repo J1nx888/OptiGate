@@ -22,7 +22,7 @@ import integration_registry
 import system_events
 import yt_api
 import yt_policy
-from periodic import PeriodicTask, Throttle
+from periodic import PeriodicTask, RunNowRequest, Throttle
 
 log = logging.getLogger(__name__)
 
@@ -286,9 +286,9 @@ def prune(conn: sqlite3.Connection) -> None:
     conn.execute(
         "DELETE FROM yt_search_cache WHERE fetched_at < ?", (db.iso_secs_ago(SEARCH_CACHE_HOURS * 60 * 60),)
     )
-    conn.execute("DELETE FROM yt_watch_events WHERE ts < ?", (history_cutoff,))
+    yt_policy.WATCH_LOG.prune(conn, history_cutoff)
     conn.execute("DELETE FROM yt_searches WHERE ts < ?", (history_cutoff,))
-    conn.execute("DELETE FROM yt_api_calls WHERE ts < ?", (history_cutoff,))
+    yt_api.CALLS.prune(conn, history_cutoff)
     conn.execute(
         "DELETE FROM yt_requests WHERE status <> 'pending' AND decided_at < ?", (history_cutoff,)
     )
@@ -379,16 +379,6 @@ def sync_once(conn: sqlite3.Connection) -> dict[str, int]:
     return summary
 
 
-def _run_now_requested(conn: sqlite3.Connection, state: dict[str, object]) -> bool:
-    """The dashboard's "Sync now" writes a fresh timestamp; each new value
-    is consumed exactly once (network_sweep.py's pattern)."""
-    requested = db.get_setting(conn, yt_policy.SYNC_RUN_NOW_SETTING, "") or ""
-    if not requested or requested == state.get("last_run_now"):
-        return False
-    state["last_run_now"] = requested
-    return True
-
-
 def _interval_seconds(conn: sqlite3.Connection) -> float:
     hours = yt_policy.int_setting(conn, yt_policy.SYNC_INTERVAL_SETTING)
     if _percent_used(conn) >= SLOW_DOWN_PERCENT:
@@ -398,32 +388,21 @@ def _interval_seconds(conn: sqlite3.Connection) -> float:
 
 def run_loop(on_error=None, on_success=None) -> PeriodicTask:
     """Start the loop on its own thread until the returned task's stop().
-    Snapshots the current "Sync now" value first, on this thread, so an old
-    click isn't mistaken for a new one after a restart (network_sweep.py)."""
-    state: dict[str, object] = {}
+    The dashboard's "Sync now" (a RunNowRequest) syncs at the next check
+    whatever the interval."""
+    last_sync: list[float] = []
     prune_due = Throttle(PRUNE_INTERVAL_SECONDS)
-    seed = db.get_conn()
-    try:
-        db.init_db_once(seed)
-        state["last_run_now"] = db.get_setting(seed, yt_policy.SYNC_RUN_NOW_SETTING, "") or ""
-    finally:
-        seed.close()
+    run_now = RunNowRequest.seen_at_start(yt_policy.SYNC_RUN_NOW_SETTING)
 
-    def task() -> None:
-        conn = state.get("conn")
-        if conn is None:
-            conn = db.get_conn()
-            db.init_db_once(conn)
-            state["conn"] = conn
+    def task(conn: sqlite3.Connection) -> None:
         if prune_due.due():
             prune(conn)
 
         check_quota_alerts(conn)
-        manual = _run_now_requested(conn, state)
-        last = state.get("last_sync_monotonic")
-        if not manual and isinstance(last, float) and time.monotonic() - last < _interval_seconds(conn):
+        manual = run_now.consume(conn)
+        if not manual and last_sync and time.monotonic() - last_sync[0] < _interval_seconds(conn):
             return
-        state["last_sync_monotonic"] = time.monotonic()
+        last_sync[:] = [time.monotonic()]
         summary = sync_once(conn)
         log.info("youtube sync: %s%s", summary, " (manual)" if manual else "")
         if manual:
@@ -433,8 +412,6 @@ def run_loop(on_error=None, on_success=None) -> PeriodicTask:
                 f"{summary['new_videos']} new video(s), {summary['refreshed']} refreshed.",
             )
 
-    task_ = PeriodicTask(
-        CHECK_INTERVAL_SECONDS, task, on_error=on_error, on_success=on_success, thread_name="yt-sync"
+    return PeriodicTask.with_connection(
+        CHECK_INTERVAL_SECONDS, task, thread_name="yt-sync", on_error=on_error, on_success=on_success
     )
-    task_.start()
-    return task_

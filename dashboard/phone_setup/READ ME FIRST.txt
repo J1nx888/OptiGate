@@ -1,0 +1,14 @@
+OptiGate phone setup kit
+========================
+
+Follow the phone setup guide on the dashboard: open Integrations > Away from
+home and press "Set up a phone". It says when to run this kit.
+
+Windows:      double-click "Set up the phone (Windows).cmd".
+Mac / Linux:  open Terminal, type  bash  and a space, drag setup-phone.sh into
+              the window, and press Return.
+
+The kit holds the OptiGate app (optigate.apk) and the setup scripts. If the
+computer doesn't have Google's Android platform tools, the setup offers to
+download them from Google into this folder. Each run writes setup-log.txt
+here: it shows what the phone answered, if something goes wrong.

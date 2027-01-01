@@ -17,11 +17,11 @@ back HAProxy's own config so a restart doesn't briefly fail open:
    configured `mode='bump'` or `mode='splice'`. Deliberately scoped to
    BOTH modes, not bump-only: `proxy/sni_helper.py`'s handle_splice()
    performs a real per-user/device authorization check for splice-mode
-   domains at the SNI layer (a backstop against DNS-tier bypass
-   `controller/adguard_sync.py`'s own build_anti_doh_rules() docstring
-   already documents) that must keep reaching Squid. Deliberately
-   UNSCOPED by user/device/group, unlike adguard_sync.py's own
-   per-client rule generation: sni-router's only job is "could this
+   domains at the SNI layer (a backstop against DNS-tier bypass, e.g.
+   DNS-over-HTTPS, which controller/dns_rules.py's AntiDohRules only
+   narrows) that must keep reaching Squid. Deliberately UNSCOPED by
+   user/device/group, unlike the DNS policy's own per-client rules:
+   sni-router's only job is "could this
    connection possibly need Squid at all," never "who's actually
    authorized for it" -- that real decision still happens entirely
    inside Squid (sni_helper.py/authz_helper.py), unchanged. Any device
@@ -34,12 +34,13 @@ back HAProxy's own config so a restart doesn't briefly fail open:
    sites). HAProxy's own ACL treats a match here as an explicit route
    to Squid, never folded into the "no match" default -- see
    haproxy.cfg.template's own comment for why this fails closed instead
-   of silently bypassing Squid if the DNS-side ECH-strip mechanism
-   (adguard_sync.build_ech_strip_rules()) ever regresses.
+   of silently bypassing Squid if the DNS-side ECH strip
+   (dns_rules.EchStripRules: every name's HTTPS record, withheld by the
+   OptiGate DNS App from the devices sent here) ever regresses.
 
 Same idempotent full-reconcile shape as everywhere else in this
 codebase (phase3/nftables-manager's flush-before-re-add,
-adguard_sync.py's whole-block replace): every cycle recomputes the
+controller/dns_policy.py's whole-file rewrite): every cycle recomputes the
 complete desired state, compares it with what HAProxy holds live
 (`show acl`), and when they differ replaces the whole list in one
 versioned transaction (`prepare acl`/`add acl @ver`/`commit acl @ver`),
@@ -57,16 +58,6 @@ switched back on (internal #172, production, 2026-10-10). Closing them makes
 every device reconnect, and the new connection is matched against the
 new list.
 
-Also runs a proactive divergence check (_check_ech_strip_divergence
-below) confirming AdGuard's live rules actually carry the ECH-strip
-rule adguard_sync.build_ech_strip_rules() currently expects for each
-bump-mode domain -- catching a regression at its root (the DNS-side
-mechanism itself) instead of waiting to infer it later from a Squid-side
-forgery-kill or, under sni-router, a silent bypass. Optional: only runs
-when AdGuard credentials are actually available, since this module's
-core job (the domain-list sync above) has nothing to do with AdGuard at
-all.
-
 Finally, checks the host-level prerequisites sni-router's Squid relay
 depends on but can't guarantee from inside its own container
 (_check_relay_prerequisites below) -- both have silently broken the
@@ -78,21 +69,20 @@ from __future__ import annotations
 
 import csv
 import logging
-import os
 import re
 import sqlite3
 import subprocess
 from pathlib import Path
 from typing import Callable
 
-import adguard_client
-import adguard_sync
 import db
 import health
 import matching
 import system_events
+from atomic_file import AtomicFile
 from haproxy_admin_client import DEFAULT_ADMIN_SOCKET_PATH, HAProxyAdminClient, HAProxyAdminError, escape_cli_arg
 from periodic import PeriodicTask
+from portable_regex import PortableRegex
 
 log = logging.getLogger("controller.sni_router_sync")
 
@@ -119,6 +109,15 @@ ROUTE_LOCALNET_PATH = Path("/proc/sys/net/ipv4/conf/all/route_localnet")
 # Where the current relay prerequisite problem is kept for the Health
 # page (absent = none). Runtime status, not configuration.
 RELAY_PROBLEM_SETTING = "sni_router_relay_problem"
+_RELAY_EVENT_SOURCE = "sni_router_relay"
+# The site rules left out of the list, for the Health page (absent = none).
+LEFT_OUT_SETTING = "sni_router_left_out_rules"
+_LEFT_OUT_EVENT_SOURCE = "sni_router_rules"
+# How many of them the Health page and the event name.
+_LEFT_OUT_NAMED = 5
+
+# A name may end in dots and still reach the same site.
+_TRAILING_DOTS = r"\.*"
 
 
 # HAProxy's CLI command that ends every connection being relayed straight
@@ -196,21 +195,20 @@ def _acl_patterns_for_domains(raw_patterns: list[str]) -> list[str]:
     (common/matching.py's domain_suffix_regex_body()), `(?i)`-prefixed
     for HAProxy's PCRE2 ACL matching -- so a domain reaches Squid here
     under precisely the same suffix-match rules that decide what
-    happens to it once it does."""
-    return [f"(?i){matching.domain_suffix_regex_body(p)}" for p in raw_patterns]
+    happens to it once it does.
 
+    A name's trailing dots are allowed for here alone: Python compares
+    names without them, and HAProxy matches the SNI as the device sent it,
+    so `youtube.com.` used to be relayed past Squid (internal #823).
 
-def _atomic_write_lines(path: str, lines: list[str]) -> None:
-    """Writes `lines` (one per line) to `path`, atomically (write to a
-    temp file in the same directory, then os.replace) -- so a reader
-    (HAProxy at boot, via its ACL `-f` file) never sees a half-written
-    file, and a crash mid-write leaves the previous good version intact
-    rather than a truncated one."""
-    tmp_path = f"{path}.tmp"
-    with open(tmp_path, "w", encoding="utf-8") as f:
-        for line in lines:
-            f.write(line + "\n")
-    os.replace(tmp_path, path)
+    Only for patterns PortableRegex accepts: HAProxy refuses the whole list,
+    every cycle and at its next start, over one it can't read (internal #823) or
+    one holding a control character (internal #463)."""
+    pushable = []
+    for pattern in raw_patterns:
+        whole_name = matching.domain_suffix_regex_body(pattern).removesuffix("$")
+        pushable.append(f"(?i){whole_name}{_TRAILING_DOTS}$")
+    return pushable
 
 
 def _live_acl_patterns(client: HAProxyAdminClient, file_path: str) -> list[str]:
@@ -242,7 +240,8 @@ def _reconcile_acl_file(client: HAProxyAdminClient, file_path: str, desired_patt
     their connections straight out, bypassing Squid. Nothing is pushed
     when the live list already matches. Every pattern is escaped for
     HAProxy's CLI parser and every reply checked (internal #50)."""
-    _atomic_write_lines(file_path, desired_patterns)
+    # Atomic, so HAProxy restarting from its ACL `-f` file never reads half a list.
+    AtomicFile(file_path).write_lines(desired_patterns)
     live_patterns = _live_acl_patterns(client, file_path)
     if live_patterns == desired_patterns:
         return
@@ -276,66 +275,15 @@ def _cut_passthrough_connections(client: HAProxyAdminClient) -> None:
     log.info("sni_router_sync: a domain was added; closed the open pass-through connections")
 
 
-def _check_ech_strip_divergence(
-    conn: sqlite3.Connection, adguard_url: str, adguard_username: str, adguard_password: str
-) -> None:
-    """For each mode='bump' domain adguard_sync.build_ech_strip_rules()
-    currently says SHOULD have an active ECH-strip rule (at least one
-    eligible device authorized for it), confirms that exact rule text
-    is present in AdGuard's LIVE custom rules right now -- catching a
-    regression at its root (the DNS-side ECH-strip mechanism itself)
-    instead of waiting to infer it later from a Squid-side forgery-kill
-    or, under sni-router, a silent bypass (see this module's own
-    KNOWN_ECH_PLACEHOLDER_PATTERNS docstring for why that safety net
-    alone isn't trusted as the sole mitigation -- it only covers
-    CURRENTLY-known placeholder strings, not a future one). Reuses
-    adguard_sync.build_ech_strip_rules()/adguard_client.get_custom_rules()
-    directly rather than re-deriving either.
-
-    Best-effort: any AdGuardError here is logged and skipped, never
-    allowed to fail the rest of this sync cycle -- the domain-list sync
-    in sync_once() is this module's real job; this check is a bonus
-    safety net on top of it, not a precondition for it.
-    """
-    try:
-        expected_rules = adguard_sync.build_ech_strip_rules(conn)
-        if not expected_rules:
-            return
-        current_rules = set(adguard_client.get_custom_rules(adguard_url, adguard_username, adguard_password))
-    except adguard_client.AdGuardError as exc:
-        log.warning("sni_router_sync: couldn't check ECH-strip rule status: %s", exc)
-        return
-
-    missing = [rule for rule in expected_rules if rule not in current_rules]
-    if missing:
-        system_events.log_event(
-            conn,
-            "sni_router_ech_check",
-            "error",
-            f"{len(missing)} expected ECH-strip rule(s) missing from AdGuard's live "
-            "rules -- a bump-mode domain may be ECH-fronted with no strip rule active",
-            detail="; ".join(missing),
-        )
-
-
 def sync_once(
     conn: sqlite3.Connection,
     admin_socket_path: str = DEFAULT_ADMIN_SOCKET_PATH,
     config_dir: str = DEFAULT_CONFIG_DIR,
-    adguard_url: str | None = None,
-    adguard_username: str | None = None,
-    adguard_password: str | None = None,
 ) -> int:
     """One full sync cycle. Returns the number of bump/splice domain
-    patterns currently pushed to sni-router.
-
-    adguard_url/adguard_username/adguard_password are optional -- when
-    all three are given, also runs the ECH-strip divergence check (see
-    _check_ech_strip_divergence above); when any is missing, that check
-    is silently skipped. This function's core job (syncing the domain
-    list to HAProxy) has nothing to do with AdGuard at all.
-    """
-    raw_patterns = _fetch_bump_or_splice_patterns(conn)
+    patterns currently pushed to sni-router."""
+    stored = _fetch_bump_or_splice_patterns(conn)
+    raw_patterns = [pattern for pattern in stored if PortableRegex(pattern).is_portable()]
     client = HAProxyAdminClient(admin_socket_path)
 
     _reconcile_acl_file(
@@ -351,9 +299,7 @@ def sync_once(
     _cut_passthrough_connections(client)
 
     _capture_backend_stats(conn, client)
-
-    if adguard_url and adguard_username and adguard_password:
-        _check_ech_strip_divergence(conn, adguard_url, adguard_username, adguard_password)
+    _record_left_out(conn, [pattern for pattern in stored if pattern not in raw_patterns])
 
     # Last, so the domain sync above still happens when this fails. Its own
     # status, not this cycle's: the domain list is in sync either way, and
@@ -368,19 +314,42 @@ def sync_once(
     return len(raw_patterns)
 
 
+def _record_left_out(conn: sqlite3.Connection, patterns: list[str]) -> None:
+    """Says which site rules aren't in the list: their sites are relayed past Squid's checks."""
+    if not patterns:
+        _record_problem(conn, LEFT_OUT_SETTING, _LEFT_OUT_EVENT_SOURCE, None, "Every site rule is in use again")
+        return
+
+    named = ", ".join(repr(pattern) for pattern in patterns[:_LEFT_OUT_NAMED])
+    more = f" and {len(patterns) - _LEFT_OUT_NAMED} more" if len(patterns) > _LEFT_OUT_NAMED else ""
+    _record_problem(
+        conn, LEFT_OUT_SETTING, _LEFT_OUT_EVENT_SOURCE,
+        f"Site rules OptiGate can't use, so their sites aren't checked: {named}{more}. Write them another way in Rules > Sites.",
+        "Every site rule is in use again",
+    )
+
+
 def _record_relay_problem(conn: sqlite3.Connection, problem: str | None) -> None:
-    """Stores the relay prerequisite problem (None = all good) in the
-    RELAY_PROBLEM_SETTING row the Health page reads, and logs a system
-    event only when it appears, changes or clears -- not every 30s."""
-    previous = db.get_setting(conn, RELAY_PROBLEM_SETTING)
+    _record_problem(
+        conn, RELAY_PROBLEM_SETTING, _RELAY_EVENT_SOURCE, problem, "sni-router's Squid relay prerequisites are back",
+    )
+
+
+def _record_problem(
+    conn: sqlite3.Connection, setting: str, source: str, problem: str | None, recovered: str,
+) -> None:
+    """Stores a problem (None = all good) in the settings row the Health
+    page reads, and logs a system event only when it appears, changes or
+    clears -- not every 30s."""
+    previous = db.get_setting(conn, setting)
     if problem == previous:
         return
     if problem is None:
-        conn.execute("DELETE FROM settings WHERE key = ?", (RELAY_PROBLEM_SETTING,))
-        system_events.log_event(conn, "sni_router_relay", "recovery", "sni-router's Squid relay prerequisites are back")
+        conn.execute("DELETE FROM settings WHERE key = ?", (setting,))
+        system_events.log_event(conn, source, "recovery", recovered)
     else:
-        db.set_setting(conn, RELAY_PROBLEM_SETTING, problem)
-        system_events.log_event(conn, "sni_router_relay", "error", problem)
+        db.set_setting(conn, setting, problem)
+        system_events.log_event(conn, source, "error", problem)
 
 
 def _capture_backend_stats(conn: sqlite3.Connection, client: HAProxyAdminClient) -> None:
@@ -422,15 +391,12 @@ def run_loop(
     interval: float,
     admin_socket_path: str = DEFAULT_ADMIN_SOCKET_PATH,
     config_dir: str = DEFAULT_CONFIG_DIR,
-    adguard_url: str | None = None,
-    adguard_username: str | None = None,
-    adguard_password: str | None = None,
     on_error: Callable[[Exception], None] | None = None,
     on_success: Callable[[], None] | None = None,
 ) -> PeriodicTask:
     """Starts sync_once() running on a fixed interval, on its own
     background thread, until the returned PeriodicTask.stop() is
-    called -- same shape as controller/adguard_sync.py's own run_loop(),
+    called -- same shape as every other controller loop,
     including opening its own DB connection lazily on the background
     thread (sqlite3.Connection objects are only usable from the thread
     that created them).
@@ -441,32 +407,18 @@ def run_loop(
     that table the way nftables-manager's own Go process does for its
     own nft_mode columns, so this task reports on its behalf. The
     exception is re-raised after recording health so on_error's own
-    system_events reporting (see controller/main.py's _events()) still
+    system_events reporting (see controller/background_tasks.py's LoopEvents) still
     fires too -- the two mechanisms are complementary, not alternatives.
     """
-    state: dict = {}
-
-    def task() -> None:
-        conn = state.get("conn")
-        if conn is None:
-            conn = db.get_conn()
-            db.init_db_once(conn)
-            state["conn"] = conn
+    def task(conn: sqlite3.Connection) -> None:
         try:
-            sync_once(
-                conn,
-                admin_socket_path,
-                config_dir,
-                adguard_url=adguard_url,
-                adguard_username=adguard_username,
-                adguard_password=adguard_password,
-            )
+            sync_once(conn, admin_socket_path, config_dir)
         except Exception as exc:
             health.report_sni_router_fail_open(conn, str(exc))
             raise
         else:
             health.report_sni_router_healthy(conn)
 
-    pt = PeriodicTask(interval, task, on_error=on_error, on_success=on_success, thread_name="sni-router-sync")
-    pt.start()
-    return pt
+    return PeriodicTask.with_connection(
+        interval, task, thread_name="sni-router-sync", on_error=on_error, on_success=on_success
+    )

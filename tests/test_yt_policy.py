@@ -1,5 +1,5 @@
-"""common/yt_policy.py: stages, approvals, the per-video decision, the
-Watch page's origins and the embed domain row."""
+"""common/yt_policy.py: stages, approvals, the per-video decision and
+the embed domain row."""
 from __future__ import annotations
 
 import pytest
@@ -23,10 +23,10 @@ def _user(conn, name="kid", **cols):
     return uid
 
 
-def _device(conn, *, user_id=None, group_id=None, stage=None, mac="aa:bb:cc:00:00:01"):
+def _device(conn, *, user_id=None, group_id=None, mac="aa:bb:cc:00:00:01"):
     did = conn.execute(
-        "INSERT INTO devices (mac_address, user_id, group_id, youtube_stage, created_at) VALUES (?, ?, ?, ?, ?)",
-        (mac, user_id, group_id, stage, db.now_iso()),
+        "INSERT INTO devices (mac_address, user_id, group_id, created_at) VALUES (?, ?, ?, ?)",
+        (mac, user_id, group_id, db.now_iso()),
     ).lastrowid
     return conn.execute("SELECT * FROM devices WHERE id = ?", (did,)).fetchone()
 
@@ -57,15 +57,15 @@ def test_nobody_is_affected_while_the_household_switch_is_off(conn):
     assert yt_policy.effective_stage(conn, device) is None
 
 
-def test_only_the_persons_switch_counts_never_the_device_or_a_legacy_stage(conn):
+def test_only_the_persons_switch_counts_never_a_legacy_stage(conn):
     db.set_setting(conn, yt_policy.ENABLED_SETTING, "1")
     on = _user(conn, youtube_stage="curated")
     off = _user(conn, "other")
     legacy = _user(conn, "legacy", youtube_stage="kids")
     assert yt_policy.effective_stage(conn, _device(conn, user_id=on)) == "curated"
-    assert yt_policy.effective_stage(conn, _device(conn, user_id=off, stage="curated", mac="m2")) is None
+    assert yt_policy.effective_stage(conn, _device(conn, user_id=off, mac="m2")) is None
     assert yt_policy.effective_stage(conn, _device(conn, user_id=legacy, mac="m3")) is None
-    assert yt_policy.effective_stage(conn, _device(conn, stage="curated", mac="m4")) is None, "no person: out of scope"
+    assert yt_policy.effective_stage(conn, _device(conn, mac="m4")) is None, "no person: out of scope"
 
 
 @pytest.mark.parametrize("bump_ok,blocked_now,expected_embed", [
@@ -73,10 +73,13 @@ def test_only_the_persons_switch_counts_never_the_device_or_a_legacy_stage(conn)
 ])
 def test_dns_deny_hosts_for_a_switched_on_person(bump_ok, blocked_now, expected_embed):
     hosts = yt_policy.dns_deny_hosts("curated", bump_ok, blocked_now)
-    assert set(yt_policy.SITE_HOSTS) <= set(hosts)
+    assert {"youtube.com", "www.youtube.com", "m.youtube.com",
+            "music.youtube.com", "youtube.googleapis.com", "www.youtubeeducation.com"} <= set(hosts)
     assert (yt_policy.EMBED_HOST in hosts) is expected_embed
     # Only YouTube itself is ever denied: nothing YouTube Kids or the apps need.
-    assert not any("youtubekids" in h or "googleapis" in h or h == "s.youtube.com" for h in hosts)
+    assert not any("youtubekids" in host for host in hosts)
+    assert not {"s.youtube.com", "youtubei.googleapis.com", "jnn-pa.googleapis.com",
+                "kidsmanagement-pa.googleapis.com"} & set(hosts)
 
 
 @pytest.mark.parametrize("stage", [None, "kids", "off", "app", "bogus"])
@@ -177,29 +180,6 @@ def test_resolver_is_used_only_for_an_unknown_video_and_its_failures_fail_closed
     assert yt_policy.decide_video(conn, device, VID, resolver=found).allowed
 
 
-def test_the_only_watch_origin_is_the_kids_origin_on_port_443(conn, monkeypatch):
-    """Neither the admin port nor the box's own address is a Watch
-    page's origin (internal #174)."""
-    monkeypatch.setenv("DASHBOARD_URL", "http://192.168.1.200:8787")
-
-    assert yt_policy.watch_origins(conn) == {"https://optigate.home"}
-    assert yt_policy.canonical_watch_origin(conn) == "https://optigate.home"
-
-    db.set_setting(conn, "optigate_hostname_prefix", "house")
-    assert yt_policy.watch_origins(conn) == {"https://house.home"}
-
-
-@pytest.mark.parametrize("referer,origin", [
-    ("https://optigate.home:8787/", "https://optigate.home:8787"),
-    ("https://OptiGate.Home:8787/watch?x=1", "https://optigate.home:8787"),
-    ("https://optigate.home/", "https://optigate.home"),
-    ("http://optigate.home:8787/", None),
-    ("-", None), ("", None), (None, None), ("https://[bad", None),
-])
-def test_referer_origin(referer, origin):
-    assert yt_policy.referer_origin(referer) == origin
-
-
 def test_ensure_embed_domain_creates_then_repairs_the_row(conn):
     first = yt_policy.ensure_embed_domain(conn)
     conn.execute("UPDATE domains SET mode = 'splice', protected = 0 WHERE id = ?", (first,))
@@ -276,8 +256,32 @@ def test_a_stream_plays_only_where_the_channels_live_streams_are_on(conn, state)
     decision = yt_policy.decide_video(conn, device, VID)
     assert (decision.allowed, decision.reason) == (False, "yt_live_not_included")
 
-    conn.execute("UPDATE yt_channels SET include_live = 1, include_videos = 0, include_shorts = 1")
+    conn.execute("UPDATE yt_channels SET include_videos = 0, include_shorts = 1")
+    conn.execute("INSERT INTO yt_live_access (channel_id, everyone) VALUES (?, 1)", (CH,))
     assert yt_policy.decide_video(conn, device, VID) == VideoDecision(True, "yt_channel_approved", "Big Buck Bunny")
+
+
+def test_live_on_for_one_person_never_plays_a_stream_for_another(conn):
+    """internal #310: live streams are per person, like the channel itself."""
+    sam = _device(conn, user_id=_user(conn, "sam"))
+    alex = _device(conn, user_id=_user(conn, "alex"), mac="aa:bb:cc:00:00:02")
+    _channel(conn, everyone=1)
+    _video(conn)
+    conn.execute("UPDATE yt_videos SET live_state = 'live'")
+    conn.execute("INSERT INTO yt_live_access (channel_id) VALUES (?)", (CH,))
+    conn.execute("INSERT INTO yt_live_users (channel_id, user_id) VALUES (?, ?)", (CH, sam["user_id"]))
+
+    assert yt_policy.decide_video(conn, sam, VID).allowed is True
+    assert yt_policy.decide_video(conn, alex, VID).reason == "yt_live_not_included"
+
+
+def test_live_on_without_the_channel_plays_nothing(conn):
+    device = _device(conn, user_id=_user(conn))
+    _channel(conn)
+    _video(conn)
+    conn.execute("UPDATE yt_videos SET live_state = 'live'")
+    conn.execute("INSERT INTO yt_live_access (channel_id, everyone) VALUES (?, 1)", (CH,))
+    assert yt_policy.decide_video(conn, device, VID).reason == "yt_not_approved"
 
 
 def test_a_directly_approved_stream_plays_without_the_live_switch(conn):

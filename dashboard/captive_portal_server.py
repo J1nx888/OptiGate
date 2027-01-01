@@ -39,7 +39,7 @@ There is no admin action on this page any more (internal #43): it used to
 take the dashboard admin password over plain HTTP, readable by anyone
 who could see the LAN traffic. Instead the page shows the device's IP
 and MAC address, so a parent can find it in the dashboard's HTTPS
-"Devices awaiting login" card and Bypass, Ignore or assign it there.
+"New on the network" card and say whose it is there.
 
 The kid login requires a device name before it succeeds, unless the
 device already has one -- see `_render()`'s and `_handle_login()`'s own
@@ -76,6 +76,11 @@ _LOGIN_LIMITER = rate_limit.RateLimiter(_MAX_ATTEMPTS, _WINDOW_SECONDS)
 _ACCOUNT_MAX_ATTEMPTS = 10
 _ACCOUNT_WINDOW_SECONDS = 300.0
 _ACCOUNT_LIMITER = rate_limit.RateLimiter(_ACCOUNT_MAX_ATTEMPTS, _ACCOUNT_WINDOW_SECONDS)
+
+# A password check takes a core for a fifth of a second or more, and this
+# server has a thread for every connection (internal #823). The rest wait their turn.
+_PASSWORD_CHECKS_AT_ONCE = 2
+_PASSWORD_CHECKS = threading.BoundedSemaphore(_PASSWORD_CHECKS_AT_ONCE)
 
 # Verified against when the username doesn't exist, so a wrong username
 # costs the same PBKDF2 time as a wrong password and response timing
@@ -147,8 +152,8 @@ stroke-linecap='round' stroke-linejoin='round'><path d='M12 3l8 3.5v5.2c0 4.7-3.
   <button type="submit">Sign in</button>
 </form>
 <div class="device">
-<p><strong>Parent?</strong> Let this device online, ignore it, or put it in a group from the
-dashboard's <em>Devices awaiting login</em> list. It's this device:</p>
+<p><strong>Parent?</strong> Let this device online, leave it unfiltered, or put it in a group from the
+dashboard under <em>Devices &gt; New on the network</em>. It's this device:</p>
 {device_info}
 </div>
 </body></html>
@@ -313,13 +318,14 @@ class _CaptivePortalHandler(BaseHTTPRequestHandler):
         finally:
             conn.close()
 
+    def _refuse_limited(self, conn: sqlite3.Connection, client_ip: str, username: str) -> None:
+        log.warning("rate-limited login attempt from %s for %r", client_ip, username)
+        self._send_html(200, self._page(conn, "Too many attempts -- wait a minute before trying again."))
+
     def _handle_login(self, conn: sqlite3.Connection, username: str, password: str, label: str) -> None:
         client_ip = self.client_address[0]
         if _LOGIN_LIMITER.is_limited(client_ip) or _ACCOUNT_LIMITER.is_limited(username.lower()):
-            log.warning("rate-limited login attempt from %s for %r", client_ip, username)
-            self._send_html(
-                200, self._page(conn, "Too many attempts -- wait a minute before trying again.")
-            )
+            self._refuse_limited(conn, client_ip, username)
             return
 
         device = resolve_device(conn, client_ip)
@@ -358,10 +364,20 @@ class _CaptivePortalHandler(BaseHTTPRequestHandler):
         user = conn.execute(
             "SELECT * FROM users WHERE username = ? COLLATE NOCASE", (username,)
         ).fetchone()
-        password_ok = auth.verify_password(password, user["password_hash"] if user else _DUMMY_PASSWORD_HASH)
+
+        # Counted before the check, so guesses sent at the same moment can't all get through (internal #823).
+        # Only real accounts are counted: made-up names would each hold memory (internal #463).
+        if not _LOGIN_LIMITER.try_acquire(client_ip):
+            self._refuse_limited(conn, client_ip, username)
+            return
+        if user is not None and not _ACCOUNT_LIMITER.try_acquire(username.lower()):
+            _LOGIN_LIMITER.release(client_ip)
+            self._refuse_limited(conn, client_ip, username)
+            return
+
+        with _PASSWORD_CHECKS:
+            password_ok = auth.verify_password(password, user["password_hash"] if user else _DUMMY_PASSWORD_HASH)
         if user is None or not password_ok:
-            _LOGIN_LIMITER.record_failure(client_ip)
-            _ACCOUNT_LIMITER.record_failure(username.lower())
             log.info("failed login for username=%r from device %s", username, device["mac_address"])
             _log_failed_login(conn, "captive_portal_login", client_ip, username, mac_address=device["mac_address"])
             self._send_html(
@@ -372,6 +388,12 @@ class _CaptivePortalHandler(BaseHTTPRequestHandler):
                 ),
             )
             return
+
+        # Only this attempt is given back, never the wrong ones before it: one
+        # kid's success must not hand a fresh attempts budget to a guess at
+        # another account from the same device.
+        _LOGIN_LIMITER.release(client_ip)
+        _ACCOUNT_LIMITER.release(username.lower())
 
         if needs_label and not label:
             # Credentials are correct -- only the missing name blocks
@@ -401,11 +423,6 @@ class _CaptivePortalHandler(BaseHTTPRequestHandler):
             )
             return
 
-        # Deliberately NOT clearing _LOGIN_LIMITER here: one kid's
-        # success must not hand a fresh attempts budget to a guess at
-        # another account from the same device. Failures only age out of
-        # the window on their own (_WINDOW_SECONDS).
-
         # Grants DNS-tier access ONLY -- never bump_enabled. Both
         # COALESCEs are no-ops when already set: user_id so a device an
         # admin already assigned to a user/group keeps that assignment,
@@ -416,7 +433,7 @@ class _CaptivePortalHandler(BaseHTTPRequestHandler):
             # user_id only for a device with no group (a device can't have
             # both -- the CHECK constraint made this raise and drop the
             # connection) and that isn't ignored (internal #121).
-            "UPDATE devices SET is_authenticated = 1, "
+            "UPDATE devices SET is_authenticated = 1, needs_owner = 0, "
             "user_id = CASE WHEN group_id IS NULL AND ignored = 0 THEN COALESCE(user_id, ?) ELSE user_id END, "
             "label = COALESCE(label, ?) WHERE id = ?",
             (user["id"], label or None, device["id"]),

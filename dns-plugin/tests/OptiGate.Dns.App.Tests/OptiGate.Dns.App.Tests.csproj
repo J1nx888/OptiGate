@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- xUnit v3 test projects are executables. -->
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3.mtp-off" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\OptiGate.Dns.App\OptiGate.Dns.App.csproj" />
+  </ItemGroup>
+
+  <!-- The tests run the real SDK types: copy the host's DLLs, and what TechnitiumLibrary.Net loads, next to them. -->
+  <ItemGroup>
+    <Reference Include="DnsServerCore.ApplicationCommon" HintPath="$(TechnitiumRefs)\DnsServerCore.ApplicationCommon.dll" />
+    <Reference Include="TechnitiumLibrary" HintPath="$(TechnitiumRefs)\TechnitiumLibrary.dll" />
+    <Reference Include="TechnitiumLibrary.Net" HintPath="$(TechnitiumRefs)\TechnitiumLibrary.Net.dll" />
+    <Reference Include="TechnitiumLibrary.IO" HintPath="$(TechnitiumRefs)\TechnitiumLibrary.IO.dll" />
+    <Reference Include="BouncyCastle.Cryptography" HintPath="$(TechnitiumRefs)\BouncyCastle.Cryptography.dll" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\OptiGate.Dns.Core.Tests\TestPolicy.cs" Link="TestPolicy.cs" />
+    <Compile Include="..\OptiGate.Dns.Core.Tests\TestSets.cs" Link="TestSets.cs" />
+    <Compile Include="..\OptiGate.Dns.Core.Tests\TestFilterLists.cs" Link="TestFilterLists.cs" />
+  </ItemGroup>
+
+</Project>

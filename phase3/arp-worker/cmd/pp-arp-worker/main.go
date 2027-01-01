@@ -18,13 +18,11 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
-	"time"
-
-	"github.com/coreos/go-systemd/v22/daemon"
 
 	"github.com/J1nx888/parental_proxy/phase3/arp-worker/internal/arpio"
 	"github.com/J1nx888/parental_proxy/phase3/arp-worker/internal/ipc"
 	"github.com/J1nx888/parental_proxy/phase3/arp-worker/internal/worker"
+	"github.com/J1nx888/parental_proxy/phase3/gocommon/systemd"
 )
 
 func main() {
@@ -109,13 +107,7 @@ func main() {
 		}
 	}()
 
-	if ok, notifyErr := daemon.SdNotify(false, daemon.SdNotifyReady); notifyErr != nil {
-		log.Printf("sd_notify READY failed (non-fatal, likely not running under systemd): %v", notifyErr)
-	} else if !ok {
-		log.Print("sd_notify not supported here (not running under systemd) -- continuing without watchdog pings")
-	} else {
-		go watchdogLoop()
-	}
+	systemd.AnnounceReady()
 
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)
@@ -124,18 +116,6 @@ func main() {
 	log.Print("shutting down: sending corrective ARPs before exit")
 	cancelResponder() // stop answering requests before the corrective pass runs, not after
 	w.Shutdown()      // fail-open: restores real ARP state for the current generation
-}
-
-func watchdogLoop() {
-	interval, err := daemon.SdWatchdogEnabled(false)
-	if err != nil || interval == 0 {
-		return // WatchdogSec not set in the unit file -- nothing to do
-	}
-	ticker := time.NewTicker(interval / 3) // notify at ~3x the required rate, standard sd_notify practice
-	defer ticker.Stop()
-	for range ticker.C {
-		_, _ = daemon.SdNotify(false, daemon.SdNotifyWatchdog)
-	}
 }
 
 // controllerHandler implements ipc.Handler, translating IPC messages
@@ -204,7 +184,8 @@ func (h *controllerHandler) HandleReplaceTargets(m ipc.ReplaceTargets) []any {
 		log.Printf("rejecting replace_targets generation %d: gateway %s resolved to %s over a real ARP exchange, "+
 			"but the controller sent %s -- refusing to trust a mismatched gateway",
 			m.Generation, gwIP, resolvedMAC, gwMAC)
-		return rejectGeneration("gateway_unverified")
+		// The controller tells the parents (common/router_change.py).
+		return rejectGeneration("gateway_changed")
 	}
 	gw := worker.Target{IP: gwIP, MAC: gwMAC}
 
@@ -278,10 +259,20 @@ func rejectGeneration(reason string) []any {
 
 func (h *controllerHandler) HandleHeartbeat(m ipc.Heartbeat) []any {
 	h.lease.Heartbeat()
+
+	var unknown []ipc.Target
+	for _, s := range h.worker.TakeStrangers() {
+		// A forged request can name any address; only one on this network can be a device here.
+		if h.subnet.Contains(s.IP) {
+			unknown = append(unknown, ipc.Target{IP: s.IP.String(), MAC: s.MAC.String()})
+		}
+	}
+
 	return []any{ipc.HeartbeatAck{
 		V: ipc.ProtocolVersion, Op: "heartbeat_ack",
 		Sequence: m.Sequence, SentCounters: h.worker.SentCounters(),
 		ConsecutiveSendFailures: h.worker.ConsecutiveSendFailures(),
+		UnknownRequesters:       unknown,
 	}}
 }
 

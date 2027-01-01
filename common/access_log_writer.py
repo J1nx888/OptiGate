@@ -188,12 +188,22 @@ class AccessLogWriter:
             while not self._queue and not self._dropped and not self._closing:
                 self._changed.wait()
 
-            if not self._closing and len(self._queue) < self._batch_rows:
-                self._changed.wait(self._batch_seconds)
+            self._gather()
 
             batch = [self._queue.popleft() for _ in range(min(len(self._queue), self._batch_rows))]
             dropped, self._dropped = self._dropped, 0
             return batch, dropped, self._closing
+
+    def _gather(self) -> None:
+        """Waits out batch_seconds, or until a full batch or close: each new
+        row's notify wakes this wait without ending it."""
+        deadline = time.monotonic() + self._batch_seconds
+        while not self._closing and len(self._queue) < self._batch_rows:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return
+
+            self._changed.wait(remaining)
 
     def _put_back(self, batch: list[AccessLogEntry], dropped: int) -> None:
         with self._changed:

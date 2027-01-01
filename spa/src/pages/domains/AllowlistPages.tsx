@@ -30,11 +30,15 @@ import { Hint, SectionCard } from '@/components/SectionCard';
 import { useActionMutation } from '@/hooks/useActionMutation';
 import { useConfirm } from '@/hooks/useConfirm';
 import { useServerFieldErrors } from '@/hooks/useServerFieldErrors';
+import { DeleteRule } from '@/pages/rules/DeleteRule';
+import { rulesPath } from '@/pages/rules/sections';
 
-import { RegexCheckbox } from './AddDomainCards';
+import { RegexCheckbox } from './RegexCheckbox';
 import { NotFoundNotice } from './DomainDetailPage';
 import { DOMAIN_INVALIDATE } from './shared';
 
+/** Give it a `key` of the access: it starts again when that changes, since
+ *  a page's first answer can be an old one. */
 function AccessForm({
   access,
   onSave,
@@ -89,22 +93,20 @@ export function AllowlistEntryPage() {
   const notFound = query.isError && ApiError.from(query.error).status === 404;
   return (
     <>
-      <BackLink listPath="/domains" listLabel={t('back_all')} />
+      <BackLink listPath={rulesPath('sites')} listLabel={t('back_all')} />
       {notFound ? (
         <NotFoundNotice query={query} />
       ) : (
-        <QueryState query={query}>
-          {(d) => <EntryCards key={`${String(d.entry.id)}:${d.entry.pattern}`} data={d} />}
-        </QueryState>
+        <QueryState query={query}>{(d) => <EntryCards key={d.entry.id} data={d} />}</QueryState>
       )}
     </>
   );
 }
 
-function EntryCards({ data }: { data: AllowlistEntryDetail }) {
+/** The site and the note, a form of their own: saving them leaves the rest
+ *  of the page as it is. */
+function SiteCard({ entry }: { entry: AllowlistEntryDetail['entry'] }) {
   const { t } = useTranslation('domains');
-  const { entry, group } = data;
-  const id = entry.id;
   const form = useForm<{ pattern: string; is_regex: boolean; note: string }>({
     defaultValues: {
       pattern: entry.pattern_display,
@@ -118,6 +120,48 @@ function EntryCards({ data }: { data: AllowlistEntryDetail }) {
     invalidate: DOMAIN_INVALIDATE,
     onError: fieldErrors,
   });
+  return (
+    <SectionCard title={t('allowlist_entry.pattern_title')}>
+      <Stack
+        component="form"
+        direction={{ xs: 'column', md: 'row' }}
+        spacing={1}
+        useFlexGap
+        noValidate
+        aria-label={t('allowlist_entry.pattern_title')}
+        sx={{ flexWrap: 'wrap', alignItems: { md: 'center' } }}
+        onSubmit={(e) =>
+          void form.handleSubmit((v) => {
+            update.mutate({ id: entry.id, ...v });
+          })(e)
+        }
+      >
+        <RhfTextField
+          control={form.control}
+          name="pattern"
+          size="small"
+          label={t('add.pattern')}
+          rules={{ required: t('required') }}
+          sx={{ minWidth: 240 }}
+        />
+        <Controller
+          name="is_regex"
+          control={form.control}
+          render={({ field }) => <RegexCheckbox checked={field.value} onChange={field.onChange} />}
+        />
+        <RhfTextField control={form.control} name="note" size="small" label={t('detail.note')} />
+        <Button type="submit" variant="contained" disabled={update.isPending}>
+          {t('detail.save')}
+        </Button>
+      </Stack>
+    </SectionCard>
+  );
+}
+
+function EntryCards({ data }: { data: AllowlistEntryDetail }) {
+  const { t } = useTranslation('domains');
+  const { entry, group } = data;
+  const id = entry.id;
   const join = useActionMutation({
     mutationFn: allowlistApi.putInGroup,
     invalidate: DOMAIN_INVALIDATE,
@@ -137,48 +181,28 @@ function EntryCards({ data }: { data: AllowlistEntryDetail }) {
 
   return (
     <>
-      <Typography variant="h5" component="h1" sx={{ mb: 1 }}>
-        <PatternText display={entry.pattern_display} isRegex={entry.is_regex} />{' '}
-        <Chip size="small" label={t('allowlist_entry.badge')} />
-      </Typography>
+      <Stack
+        direction="row"
+        spacing={1}
+        useFlexGap
+        sx={{ alignItems: 'center', flexWrap: 'wrap', mb: 1 }}
+      >
+        <Typography variant="h5" component="h1">
+          <PatternText display={entry.pattern_display} isRegex={entry.is_regex} />{' '}
+          <Chip size="small" label={t('allowlist_entry.badge')} />
+        </Typography>
+        <DeleteRule
+          id={id}
+          name={entry.pattern_display}
+          question={t('allowlist_entry.confirm_delete', { name: entry.pattern_display })}
+          tab="sites"
+          remove={allowlistApi.remove}
+          invalidate={DOMAIN_INVALIDATE}
+        />
+      </Stack>
       <Hint sx={{ mb: 2 }}>{t('allowlist_entry.hint')}</Hint>
 
-      <SectionCard title={t('allowlist_entry.pattern_title')}>
-        <Stack
-          component="form"
-          direction={{ xs: 'column', md: 'row' }}
-          spacing={1}
-          useFlexGap
-          noValidate
-          aria-label={t('allowlist_entry.pattern_title')}
-          sx={{ flexWrap: 'wrap', alignItems: { md: 'center' } }}
-          onSubmit={(e) =>
-            void form.handleSubmit((v) => {
-              update.mutate({ id, ...v });
-            })(e)
-          }
-        >
-          <RhfTextField
-            control={form.control}
-            name="pattern"
-            size="small"
-            label={t('add.pattern')}
-            rules={{ required: t('required') }}
-            sx={{ minWidth: 240 }}
-          />
-          <Controller
-            name="is_regex"
-            control={form.control}
-            render={({ field }) => (
-              <RegexCheckbox checked={field.value} onChange={field.onChange} />
-            )}
-          />
-          <RhfTextField control={form.control} name="note" size="small" label={t('detail.note')} />
-          <Button type="submit" variant="contained" disabled={update.isPending}>
-            {t('detail.save')}
-          </Button>
-        </Stack>
-      </SectionCard>
+      <SiteCard key={JSON.stringify(entry)} entry={entry} />
 
       <SectionCard title={t('allowlist_entry.group_title')}>
         {group ? (
@@ -253,6 +277,7 @@ function EntryCards({ data }: { data: AllowlistEntryDetail }) {
           </Hint>
         ) : (
           <AccessForm
+            key={JSON.stringify(data.access)}
             access={data.access}
             title={t('allowlist_entry.applies_title')}
             hint={t('allowlist_entry.applies_hint')}
@@ -275,15 +300,52 @@ export function AllowlistGroupPage() {
   const notFound = query.isError && ApiError.from(query.error).status === 404;
   return (
     <>
-      <BackLink listPath="/domains" listLabel={t('back_all')} />
+      <BackLink listPath={rulesPath('sites')} listLabel={t('back_all')} />
       {notFound ? (
         <NotFoundNotice query={query} />
       ) : (
-        <QueryState query={query}>
-          {(d) => <GroupCards key={`${String(d.group.id)}:${d.group.name}`} data={d} />}
-        </QueryState>
+        <QueryState query={query}>{(d) => <GroupCards key={d.group.id} data={d} />}</QueryState>
       )}
     </>
+  );
+}
+
+function GroupNameCard({ group }: { group: AllowlistGroupDetail['group'] }) {
+  const { t } = useTranslation('domains');
+  const form = useForm<{ name: string }>({ defaultValues: { name: group.name } });
+  const fieldErrors = useServerFieldErrors(form.setError, ['name']);
+  const rename = useActionMutation({
+    mutationFn: allowlistApi.renameGroup,
+    invalidate: DOMAIN_INVALIDATE,
+    onError: fieldErrors,
+  });
+  return (
+    <SectionCard title={t('allowlist_group.name_title')}>
+      <Stack
+        component="form"
+        direction={{ xs: 'column', sm: 'row' }}
+        spacing={1}
+        noValidate
+        aria-label={t('allowlist_group.name_title')}
+        onSubmit={(e) =>
+          void form.handleSubmit((v) => {
+            rename.mutate({ id: group.id, name: v.name });
+          })(e)
+        }
+      >
+        <RhfTextField
+          control={form.control}
+          name="name"
+          size="small"
+          label={t('allowlist_group.name')}
+          rules={{ required: t('required') }}
+          slotProps={{ htmlInput: { maxLength: 80 } }}
+        />
+        <Button type="submit" variant="contained" disabled={rename.isPending}>
+          {t('detail.save')}
+        </Button>
+      </Stack>
+    </SectionCard>
   );
 }
 
@@ -293,13 +355,6 @@ function GroupCards({ data }: { data: AllowlistGroupDetail }) {
   const confirm = useConfirm();
   const { group, members } = data;
   const count = members.length;
-  const form = useForm<{ name: string }>({ defaultValues: { name: group.name } });
-  const fieldErrors = useServerFieldErrors(form.setError, ['name']);
-  const rename = useActionMutation({
-    mutationFn: allowlistApi.renameGroup,
-    invalidate: DOMAIN_INVALIDATE,
-    onError: fieldErrors,
-  });
   const setAccess = useActionMutation({
     mutationFn: allowlistApi.setGroupAccess,
     invalidate: DOMAIN_INVALIDATE,
@@ -307,7 +362,7 @@ function GroupCards({ data }: { data: AllowlistGroupDetail }) {
   const remove = useActionMutation({
     mutationFn: allowlistApi.removeGroup,
     invalidate: DOMAIN_INVALIDATE,
-    onSuccess: () => navigate('/domains'),
+    onSuccess: () => navigate(rulesPath('sites')),
   });
   const columns: Column<AllowlistMember>[] = [
     {
@@ -345,35 +400,11 @@ function GroupCards({ data }: { data: AllowlistGroupDetail }) {
       </Typography>
       <Hint sx={{ mb: 2 }}>{t('allowlist_group.hint', { count })}</Hint>
 
-      <SectionCard title={t('allowlist_group.name_title')}>
-        <Stack
-          component="form"
-          direction={{ xs: 'column', sm: 'row' }}
-          spacing={1}
-          noValidate
-          aria-label={t('allowlist_group.name_title')}
-          onSubmit={(e) =>
-            void form.handleSubmit((v) => {
-              rename.mutate({ id: group.id, name: v.name });
-            })(e)
-          }
-        >
-          <RhfTextField
-            control={form.control}
-            name="name"
-            size="small"
-            label={t('allowlist_group.name')}
-            rules={{ required: t('required') }}
-            slotProps={{ htmlInput: { maxLength: 80 } }}
-          />
-          <Button type="submit" variant="contained" disabled={rename.isPending}>
-            {t('detail.save')}
-          </Button>
-        </Stack>
-      </SectionCard>
+      <GroupNameCard key={group.name} group={group} />
 
       <SectionCard title={t('allowlist_entry.applies_title')}>
         <AccessForm
+          key={JSON.stringify(data.access)}
           access={data.access}
           title={t('allowlist_entry.applies_title')}
           hint={t('allowlist_group.applies_hint')}

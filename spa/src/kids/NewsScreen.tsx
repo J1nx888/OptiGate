@@ -15,9 +15,10 @@ import { formatTimestamp } from '@/datetime/format';
 
 import { approvedKey, kidsActions, kidsKeys, type NewsItem, useNewsQuery } from './api';
 import { ApprovedSections } from './ApprovedSections';
+import { EXTERNAL_REL } from './external';
+import { ItemPicture } from './ItemPicture';
 
-/** The service's own site learns nothing about where the visit came from. */
-const EXTERNAL_REL = 'noopener noreferrer';
+const WIDE_PICTURE = { width: 72, height: 40 };
 
 /**
  * "My Content", starting with New (internal #224): what a parent newly approved, newest first.
@@ -29,7 +30,9 @@ export function NewsScreen({ zone }: { zone: string }) {
   const { t } = useTranslation('kids');
   const queryClient = useQueryClient();
   const news = useNewsQuery();
-  const markedSeen = useRef(false);
+  // The unseen items last marked seen: news that arrives while the screen
+  // stays open is marked too, not only the first batch (internal #463).
+  const markedSeen = useRef('');
 
   const seen = useMutation({
     mutationFn: kidsActions.newsSeen,
@@ -45,8 +48,6 @@ export function NewsScreen({ zone }: { zone: string }) {
   });
 
   const { mutate: markSeen } = seen;
-  const anyUnseen = news.data?.some((item) => !item.seen) ?? false;
-
   const newKeys = useMemo(
     () =>
       new Set(
@@ -57,12 +58,14 @@ export function NewsScreen({ zone }: { zone: string }) {
     [news.data],
   );
 
-  useEffect(() => {
-    if (!anyUnseen || markedSeen.current) return;
+  const unseen = [...newKeys].sort().join(' ');
 
-    markedSeen.current = true;
+  useEffect(() => {
+    if (!unseen || markedSeen.current === unseen) return;
+
+    markedSeen.current = unseen;
     markSeen();
-  }, [anyUnseen, markSeen]);
+  }, [unseen, markSeen]);
 
   return (
     <>
@@ -138,16 +141,7 @@ function NewsRow({ item, zone }: { item: NewsItem; zone: string }) {
         borderColor: 'divider',
       }}
     >
-      {item.thumbnail_url ? (
-        <Box
-          component="img"
-          src={item.thumbnail_url}
-          alt=""
-          loading="lazy"
-          referrerPolicy="no-referrer"
-          sx={{ width: 72, height: 40, objectFit: 'cover', borderRadius: 1, flex: 'none' }}
-        />
-      ) : null}
+      <ItemPicture kind={item.kind} url={item.thumbnail_url} wide={WIDE_PICTURE} />
       {item.link ? (
         <Link
           href={item.link}

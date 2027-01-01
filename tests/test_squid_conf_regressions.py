@@ -110,6 +110,53 @@ def test_step_acls_in_http_access_are_qualified_with_connect():
             )
 
 
+def test_a_connect_is_refused_on_every_port_but_the_tls_one():
+    """internal #463: port 3129 takes a bump-enabled device's port 80. Before any
+    `http_access allow CONNECT`, a CONNECT on any port but the named https_port must
+    be refused, or a device gets an unfiltered tunnel by sending its own CONNECT."""
+    text = TEMPLATE_PATH.read_text()
+    rules = [line.split() for line in text.splitlines() if line.startswith("http_access ")]
+    assert re.search(r"^https_port 127\.0\.0\.1:3140 .*\bname=tls_intercept\b", text, re.MULTILINE)
+    assert re.search(r"^acl tls_intercept_port myportname tls_intercept$", text, re.MULTILINE)
+    deny = rules.index(["http_access", "deny", "CONNECT", "!tls_intercept_port"])
+    allow = rules.index(["http_access", "allow", "CONNECT", "step1"])
+    assert deny < allow
+
+
+def _rules(directive: str) -> list[list[str]]:
+    return [line.split()[1:] for line in TEMPLATE_PATH.read_text().splitlines() if line.startswith(f"{directive} ")]
+
+
+def test_a_tunnel_passes_only_when_a_splice_rule_chose_it():
+    """internal #823, both seen on Squid 5.7: a CONNECT sent inside a decrypted connection got a
+    tunnel to that site, and so did a connection Squid spliced for want of an answer."""
+    connects = [rule for rule in _rules("http_access") if "CONNECT" in rule]
+    assert connects == [
+        ["deny", "CONNECT", "!SSL_ports"],
+        ["deny", "CONNECT", "!tls_intercept_port"],
+        ["allow", "CONNECT", "step1"],
+        ["allow", "CONNECT", "step2", "marked_spliced"],
+        ["deny", "CONNECT"],
+    ]
+    acls = _rules("acl")
+    assert ["mark_spliced", "annotate_client", "optigate_spliced=yes"] in acls
+    assert ["marked_spliced", "note", "optigate_spliced", "yes"] in acls
+    # The mark goes last: Squid sets it only once the rule's other parts matched.
+    splices = [rule for rule in _rules("ssl_bump") if rule[0] == "splice"]
+    assert [rule[-1] for rule in splices] == ["mark_spliced", "mark_spliced"]
+    assert not [rule for rule in _rules("ssl_bump") if rule[0] != "splice" and "mark_spliced" in rule]
+
+
+def test_a_burst_of_connections_waits_for_its_checks():
+    """internal #823: past the default queue of 20, Squid 5.7 skipped the check and spliced."""
+    text = TEMPLATE_PATH.read_text()
+    checks = re.findall(r"^external_acl_type (sni_\w+) (.*)$", text, re.MULTILINE)
+    assert len(checks) == 4
+    for name, options in checks:
+        size = re.search(r"\bqueue-size=(\d+)\b", options)
+        assert size and int(size.group(1)) >= 65536, name
+
+
 def test_no_proxy_auth_left_in_intercept_mode():
     """An intercepted connection has no CONNECT handshake for Squid to
     challenge with a 407, so auth_param basic/proxy_auth must never creep
@@ -155,26 +202,32 @@ def test_ports_are_intercept_mode_not_explicit_proxy():
 
 def test_ssl_bump_catchall_is_still_terminate_not_splice():
     """Guards against flipping `ssl_bump terminate step2 all` to `splice`
-    before the AdGuard hard-deny integration exists to actually be the
+    before the DNS tier is trusted as the
     domain-level gate: doing so now would make block_page_mode='terminate'
     (the default) silently splice unconfigured/unassigned domains through
     unfiltered instead of denying them -- a real regression, not a no-op.
     See squid.conf.template's own comment on this line. Revisit together
-    with the AdGuard item."""
+    only once that changes."""
     text = TEMPLATE_PATH.read_text()
     assert re.search(r"^ssl_bump\s+terminate\s+step2\s+all\s*$", text, re.MULTILINE), (
-        "the ssl_bump catch-all must stay 'terminate' until the AdGuard "
-        "hard-deny integration exists -- see the comment above this rule "
+        "the ssl_bump catch-all must stay 'terminate' until the DNS tier "
+        "is the trusted gate -- see the comment above this rule "
         "in squid.conf.template"
     )
     assert not re.search(r"^ssl_bump\s+splice\s+step2\s+all\s*$", text, re.MULTILINE)
+
+
+def test_squids_status_pages_are_refused_before_anything_is_allowed():
+    """They list every decrypted device's open requests with their full addresses (internal #823)."""
+    assert _rules("http_access")[0] == ["deny", "manager"]
+    assert _rules("cachemgr_passwd") == [["disable", "all"]]
 
 
 def test_http_access_catchall_is_still_deny_not_allow():
     """Companion guard to the ssl_bump catch-all test above, for the same
     reason: plain HTTP (intercept, no ssl_bump) falls straight through to
     the final http_access line with no other check in front of it, so it
-    must stay deny-by-default until AdGuard is actually the authoritative
+    must stay deny-by-default until the DNS tier is the authoritative
     domain-level gate."""
     text = TEMPLATE_PATH.read_text()
     lines = [l.strip() for l in text.splitlines() if l.strip().startswith("http_access")]
@@ -183,21 +236,27 @@ def test_http_access_catchall_is_still_deny_not_allow():
     )
 
 
-def test_a_refused_request_is_denied_by_a_line_that_names_authz_allowed():
+def test_a_refused_request_is_denied_by_a_line_that_names_the_block_page_acl():
     """Squid picks a deny_info page by the last ACL of the DENYING line.
     With only `allow authz_allowed` then `deny all`, a refused request got
     Squid's own "Access Denied" page and the block-page redirect never
-    happened (internal #209, seen on Squid 5.7 on the smoke-test VM)."""
+    happened (internal #209, seen on Squid 5.7 on the smoke-test VM). The line
+    names an ACL that matches everything, not `!authz_allowed`, which asked
+    the helper a second time for every refusal (internal #463)."""
     text = TEMPLATE_PATH.read_text()
     lines = [l.strip() for l in text.splitlines() if l.strip().startswith("http_access")]
 
     assert lines[-3:] == [
-        "http_access allow authz_allowed", "http_access deny !authz_allowed", "http_access deny all",
+        "http_access allow authz_allowed", "http_access deny authz_refused", "http_access deny all",
     ]
+    assert re.search(r"^acl authz_refused src all$", text, re.MULTILINE)
+    assert "external" not in re.search(r"^acl authz_refused .*$", text, re.MULTILINE).group(0)
+    entrypoint = (TEMPLATE_PATH.parent / "entrypoint.sh").read_text()
+    assert 'deny_info ${BLOCKED_URL} authz_refused' in entrypoint
 
 
 def test_alt_svc_response_header_is_stripped():
-    """controller/adguard_sync.py's build_ech_strip_rules() already
+    """controller/dns_rules.py's EchStripRules already
     withholds the DNS HTTPS record's alpn="h3" hint for every bump-mode
     domain, but that alone doesn't stop Chrome's ERR_QUIC_PROTOCOL_ERROR
     -- Chrome also caches h3 support from a real Alt-Svc response header,
@@ -249,3 +308,26 @@ def test_squid_does_not_leak_the_device_ip_or_its_own_version_upstream():
     text = TEMPLATE_PATH.read_text(encoding="utf-8")
     assert re.search(r"^forwarded_for delete$", text, re.M)
     assert re.search(r"^via off$", text, re.M)
+
+
+ENTRYPOINT_PATH = TEMPLATE_PATH.parent / "entrypoint.sh"
+
+
+DOCKER_STOP_SECONDS = 10
+
+
+def test_squid_stops_before_docker_kills_it():
+    """Squid's default 30 s shutdown outlasted Docker's 10 s stop timeout, so
+    every stop ended in a kill that could leave the certificate cache broken."""
+    match = re.search(r"^shutdown_lifetime (\d+) seconds$", TEMPLATE_PATH.read_text(), re.MULTILINE)
+    assert match and int(match.group(1)) < DOCKER_STOP_SECONDS
+
+
+def test_the_certificate_cache_is_rebuilt_at_every_start():
+    """A cache left half-written by a kill crashed the certificate helper at
+    every start after; it is only a cache, so it is made afresh each time."""
+    entrypoint = (TEMPLATE_PATH.parent / "entrypoint.sh").read_text()
+    remove = entrypoint.index("rm -rf /var/lib/squid/ssl_db\n")
+    create = entrypoint.index("security_file_certgen -c -s /var/lib/squid/ssl_db")
+    assert remove < create
+    assert "if [ ! -d /var/lib/squid/ssl_db ]" not in entrypoint

@@ -48,14 +48,3 @@ def watchdog() -> bool:
     return notify("WATCHDOG=1")
 
 
-def watchdog_usec() -> int | None:
-    """The WatchdogSec= interval systemd configured, in microseconds, or
-    None if no watchdog is configured (WATCHDOG_USEC unset or
-    unparseable) -- mirrors coreos/go-systemd's SdWatchdogEnabled."""
-    raw = os.environ.get("WATCHDOG_USEC")
-    if not raw:
-        return None
-    try:
-        return int(raw)
-    except ValueError:
-        return None

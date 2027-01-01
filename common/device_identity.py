@@ -20,6 +20,7 @@ import sqlite3
 
 import db
 import identity
+import tunnel
 
 
 def resolve_user_for_device(conn: sqlite3.Connection, device: sqlite3.Row | None) -> sqlite3.Row | None:
@@ -99,7 +100,15 @@ def resolve_device(conn: sqlite3.Connection, client_ip: str) -> sqlite3.Row | No
     and the healed-row check is repeated once inside it -- a concurrent
     caller that already healed this MAC while we waited for the lock is
     picked up here instead of racing a second INSERT.
+
+    An address inside the tunnel range (protection away from home, GH
+    #214) resolves from `tunnel_peers` and nowhere else, while that
+    feature is on: a stray LAN binding for such an address must never
+    lend a device's identity to it.
     """
+    if tunnel.in_range(conn, client_ip):
+        return tunnel.device_for_address(conn, client_ip)
+
     row = conn.execute(
         """
         SELECT d.* FROM device_bindings b

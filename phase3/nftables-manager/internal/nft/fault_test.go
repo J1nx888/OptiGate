@@ -4,13 +4,20 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
 	"sigs.k8s.io/knftables"
 
+	"github.com/J1nx888/parental_proxy/phase3/gocommon/dockeruser"
+	"github.com/J1nx888/parental_proxy/phase3/gocommon/ports"
 	"github.com/J1nx888/parental_proxy/phase3/nftables-manager/internal/policy"
 )
+
+// baselineRules is the redirect ruleset a Manager with the default DNS
+// port builds: what these tests count the prerouting chain against.
+var baselineRules = (&Manager{}).baselineRules()
 
 // Fault-injection coverage for the "partial nftables failure" scenario:
 // knftables' own Run() is documented as atomic (all-or-nothing), so a
@@ -276,8 +283,8 @@ func TestTeardown_ToleratesATableThatWasNeverCreated(t *testing.T) {
 // here.
 func TestBaselineRules_RedirectsDNSOverTLS(t *testing.T) {
 	want := []string{
-		fmt.Sprintf("ip saddr @authenticated_v4 tcp dport 853 redirect to :%d", DefaultDNSRedirectPort),
-		fmt.Sprintf("ip saddr @unauthenticated_v4 tcp dport 853 redirect to :%d", DefaultDNSRedirectPort),
+		fmt.Sprintf("ip saddr @authenticated_v4 tcp dport 853 redirect to :%d", ports.Resolver),
+		fmt.Sprintf("ip saddr @unauthenticated_v4 tcp dport 853 redirect to :%d", ports.Resolver),
 	}
 	for _, w := range want {
 		found := false
@@ -299,7 +306,7 @@ func TestBaselineRules_RedirectsDNSOverTLS(t *testing.T) {
 // prerouting chain (via knftables' own in-memory Fake), not just that
 // the Go source slice happens to contain the right strings.
 // TestBaselineRules_MarkForwardableTraffic guards the ct-mark rules
-// documented in full on ensureDockerUserException's own doc comment:
+// documented on baselineRules and package dockeruser:
 // without them, bypass_v4 and authenticated_v4 devices' ordinary
 // (non-redirected) traffic has no way to signal "this connection is
 // allowed to actually leave the box" to the separate DOCKER-USER
@@ -463,7 +470,7 @@ func TestBaselineRules_InstallsSelfIPExceptionForBumpV4Only(t *testing.T) {
 
 // TestQuarantineRules_ReachOnlyThePagesAndDNS pins the whole of what a
 // quarantined device may do (internal #174): the box's own tcp 80 and 443,
-// plain DNS redirected to AdGuard, and nothing else. A rule added here
+// plain DNS redirected to Technitium, and nothing else. A rule added here
 // widens what a paused device can reach, so the list is exact.
 func TestQuarantineRules_ReachOnlyThePagesAndDNS(t *testing.T) {
 	m := &Manager{selfIP: "192.168.1.200", dnsRedirectPort: 5354}
@@ -517,7 +524,7 @@ func TestQuarantineRules_NothingOpensWithoutSelfIP(t *testing.T) {
 
 // TestQuarantineRules_NeverTheAdminPortOrAForwardMark: 8787 is the
 // admin interface, and `ct mark set 0x1` is what lets a connection be
-// forwarded (see ensureDockerUserException). Neither may ever appear on
+// forwarded (see dockerUserRule). Neither may ever appear on
 // a quarantine_v4 rule.
 func TestQuarantineRules_NeverTheAdminPortOrAForwardMark(t *testing.T) {
 	for _, r := range (&Manager{selfIP: "192.168.1.200"}).baselineRules() {
@@ -561,48 +568,20 @@ func TestBaselineRules_SelfIPExceptionComesBeforeTheRedirectItGuards(t *testing.
 	}
 }
 
-// TestSelfIPFromDashboardURL covers the extraction this fix relies on
-// to avoid inventing a second, separately-configured setting (see that
-// function's own doc comment) -- mirrors
-// common/optigate_rewrite.py's own parse_block_page_ip() test coverage
-// on the Python side.
-func TestSelfIPFromDashboardURL(t *testing.T) {
-	cases := []struct {
-		name string
-		in   string
-		want string
-	}{
-		{"plain http URL with port", "http://192.168.1.200:8787", "192.168.1.200"},
-		{"plain http URL with no port", "http://192.168.1.200", "192.168.1.200"},
-		{"https URL", "https://192.168.1.200:8787", "192.168.1.200"},
-		{"empty string", "", ""},
-		{"a real hostname, not an IP", "http://dashboard.example.com:8787", ""},
-		{"malformed URL", "://not a url", ""},
-		{"IPv6 literal", "http://[::1]:8787", ""},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := SelfIPFromDashboardURL(tc.in); got != tc.want {
-				t.Errorf("SelfIPFromDashboardURL(%q) = %q, want %q", tc.in, got, tc.want)
-			}
-		})
-	}
-}
-
 // TestEnsureDockerUserException_NilManagerIsANoOp covers a Manager built
 // directly (every test above does this, and any future caller that only
-// needs the "optigate" side) rather than via New() -- dockerUserNft
+// needs the "optigate" side) rather than via New() -- dockerUser
 // is nil in that case, and EnsureBaseline must not panic calling into it.
 func TestEnsureDockerUserException_NilManagerIsANoOp(t *testing.T) {
 	fake := knftables.NewFake(knftables.InetFamily, "optigate")
 	m := &Manager{nft: fake}
 	if err := m.EnsureBaseline(context.Background()); err != nil {
-		t.Fatalf("EnsureBaseline with a nil dockerUserNft: %v", err)
+		t.Fatalf("EnsureBaseline with a nil dockerUser: %v", err)
 	}
 }
 
 // TestEnsureDockerUserException_MissingChainIsANoOp covers the case
-// documented on ensureDockerUserException: DOCKER-USER not existing at
+// documented on dockeruser.Exception: DOCKER-USER not existing at
 // all (most likely because Docker's own iptables/nftables management is
 // disabled) must be logged, not treated as a fatal error -- there's no
 // drop policy to work around in that case.
@@ -610,7 +589,7 @@ func TestEnsureDockerUserException_MissingChainIsANoOp(t *testing.T) {
 	fake := knftables.NewFake(knftables.InetFamily, "optigate")
 	dockerFake := knftables.NewFake(knftables.IPv4Family, "filter")
 	// Deliberately never add a DOCKER-USER chain to dockerFake.
-	m := &Manager{nft: fake, dockerUserNft: dockerFake}
+	m := &Manager{nft: fake, dockerUser: dockeruser.New(dockerFake, dockerUserRule, dockerUserComment)}
 	if err := m.EnsureBaseline(context.Background()); err != nil {
 		t.Fatalf("EnsureBaseline with no DOCKER-USER chain present: %v", err)
 	}
@@ -638,7 +617,7 @@ func TestEnsureDockerUserException_InsertsExactlyOneAcceptRule_AgainstFake(t *te
 		t.Fatalf("simulating Docker's own DOCKER-USER setup: %v", err)
 	}
 
-	m := &Manager{nft: fake, dockerUserNft: dockerFake}
+	m := &Manager{nft: fake, dockerUser: dockeruser.New(dockerFake, dockerUserRule, dockerUserComment)}
 	if err := m.EnsureBaseline(ctx); err != nil {
 		t.Fatalf("EnsureBaseline: %v", err)
 	}
@@ -684,7 +663,7 @@ func TestEnsureDockerUserException_IsIdempotentAcrossRepeatedCalls(t *testing.T)
 		t.Fatalf("simulating Docker's own DOCKER-USER setup: %v", err)
 	}
 
-	m := &Manager{nft: fake, dockerUserNft: dockerFake}
+	m := &Manager{nft: fake, dockerUser: dockeruser.New(dockerFake, dockerUserRule, dockerUserComment)}
 	if err := m.EnsureBaseline(ctx); err != nil {
 		t.Fatalf("EnsureBaseline (first call): %v", err)
 	}
@@ -715,8 +694,8 @@ func TestEnsureBaseline_InstallsDNSOverTLSRedirect_AgainstFake(t *testing.T) {
 		t.Fatalf("ListRules: %v", err)
 	}
 
-	wantAuth := fmt.Sprintf("ip saddr @authenticated_v4 tcp dport 853 redirect to :%d", DefaultDNSRedirectPort)
-	wantUnauth := fmt.Sprintf("ip saddr @unauthenticated_v4 tcp dport 853 redirect to :%d", DefaultDNSRedirectPort)
+	wantAuth := fmt.Sprintf("ip saddr @authenticated_v4 tcp dport 853 redirect to :%d", ports.Resolver)
+	wantUnauth := fmt.Sprintf("ip saddr @unauthenticated_v4 tcp dport 853 redirect to :%d", ports.Resolver)
 	var gotAuth, gotUnauth bool
 	for _, r := range rules {
 		switch r.Rule {
@@ -783,7 +762,11 @@ func TestEnsureBaseline_ContainsUnauthenticatedAndQuarantinedForwarding(t *testi
 	for _, r := range rules {
 		got = append(got, r.Rule)
 	}
-	for _, want := range []string{"ip saddr @unauthenticated_v4 counter drop", "ip saddr @quarantine_v4 counter drop"} {
+	for _, want := range []string{
+		"ip saddr @unauthenticated_v4 counter drop",
+		"ip saddr @quarantine_v4 counter drop",
+		"ip saddr @unseen_v4 ct mark != 0x1 counter drop",
+	} {
 		found := false
 		for _, g := range got {
 			if g == want {
@@ -793,5 +776,58 @@ func TestEnsureBaseline_ContainsUnauthenticatedAndQuarantinedForwarding(t *testi
 		if !found {
 			t.Fatalf("expected forward containment rule %q, got %v", want, got)
 		}
+	}
+}
+
+// internal #823: a site's HTTPS on another port reached the internet with no
+// rule applied. Only decrypted devices are refused it, and never to the
+// home's own addresses.
+func TestContainRules_RefuseDecryptedDevicesHTTPSOnOtherPorts(t *testing.T) {
+	var got []string
+	for _, rule := range containRules {
+		if strings.Contains(rule, "@bump_v4") {
+			got = append(got, rule)
+		}
+	}
+
+	want := []string{
+		"ip saddr @bump_v4 ip daddr != @lan_v4 tcp dport { 2053, 2083, 2087, 2096, 8443 } counter reject with tcp reset",
+		"ip saddr @bump_v4 ip daddr != @lan_v4 udp dport { 2053, 2083, 2087, 2096, 8443 } counter reject with icmpx port-unreachable",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// internal #463: the sets are interval sets without auto-merge, so a network
+// replaced by an overlapping one within one poll is refused unless the
+// old element goes first. Every Remove, in every set, must come before
+// any Add in the one transaction.
+func TestApplyDiffs_QueuesEveryRemoveBeforeAnyAdd(t *testing.T) {
+	fake := knftables.NewFake(knftables.InetFamily, "optigate")
+	m := &Manager{nft: fake}
+	ctx := context.Background()
+	if err := m.EnsureBaseline(ctx); err != nil {
+		t.Fatalf("EnsureBaseline: %v", err)
+	}
+	seed := map[policy.SetName]policy.SetDiff{
+		policy.SetPinExpected:   {Add: []string{"10.1.0.0/16"}},
+		policy.SetAuthenticated: {Add: []string{"192.168.1.21"}},
+	}
+	if err := m.ApplyDiffs(ctx, seed); err != nil {
+		t.Fatalf("ApplyDiffs (seed): %v", err)
+	}
+
+	diffs := map[policy.SetName]policy.SetDiff{
+		policy.SetPinExpected:   {Add: []string{"10.0.0.0/8"}, Remove: []string{"10.1.0.0/16"}},
+		policy.SetAuthenticated: {Add: []string{"192.168.1.22"}, Remove: []string{"192.168.1.21"}},
+	}
+	if err := m.ApplyDiffs(ctx, diffs); err != nil {
+		t.Fatalf("ApplyDiffs: %v", err)
+	}
+	script := fake.LastTransaction.String()
+	lastDelete, firstAdd := strings.LastIndex(script, "delete element"), strings.Index(script, "add element")
+	if lastDelete < 0 || firstAdd < 0 || lastDelete > firstAdd {
+		t.Fatalf("want every delete before any add, got:\n%s", script)
 	}
 }

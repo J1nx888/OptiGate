@@ -10,8 +10,8 @@
 # /etc/resolv.conf, i.e. systemd-resolved -> this LAN's router ->
 # whatever the ISP hands back), that re-resolution used a COMPLETELY
 # different DNS provider than what a bump-enabled device's own query
-# actually got (AdGuard's configured `upstream_dns`, Quad9's DoH resolver
-# -- see dashboard Settings / AdGuardHome.yaml). For an ordinary
+# actually got (OptiGate's DNS server, Technitium, and its upstream -- see
+# Settings -> Filtering's DNS resolver). For an ordinary
 # single-server domain that never matters, but for anything geo-routed/
 # anycast (Google's own client services, ad/consent-platform CDNs, big
 # video CDNs) two different providers routinely hand back two different
@@ -21,15 +21,15 @@
 # for a bump-enabled device while Quad9-vs-router-DNS was the only
 # asymmetry in play.
 #
-# Fix: point Squid's own resolution at the SAME provider AdGuard uses,
-# not merely "a" provider -- these are Quad9's own plain-DNS anycast
-# addresses (AdGuardHome.yaml's `bootstrap_dns`, the same IPs AdGuard
-# itself uses to bootstrap its DoH connection), reached from this same
-# box's own network vantage point. `dns_nameservers` only accepts a bare
-# IP (no port), which is why this points at Quad9 directly rather than at
-# AdGuard's own listener (5354, a non-standard port chosen to avoid
-# avahi-daemon's mDNS on 5353 -- see docker-compose.yml's own comment).
-dns_nameservers 9.9.9.10 149.112.112.10
+# Fix: Squid asks the devices' own DNS server, Technitium, on its
+# box-only listener 127.0.0.153:53 (common/dns_layout.py's BOX_RESOLVER;
+# 127.0.0.53/54 belong to systemd-resolved; `dns_nameservers` takes a bare
+# IP, so port 53). The answer comes from the same cache the device's own
+# lookup has just filled, so the forgery check sees the address the device
+# got, and OptiGate's DNS plugin never filters a lookup from the box, so it
+# is never a block page address. common/destination_check.py asks the same
+# listener (tested).
+dns_nameservers 127.0.0.153
 
 
 # ==========================================================
@@ -119,7 +119,7 @@ http_port 127.0.0.1:3128
 
 http_port 3129 intercept
 
-https_port 127.0.0.1:3140 intercept ssl-bump generate-host-certificates=on \
+https_port 127.0.0.1:3140 intercept ssl-bump name=tls_intercept generate-host-certificates=on \
 dynamic_cert_mem_cache_size=4MB \
 cert=/config/ssl_cert/ca_cert.pem \
 key=/config/ssl_cert/ca_key.pem \
@@ -157,11 +157,11 @@ sslcrtd_children 5 startup=1 idle=1
 # connecting somewhere else (internal #68): authz_helper.py decides on the
 # Host. So authz_check also gets the real destination (%>la) and
 # common/destination_check.py denies plain HTTP whose Host doesn't
-# resolve to it -- asking AdGuard (the answer the device itself got)
-# when Quad9 misses, so a CDN's rotation doesn't cause the false blocks
-# this setting avoids.
+# resolve to it -- asking for the answer the device itself got
+# (Technitium's shared cache, through its box listener), so a CDN's rotation
+# doesn't cause the false blocks this setting avoids.
 # HTTPS is covered by Squid checking the server certificate against
-# the SNI. Unrelated to the item-7 self-IP redirect carve-out
+# the SNI, and authz_helper.py refusing a Host that isn't the SNI. Unrelated to the item-7 self-IP redirect carve-out
 # (nftables-manager) and to bump-mode domains (still fully decrypted).
 host_verify_strict off
 
@@ -174,6 +174,9 @@ acl step1 at_step SslBump1
 acl step2 at_step SslBump2
 acl CONNECT method CONNECT
 acl SSL_ports port 443
+# The https_port above (named there). The only CONNECT this proxy takes is
+# the internal one Squid makes for each TLS connection relayed to it.
+acl tls_intercept_port myportname tls_intercept
 
 
 # ==========================================================
@@ -199,19 +202,25 @@ acl SSL_ports port 443
 # via common/device_identity.py (source IP -> device_bindings ->
 # devices.user_id) -- the same identity data the DNS tier already relies on.
 
-external_acl_type sni_bump_check children-max=10 ttl=0 negative_ttl=0 \
+# queue-size: more lookups than the helpers take wait their turn. Past
+# the default of 20 waiting, Squid answers "don't know" for one, stops
+# reading the ssl_bump rules and splices the connection: 216 of 300
+# refused connections opened at once got through (internal #823). Above the
+# connections one machine can hold open here, so it never fills.
+
+external_acl_type sni_bump_check children-max=10 queue-size=100000 ttl=0 negative_ttl=0 \
 %>a %ssl::>sni %DATA \
 /usr/bin/python3 /opt/optigate/sni_helper.py bump
 
-external_acl_type sni_trusted_check children-max=10 ttl=0 negative_ttl=0 \
+external_acl_type sni_trusted_check children-max=10 queue-size=100000 ttl=0 negative_ttl=0 \
 %>a %ssl::>sni %DATA \
 /usr/bin/python3 /opt/optigate/sni_helper.py trusted
 
-external_acl_type sni_splice_check children-max=10 ttl=0 negative_ttl=0 \
+external_acl_type sni_splice_check children-max=10 queue-size=100000 ttl=0 negative_ttl=0 \
 %>a %ssl::>sni %DATA \
 /usr/bin/python3 /opt/optigate/sni_helper.py splice
 
-external_acl_type sni_block_page_check children-max=10 ttl=0 negative_ttl=0 \
+external_acl_type sni_block_page_check children-max=10 queue-size=100000 ttl=0 negative_ttl=0 \
 %>a %ssl::>sni %DATA \
 /usr/bin/python3 /opt/optigate/sni_helper.py block_page
 
@@ -220,10 +229,17 @@ acl sni_trusted external sni_trusted_check
 acl sni_splice_allowed external sni_splice_check
 acl sni_show_block_page external sni_block_page_check
 
+# Marks a connection the ssl_bump rules chose to splice; the http_access
+# rules let a tunnel through only with the mark. It always matches, so it
+# goes last on a rule, and it lasts as long as the client's connection.
+acl mark_spliced annotate_client optigate_spliced=yes
+acl marked_spliced note optigate_spliced yes
+
 
 # ==========================================================
-# HTTP-LAYER DECISION (only reached for bump-mode domains,
-# once decrypted -- domain assignment, paths, Crunchyroll shows)
+# HTTP-LAYER DECISION (reached for bump-mode domains once decrypted --
+# domain assignment, paths, Crunchyroll shows -- and for a refused
+# connection bumped only to show the block page)
 # ==========================================================
 
 # %>la/%>lp: the address and port the device really connected to --
@@ -235,16 +251,32 @@ acl sni_show_block_page external sni_block_page_check
 # page embedding it is OptiGate's own Watch page (the internal design notes
 # youtube-curated.md, "Referer gating"). Squid percent-encodes the value
 # like every other field; common/squid_helper.py decodes it.
+# %METHOD: the request method, so an integration's check can tell a
+# write from a read on the same path (an action that is a POST to the
+# path a lookup GETs). Squid passes CONNECT for the tunnel itself.
+# %ssl::>sni: the name the TLS connection was opened to ("-" for plain
+# HTTP). Squid checks the server certificate against it, not against the
+# Host header, so authz_helper.py refuses a Host that isn't it.
 external_acl_type authz_check children-max=20 ttl=0 negative_ttl=0 \
-%>a %DST %PATH %>la %>lp %{Referer}>h %DATA \
+%>a %DST %PATH %>la %>lp %{Referer}>h %METHOD %ssl::>sni %DATA \
 /usr/bin/python3 /opt/optigate/authz_helper.py
 
 acl authz_allowed external authz_check
+# Matches every request. The line refusing what authz_allowed didn't
+# approve names it, so the block page (deny_info, entrypoint.sh) is shown
+# without asking the helper a second time (internal #463).
+acl authz_refused src all
 
 
 # ==========================================================
 # HTTP ACCESS RULES
 # ==========================================================
+
+# Squid's own status pages (cache_object://, /squid-internal-mgr/) list every
+# device's open requests with their full addresses, and http_access would let
+# a device's through (internal #823). Nothing here reads them, not even the box.
+http_access deny manager
+cachemgr_passwd disable all
 
 http_access allow localhost
 
@@ -265,30 +297,31 @@ http_access allow localhost
 # (SSH-over-CONNECT, SMTP, etc.).
 http_access deny CONNECT !SSL_ports
 
-# Allow the CONNECT tunnel and TLS peek/bump negotiation -- the actual
-# allow/deny decision happens in the ssl_bump rules below (splice/bump/
-# terminate) and, for bump-mode domains, in authz_allowed.
+# A CONNECT on any other port is a device asking for a tunnel of its own.
+# Port 3129 takes every bump-enabled device's port 80, so without this line
+# a device could send `CONNECT any-host:443` there and get a tunnel that
+# neither the ssl_bump chain nor authz_allowed ever sees: the bare
+# `allow CONNECT` below admits it (internal #463).
+http_access deny CONNECT !tls_intercept_port
+
+# The internal CONNECT of a TLS connection comes by here twice: before the
+# name is read (step1), where only the ssl_bump rules below can decide, and
+# again when it is spliced (step2). The second time it must carry the mark
+# those rules set (internal #823), which refuses:
+# - a connection spliced because a lookup had no answer, not by a rule;
+# - a CONNECT the device sends inside a decrypted connection. Squid's
+#   at_step stays at step2 there, so it looks like a spliced one, and it got
+#   a tunnel to that site which authz_allowed never saw.
 #
-# step1/step2 MUST be qualified with CONNECT here, not left bare. Squid's
-# at_step state for a connection does not reset once ssl_bump reaches step2
-# -- the first decrypted HTTP request that follows a bump decision is *also*
-# evaluated with step2 still true. A bare `http_access allow step2` therefore
-# grants that real, decrypted request unconditional access via this rule,
-# before authz_allowed is ever reached -- completely bypassing per-domain,
-# per-path, and per-show enforcement for every bump-mode request (Crunchyroll
-# included). Confirmed against a real Squid instance: an unapproved show's
-# page loaded successfully with a bare `allow step2`, and was correctly
-# denied once qualified with CONNECT (see the internal development history). The
-# decrypted inner request's method is GET/POST/etc., never CONNECT, so
-# qualifying these rules with CONNECT confines them to the tunnel/negotiation
-# phase exactly as intended, leaving authz_allowed as the real gate.
-http_access allow CONNECT
+# CONNECT stays on every line: a bare `allow step2` also let each decrypted
+# request through before authz_allowed (the internal development history).
 http_access allow CONNECT step1
-http_access allow CONNECT step2
+http_access allow CONNECT step2 marked_spliced
+http_access deny CONNECT
 
 # Final decision for fully-decrypted (bump-mode) requests.
 http_access allow authz_allowed
-# A deny_info line for authz_allowed (pointing blocked bump-mode requests
+# A deny_info line for authz_refused (pointing blocked bump-mode requests
 # at a friendly page) is appended here by entrypoint.sh if DASHBOARD_URL
 # is configured -- omitted entirely otherwise, since deny_info requires a
 # non-empty argument and envsubst can't conditionally drop a line.
@@ -303,10 +336,10 @@ http_access allow authz_allowed
 # #209). Squid picks a deny_info page by the last ACL of the line that
 # DENIES; a refusal that fell through to `deny all` got Squid's own
 # "Access Denied" page and never the block page (seen on Squid 5.7 on the
-# smoke-test VM, 2026-10-10). The helper is asked a second time for a
-# refused request only (ttl=0); should it answer differently, `deny all`
-# still refuses.
-http_access deny !authz_allowed
+# smoke-test VM, 2026-10-10). Every request reaching it was already
+# refused by authz_allowed above: `deny !authz_allowed` asked the helper
+# again (ttl=0), deciding each refusal twice (internal #463).
+http_access deny authz_refused
 http_access deny all
 
 
@@ -318,16 +351,17 @@ http_access deny all
 ssl_bump peek step1
 
 # trusted: always splice, never checked (raw CDN traffic)
-ssl_bump splice step2 sni_trusted
+ssl_bump splice step2 sni_trusted mark_spliced
 
 # bump: fully decrypt for path/show-level rules
 ssl_bump bump step2 sni_bump
 
 # splice (default mode): host-only check via SNI, no decryption
-ssl_bump splice step2 sni_splice_allowed
+ssl_bump splice step2 sni_splice_allowed mark_spliced
 
-# Everything else is already going to be denied -- an unconfigured domain,
-# or a splice-mode domain this user isn't permitted. If block_page_mode is
+# Everything else is already going to be denied -- a splice-mode domain this
+# user isn't permitted, or a device OptiGate doesn't know (an unconfigured
+# domain was spliced just above, as the DNS tier allows it). If block_page_mode is
 # 'redirect' (chosen in Settings), bump it anyway so the HTTP-layer deny
 # (authz_helper.py) can serve a real page instead of a bare connection
 # failure -- this means the proxy briefly sees that one connection's
@@ -343,17 +377,17 @@ ssl_bump bump step2 sni_show_block_page
 # the internal development log's changes-needed checklist listing that flip as part of this
 # item. That checklist entry itself flagged the reason to look closer before
 # doing it: "whether sni_trusted_check/sni_splice_check/sni_block_page_check
-# still each pull their own weight once AdGuard is the domain-level gate
+# still each pull their own weight once the DNS tier is the domain-level gate
 # needs a closer look... not assumed here." Looking closer: flipping this
-# now, before the AdGuard hard-deny integration exists (a separate,
-# not-yet-started checklist item), would be a real regression, not a
+# now, while the DNS tier isn't treated as the authoritative gate,
+# would be a real regression, not a
 # no-op -- this exact line is what `block_page_mode = 'terminate'` (the
-# default) relies on to actually deny an unconfigured domain or a
-# splice-mode domain this user isn't assigned. sni_show_block_page's ERR
+# default) relies on to actually deny a splice-mode domain this user isn't
+# assigned. sni_show_block_page's ERR
 # falls through to precisely this line; flipping it to splice would make
 # 'terminate' mode silently splice those domains through unfiltered instead
 # -- worse than doing nothing, since the setting would say one thing and do
-# another. Revisit together with the AdGuard item, once it's actually the
+# another. Revisit only once the DNS tier is trusted as the
 # authoritative gate this comment would need it to be.
 ssl_bump terminate step2 all
 
@@ -365,7 +399,7 @@ ssl_bump terminate step2 all
 # Chrome's ERR_QUIC_PROTOCOL_ERROR on first navigation to an
 # h3-advertising origin, because nftables-manager drops udp/443 for
 # that device (correctly refusing QUIC) but Chrome still ATTEMPTS it.
-# controller/adguard_sync.py's build_ech_strip_rules() (item 17)
+# controller/dns_rules.py's EchStripRules (item 17)
 # already withholds the DNS HTTPS/SVCB record's alpn="h3" hint for
 # every mode='bump' domain -- but confirmed live 2026-09-11 (the same
 # window that verified item 17 working) that this alone did NOT stop
@@ -456,3 +490,10 @@ client_persistent_connections on
 server_persistent_connections on
 
 persistent_request_timeout 60 seconds
+
+# How long Squid waits for open connections when it is stopped. Its own
+# default is 30 seconds, past Docker's 10-second stop timeout, so every
+# stop with devices streaming ended in a kill that could leave the
+# certificate cache half-written. entrypoint.sh rebuilds that cache at
+# each start anyway.
+shutdown_lifetime 3 seconds

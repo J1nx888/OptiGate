@@ -59,6 +59,30 @@ test.describe('Kids Dashboard (kid-facing)', () => {
     await expect(page.getByRole('heading', { level: 1, name: 'Hi, Watch Kid' })).toBeVisible();
   });
 
+  test('a pasted YouTube video link can be watched or asked for', async ({ page }) => {
+    await page.goto('/kids');
+    await page.getByRole('button', { name: 'Check' }).click();
+    const box = page.getByLabel('Site address');
+
+    await box.fill('https://youtu.be/aqz-KE-bpKQ');
+    await box.press('Enter');
+    await expect(page.getByText('E2E Bunny')).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Watch it' })).toHaveAttribute(
+      'href',
+      '/watch#channel=UC_x5XG1OV2P6uZZ5FSM9Ttw',
+    );
+
+    // The same video the Watch page's saved search asks for: both
+    // Playwright projects, and watch.spec.ts, share one database.
+    await box.fill('https://www.youtube.com/watch?v=e2eSaved001');
+    await box.press('Enter');
+    await expect(page.getByText('From Other Channel')).toBeVisible();
+    const ask = page.getByRole('button', { name: 'Ask to watch E2E Saved Robots' });
+    if (await ask.isVisible()) await ask.click();
+    await expect(page.getByText('Video asked for')).toBeVisible();
+    await expectNoA11yViolations(page);
+  });
+
   test('a block page link opens Check with the site looked up', async ({ page }) => {
     await page.goto('/kids#check=e2e-unlisted.example');
 

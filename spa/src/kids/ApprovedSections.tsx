@@ -23,9 +23,8 @@ import {
   useApprovedItemsQuery,
   useApprovedQuery,
 } from './api';
-
-/** The service's own site learns nothing about where the visit came from. */
-const EXTERNAL_REL = 'noopener noreferrer';
+import { EXTERNAL_REL } from './external';
+import { ItemPicture } from './ItemPicture';
 
 /**
  * What is approved for this person (internal #226): one collapsed section per
@@ -257,23 +256,7 @@ function ApprovedRow({
   return (
     <Box component="li" sx={{ py: 1, borderTop: 1, borderColor: 'divider' }}>
       <Box sx={{ display: 'flex', gap: 1.5, alignItems: 'center' }}>
-        {item.thumbnail_url ? (
-          <Box
-            component="img"
-            src={item.thumbnail_url}
-            alt=""
-            loading="lazy"
-            referrerPolicy="no-referrer"
-            sx={{
-              width: 56,
-              height: 32,
-              objectFit: 'cover',
-              borderRadius: 1,
-              flex: 'none',
-              opacity: item.hidden ? 0.5 : 1,
-            }}
-          />
-        ) : null}
+        <ItemPicture kind={item.kind} url={item.thumbnail_url} faded={item.hidden} />
         <Box sx={{ flex: 1, minWidth: 0 }}>
           {item.link && linkable ? (
             <Link

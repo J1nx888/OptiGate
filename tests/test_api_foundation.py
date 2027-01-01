@@ -2,6 +2,8 @@
 (the internal planning notes)."""
 from __future__ import annotations
 
+import pytest
+
 
 def test_api_requires_a_session_and_never_triggers_the_browser_basic_auth_prompt(api_client):
     resp = api_client.get("/api/v1/meta")
@@ -97,6 +99,13 @@ def test_same_origin_and_origin_less_writes_pass_the_origin_check(api_client):
     assert api_client.post("/api/v1/auth/login", json=body).status_code == 401
     cross = api_client.post("/api/v1/auth/login", json=body, headers={"Origin": "http://evil.example"})
     assert cross.status_code == 403
+
+
+@pytest.mark.parametrize("header", ["Origin", "Referer"])
+def test_a_malformed_origin_is_refused_like_a_foreign_one(api_client, header):
+    resp = api_client.post("/api/v1/auth/login", json={}, headers={header: "http://[bad"})
+
+    assert resp.status_code == 403
 
 
 def test_every_kind_of_response_forbids_framing(api_app, api_client, tmp_path):

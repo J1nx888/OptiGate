@@ -2,6 +2,10 @@
 YouTube itself is never called: yt_api's operations are monkeypatched."""
 from __future__ import annotations
 
+import io
+import json
+from urllib.error import HTTPError, URLError
+
 import pytest
 
 import db
@@ -86,6 +90,75 @@ def test_a_good_key_is_saved(signed_in, monkeypatch):
     monkeypatch.setattr(yt_api, "call", lambda *a, **k: {"items": []})
     resp = signed_in.put(f"{BASE}/api-key", json={"api_key": KEY})
     assert resp.get_json()["notice"]["code"] == "youtube.api_key.saved"
+
+
+@pytest.fixture
+def google(monkeypatch):
+    """Google itself, one queued answer per request: a status and an error
+    reason, or None when it can't be reached."""
+    answers = []
+
+    def answer(request, timeout=None):
+        status, reason = answers.pop(0) or (None, None)
+        if status is None:
+            raise URLError("no route")
+        if status == 200:
+            return io.BytesIO(b'{"items": []}')
+        body = json.dumps({"error": {"errors": [{"reason": reason}]}}).encode()
+        raise HTTPError(request.full_url, status, "err", {}, io.BytesIO(body))
+
+    monkeypatch.setattr(yt_api._OPENER, "open", answer)
+    return answers
+
+
+OK, REJECTED, UNREACHABLE = (200, None), (400, "keyInvalid"), None
+NEW_KEY = "AIza" + "B" * 35
+
+
+def _save_key(signed_in, key):
+    body = signed_in.put(f"{BASE}/api-key", json={"api_key": key}).get_json()
+    return (body.get("notice") or body["error"])["code"]
+
+
+def _worked(signed_in):
+    """Whether the key in use worked last time, as the page is told."""
+    check = signed_in.get(BASE).get_json()["key_check"]
+    return None if check is None else check["worked"]
+
+
+def test_a_saved_keys_state_is_its_own(signed_in, google):
+    google += [OK, UNREACHABLE, OK]
+    assert _save_key(signed_in, KEY) == "youtube.api_key.saved" and _worked(signed_in) is True
+    assert _save_key(signed_in, NEW_KEY) == "youtube.api_key.saved_unchecked" and _worked(signed_in) is False
+    assert _save_key(signed_in, NEW_KEY) == "youtube.api_key.saved" and _worked(signed_in) is True
+
+
+def test_a_rejected_key_leaves_the_earlier_ones_state(signed_in, google):
+    google += [OK, REJECTED]
+    _save_key(signed_in, KEY)
+    assert _save_key(signed_in, NEW_KEY) == "youtube.api_key.rejected"
+    body = signed_in.get(BASE).get_json()
+    assert body["api_key_set"] is True and body["key_check"]["worked"] is True
+
+
+def test_a_removed_keys_state_is_not_the_next_ones(signed_in, google):
+    google += [OK, (403, "quotaExceeded")]
+    _save_key(signed_in, KEY)
+    signed_in.delete(f"{BASE}/api-key")
+    assert _worked(signed_in) is None and _q("SELECT 1 FROM settings WHERE key = 'yt_key_check'") == []
+    # Google said the day's quota is used up, so nothing is known about this one.
+    assert _save_key(signed_in, NEW_KEY) == "youtube.api_key.saved_unchecked" and _worked(signed_in) is None
+
+
+def test_an_update_with_nothing_to_look_up_says_nothing_about_the_key(signed_in, google):
+    import yt_sync
+    _set_key()
+    conn = db.get_conn()
+    db.set_setting(conn, yt_policy.ENABLED_SETTING, "1")
+    yt_sync.sync_once(conn)
+    conn.close()
+    assert signed_in.get(BASE).get_json()["sync"]["last_sync_at"] is not None
+    assert _worked(signed_in) is None
 
 
 def test_settings_are_range_checked(signed_in):
@@ -180,20 +253,6 @@ def test_bulk_remove_selected_approvals_and_all_of_them(signed_in, fake_youtube)
 def test_bulk_remove_refuses_a_malformed_list(signed_in):
     resp = signed_in.post(f"{BASE}/approvals/remove", json={"channel_ids": "UCx"})
     assert resp.status_code == 400 and resp.get_json()["error"]["code"] == "youtube.approvals.bad_ids"
-
-
-def test_shorts_are_turned_on_per_channel(signed_in, fake_youtube):
-    _set_key()
-    signed_in.post(f"{BASE}/channels", json={"channel": CH, "access": {"is_global": True}})
-    (channel,) = signed_in.get(BASE).get_json()["channels"]
-    assert channel["include_shorts"] is False, "off until a parent turns it on"
-    resp = signed_in.put(f"{BASE}/channels/{CH}/shorts", json={"include_shorts": True})
-    assert resp.status_code == 200 and resp.get_json()["notice"]["code"] == "youtube.channel.shorts_on"
-    assert signed_in.get(BASE).get_json()["channels"][0]["include_shorts"] is True
-    off = signed_in.put(f"{BASE}/channels/{CH}/shorts", json={"include_shorts": False})
-    assert off.get_json()["notice"]["code"] == "youtube.channel.shorts_off"
-    assert _q("SELECT include_shorts FROM yt_channels") == [(0,)]
-    assert signed_in.put(f"{BASE}/channels/UCnope/shorts", json={"include_shorts": True}).status_code == 404
 
 
 def test_extra_searches_for_today_add_up_and_are_capped(signed_in):
@@ -535,15 +594,31 @@ def test_a_channels_live_streams_are_off_until_a_parent_turns_them_on(signed_in,
     assert signed_in.get(BASE).get_json()["channels"][0]["include_live"] is False
 
     _q("DELETE FROM settings WHERE key = ?", (yt_policy.SYNC_RUN_NOW_SETTING,))
-    resp = signed_in.put(f"{BASE}/channels/{CH}/live", json={"include_live": True})
+    resp = signed_in.put(f"{BASE}/channels/{CH}/live", json={"access": {"is_global": True}})
     assert resp.status_code == 200 and resp.get_json()["notice"]["code"] == "youtube.channel.live_on"
     assert _q("SELECT include_live FROM yt_channels") == [(1,)]
+    assert signed_in.get(BASE).get_json()["channels"][0]["live_access"]["is_global"] is True
     assert _q("SELECT 1 FROM settings WHERE key = ?", (yt_policy.SYNC_RUN_NOW_SETTING,)) == [(1,)], "loads them"
 
-    resp = signed_in.put(f"{BASE}/channels/{CH}/live", json={"include_live": False})
+    resp = signed_in.put(f"{BASE}/channels/{CH}/live", json={"access": {"is_global": False}})
     assert resp.get_json()["notice"]["code"] == "youtube.channel.live_off"
-    assert signed_in.put(f"{BASE}/channels/{CH}/live", json={"include_live": "yes"}).status_code == 400
-    assert signed_in.put(f"{BASE}/channels/UCnope/live", json={"include_live": True}).status_code == 404
+    assert _q("SELECT include_live FROM yt_channels") == [(0,)]
+    assert _q("SELECT COUNT(*) FROM yt_live_access") == [(0,)], "off is no row at all"
+    assert signed_in.put(f"{BASE}/channels/{CH}/live", json={"include_live": True}).status_code == 400
+    assert signed_in.put(f"{BASE}/channels/UCnope/live", json={"access": {"is_global": True}}).status_code == 404
+
+
+def test_live_streams_can_be_on_for_one_person_and_include_live_says_on_for_someone(signed_in, fake_youtube):
+    """internal #310: the catalogue sync still loads them while anyone has them."""
+    _set_key()
+    sam = make_user("sam")
+    signed_in.post(f"{BASE}/channels", json={"channel": CH, "access": {"is_global": True}})
+
+    signed_in.put(f"{BASE}/channels/{CH}/live", json={"access": {"is_global": False, "user_ids": [sam]}})
+
+    assert _q("SELECT include_live FROM yt_channels") == [(1,)]
+    assert _q("SELECT user_id FROM yt_live_users") == [(sam,)]
+    assert signed_in.get(BASE).get_json()["channels"][0]["live_access"]["user_ids"] == [sam]
 
 
 def test_live_streams_can_be_turned_on_while_approving_and_are_kept_when_approving_again(signed_in, fake_youtube):

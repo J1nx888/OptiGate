@@ -9,6 +9,7 @@ import re
 from urllib.parse import urlparse
 
 import matching
+from portable_regex import PortableRegex
 from services.result import ServiceError
 
 
@@ -21,7 +22,7 @@ def pattern_json(pattern: str | None) -> dict:
     return {"pattern": pattern, "pattern_display": wildcard or pattern, "is_regex": wildcard is None}
 
 
-def _like_contains(text: str) -> str:
+def like_contains(text: str) -> str:
     return "%" + text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
 
@@ -44,7 +45,7 @@ def pattern_search_sql(column: str, q: str) -> tuple[str, list[str]]:
     over a 900,000-row list."""
     raw = f"{column} LIKE ? ESCAPE '\\'"
     if q.isalnum():
-        return raw, [_like_contains(q)]
+        return raw, [like_contains(q)]
     shown, shown_q = column, q
     # Only a search holding a `*` can match across a label wildcard, so
     # only that one pays for turning them back.
@@ -53,7 +54,7 @@ def pattern_search_sql(column: str, q: str) -> tuple[str, list[str]]:
         shown_q = shown_q.replace(token, "*")
     shown = f"replace({shown}, '\\', '')"
     shown_q = shown_q.replace("\\", "")
-    return f"({raw} OR {shown} LIKE ? ESCAPE '\\')", [_like_contains(q), _like_contains(shown_q)]
+    return f"({raw} OR {shown} LIKE ? ESCAPE '\\')", [like_contains(q), like_contains(shown_q)]
 
 
 def _shown_text(text: str) -> str:
@@ -104,22 +105,17 @@ def parse_domain_pattern(raw: str, is_regex: bool) -> str:
             field="pattern",
         )
     if is_regex:
-        # Checked the way it's used (internal #111): every consumer wraps the
-        # pattern with domain_suffix_regex_body() before compiling (Squid
-        # helpers, HAProxy PCRE2, AdGuard RE2), so e.g. `(?i)site\.com`
-        # compiled alone but failed wrapped and silently never matched in
-        # Squid. Features RE2 lacks (AdGuard drops the rule, which fails
-        # open) are refused too.
+        regex = PortableRegex(raw)
         try:
-            re.compile(matching.domain_suffix_regex_body(raw))
+            regex.compiles()
         except re.error as exc:
             raise ServiceError("patterns.bad_regex", f"Not a valid regex: {exc}",
                                params={"detail": str(exc)}, field="pattern") from exc
-        if re.search(r"\(\?<?[=!]|\(\?P=|\\[1-9]", raw):
+        if not regex.is_portable():
             raise ServiceError(
                 "patterns.regex_unsupported",
-                "That regex uses a feature AdGuard's regex engine doesn't support "
-                "(lookahead/lookbehind or a backreference).",
+                "OptiGate can't use that regex. It may hold letters, digits, - _ and . , \\. \\- \\d \\w, sets like [a-z0-9], "
+                "groups ( ) with |, and * + ? or a count like {2,3} after a character or a set. After a group only ? works.",
                 field="pattern",
             )
         return raw
@@ -165,7 +161,7 @@ def path_to_pattern(path: str) -> str:
 
 def extract_path(raw: str) -> str:
     """A bare path (`/comics/foo`) or a full URL (scheme optional) -> just
-    the path, always with a leading slash."""
+    the path, always with a leading slash. ValueError when it can't be an address."""
     raw = raw.strip()
     if "://" not in raw and not raw.startswith("/"):
         # "example.com/x" would otherwise parse as an all-path relative URL.
@@ -182,7 +178,10 @@ def extract_domain(raw: str) -> str | None:
         return None
     if "://" not in raw:
         raw = "https://" + raw
-    host = urlparse(raw).hostname
+    try:
+        host = urlparse(raw).hostname
+    except ValueError:
+        return None
     if not host:
         return None
     host = host.lower()

@@ -39,7 +39,7 @@ def test_for_minutes_writes_one_row(signed_in):
     resp = _post(signed_in, schedule_id=school, target=f"user:{alex}", duration_minutes=30)
     assert resp.status_code == 201
     notice = resp.get_json()["notice"]
-    assert notice["code"] == "overrides.add.done" and notice["text"] == '"School" forced active for 30 minutes.'
+    assert notice["code"] == "overrides.add.done" and notice["text"] == "School is on for 30 minutes."
     assert notice["params"]["name"] == "School" and notice["params"]["expires_at"].endswith("Z")
     rows = _rows()
     assert len(rows) == 1 and rows[0]["user_id"] == alex and rows[0]["expires_at"] == notice["params"]["expires_at"]
@@ -90,7 +90,7 @@ def test_until_it_starts_on_its_own(signed_in):
                  until_time="23:59", until_start=True)
     assert resp.status_code == 201, resp.get_json()
     assert _rows()[0]["expires_at"] == starts.strftime("%Y-%m-%dT%H:%M:%SZ")
-    assert "until it starts on its own at" in resp.get_json()["notice"]["text"]
+    assert "until it next starts by itself, " in resp.get_json()["notice"]["text"]
 
 
 def test_unknown_schedule_is_404(signed_in):

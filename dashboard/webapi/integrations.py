@@ -1,18 +1,19 @@
-"""Integrations API: the list of integrations and their state (internal #172),
-and Crunchyroll show approvals across users
+"""Integrations API: the first page (internal #771), switching integrations on
+and off (internal #172), and Crunchyroll show approvals across users
 (the internal planning notes)."""
 from __future__ import annotations
 
 from flask import jsonify
 
 from services import integrations
+from services.integrations_overview import IntegrationsOverview
 from webapi import context, payload, responses
 
 
 def register(bp) -> None:
     @bp.get("/integrations")
     def integrations_overview():
-        return jsonify(integrations.overview(context.conn()))
+        return jsonify(IntegrationsOverview(context.conn()).to_json())
 
     @bp.put("/integrations/<key>/enabled")
     def integration_set_enabled(key: str):

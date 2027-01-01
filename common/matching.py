@@ -13,6 +13,8 @@ import subprocess
 import sys
 import threading
 
+from dns_layout import MAX_NAME_LENGTH
+
 
 def domain_suffix_regex_body(pattern: str) -> str:
     """The shared anchoring convention every domain-suffix regex in this
@@ -25,10 +27,9 @@ def domain_suffix_regex_body(pattern: str) -> str:
 
     - Python's stdlib `re` (_domain_regex() below, compiled with
       re.IGNORECASE).
-    - AdGuard's RE2-flavored custom rules
-      (controller/adguard_sync.py's _domain_rule()/_domain_rule_unscoped()/
-      _domain_allow_rule(), prefixed with RE2's own `(?i)` inline flag
-      instead of a separate IGNORECASE argument).
+    - the OptiGate DNS App's .NET regexes
+      (controller/dns_rules.py's Match.for_pattern(), prefixed with the
+      `(?i)` inline flag instead of a separate IGNORECASE argument).
     - HAProxy's PCRE2 ACL pattern matching
       (controller/sni_router_sync.py, also `(?i)`-prefixed).
 
@@ -199,6 +200,30 @@ def _domain_regex(pattern: str) -> re.Pattern[str] | None:
         return None
 
 
+# A stored pattern that is a plain domain: labels of letters, digits, `_` and plain or escaped
+# hyphens, joined by escaped dots. A bare `.` is a regex "any character", so it stays a regex.
+_LITERAL_PATTERN = re.compile(r"(?:[A-Za-z0-9_]|\\-|-)+(?:\\\.(?:[A-Za-z0-9_]|\\-|-)+)*")
+
+
+@functools.lru_cache(maxsize=4096)
+def is_literal_pattern(pattern: str) -> bool:
+    return _LITERAL_PATTERN.fullmatch(pattern) is not None
+
+
+def _domain_matches(pattern: str, hostname: str, *, when_slow: bool = False) -> bool:
+    """A plain domain has nothing to backtrack over, so only other patterns
+    pay for the guard: on a thread that is a pipe round trip per row.
+    `when_slow`: see _search_with_timeout()."""
+    rx = _domain_regex(pattern)
+    if rx is None:
+        return False
+
+    if is_literal_pattern(pattern):
+        return rx.search(hostname) is not None
+
+    return _search_with_timeout(rx, hostname, when_slow=when_slow)
+
+
 @functools.lru_cache(maxsize=2048)
 def _path_regex(pattern: str) -> re.Pattern[str] | None:
     try:
@@ -272,7 +297,7 @@ class _RegexWorker:
         if replies.get(timeout=_REGEX_WORKER_STARTUP_TIMEOUT_SECONDS) != "R":
             raise RuntimeError("regex worker sent no ready line")
 
-    def search(self, pattern: str, flags: int, text: str) -> bool:
+    def search(self, pattern: str, flags: int, text: str, when_slow: bool = False) -> bool:
         with self._lock:
             try:
                 if self._proc is None or self._proc.poll() is not None:
@@ -287,23 +312,23 @@ class _RegexWorker:
                 if self._proc is not None:
                     self._proc.kill()
                     self._proc = None
-                return False
+                return when_slow
 
 
 _REGEX_WORKER = _RegexWorker()
 
 
-def _search_in_subprocess(rx: re.Pattern[str], text: str) -> bool:
+def _search_in_subprocess(rx: re.Pattern[str], text: str, when_slow: bool = False) -> bool:
     """The non-main-thread fallback for _search_with_timeout() -- see
     that function's own comment for why a guard is needed at all. Runs
     the search in a separate, killable process (_RegexWorker), since a
-    thread stuck in catastrophic backtracking can't be stopped. Fails
-    closed (returns False) on a timeout or any unexpected error, same
-    convention as the SIGALRM path below."""
-    return _REGEX_WORKER.search(rx.pattern, rx.flags, text)
+    thread stuck in catastrophic backtracking can't be stopped. A timeout
+    or any unexpected error returns `when_slow`, same as the SIGALRM path
+    below."""
+    return _REGEX_WORKER.search(rx.pattern, rx.flags, text, when_slow)
 
 
-def _search_with_timeout(rx: re.Pattern[str], text: str) -> bool:
+def _search_with_timeout(rx: re.Pattern[str], text: str, *, when_slow: bool = False) -> bool:
     """Same as rx.search(text) is not None, but bounded: domain_paths
     patterns are admin-supplied and only validated by re.compile()
     succeeding, never checked for a catastrophic-backtracking shape
@@ -318,8 +343,8 @@ def _search_with_timeout(rx: re.Pattern[str], text: str) -> bool:
     subprocess boundary the non-main-thread path uses.
 
     The actual attacker-facing risk: proxy/authz_helper.py's decide()
-    (the only hot-path caller, via path_allowed() below) runs this
-    against the CLIENT-controlled request path on every bump-mode HTTP
+    (via PolicySnapshot.path_allowed(), common/policy_snapshot.py) runs
+    this against the CLIENT-controlled request path on every bump-mode HTTP
     request, inside one of Squid's pooled `children-max=20` helper
     subprocesses -- a hung match there stalls that one child
     indefinitely, and enough hung children measurably degrade every
@@ -337,34 +362,52 @@ def _search_with_timeout(rx: re.Pattern[str], text: str) -> bool:
     routes to _search_in_subprocess() instead of an unguarded search --
     see that function's own comment for why a process. This matters
     because find_categories_for_hostname() below is called live from
-    dashboard.py's route handlers and adguard_report_sync.py, both
-    running on waitress's multi-threaded worker pool. A timeout (either
-    path) denies (fails closed), consistent with this project's
-    fail-closed convention, rather than treating an unmatchable-in-time
-    pattern as an allow.
+    dashboard.py's route handlers and dns_report_sync.py, both
+    running on waitress's multi-threaded worker pool.
+
+    A timeout (either path) returns `when_slow`: the caller passes the
+    answer that fails closed for it. False for a match that allows (a path
+    rule, a category exemption); True for one that restricts (the site row
+    or block category a host falls under), because "no match" there means
+    the unconfigured default-allow (internal #463).
     """
     if not hasattr(signal, "SIGALRM"):
         return rx.search(text) is not None
 
+    # A stalled process can take the alarm after the search has returned,
+    # while the timer is being turned off, outside the except below; by
+    # then the answer stands, so a late alarm is ignored.
+    searching = True
+
     def _on_alarm(signum, frame):
-        raise _RegexTimedOut()
+        if searching:
+            raise _RegexTimedOut()
 
     try:
         previous_handler = signal.signal(signal.SIGALRM, _on_alarm)
     except ValueError:
         # Not the main thread -- signal handlers can't be installed
         # here at all.
-        return _search_in_subprocess(rx, text)
+        return _search_in_subprocess(rx, text, when_slow)
 
     try:
         signal.setitimer(signal.ITIMER_REAL, _PATH_MATCH_TIMEOUT_SECONDS)
         try:
-            return rx.search(text) is not None
+            found = rx.search(text) is not None
+            searching = False
         except _RegexTimedOut:
-            return False
+            return when_slow
+        return found
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
         signal.signal(signal.SIGALRM, previous_handler)
+
+
+def restricts_when_slow(domain_row: sqlite3.Row) -> bool:
+    """Whether a domains row whose pattern timed out counts as matching.
+    A splice or bump row restricts the host, so it does; a trusted row only
+    loosens it, so it doesn't (internal #463)."""
+    return domain_row["mode"] != "trusted"
 
 
 def find_domain(conn: sqlite3.Connection, hostname: str) -> sqlite3.Row | None:
@@ -377,15 +420,7 @@ def find_domain(conn: sqlite3.Connection, hostname: str) -> sqlite3.Row | None:
     if not hostname:
         return None
     for row in conn.execute("SELECT * FROM domains ORDER BY id"):
-        rx = _domain_regex(row["pattern"])
-        # Same _search_with_timeout() guard as path_allowed() below, for
-        # consistency -- the practical exposure here is smaller (a
-        # hostname is DNS-length-bounded at 253 chars, unlike an
-        # arbitrary request path), but the underlying stdlib-`re`
-        # backtracking risk from an admin-supplied pattern is identical
-        # in kind, so this is guarded the same way rather than leaving
-        # one of the two domain-matching call sites unprotected.
-        if rx is not None and _search_with_timeout(rx, hostname):
+        if _domain_matches(row["pattern"], hostname, when_slow=restricts_when_slow(row)):
             return row
     return None
 
@@ -439,9 +474,9 @@ def device_domain_reason(conn: sqlite3.Connection, device: sqlite3.Row, domain: 
 
     The single shared source of truth for this check, used by both proxy
     helpers (which resolve the *device* first, see
-    device_identity.resolve_device()) and controller/adguard_sync.py's
-    build_splice_deny_rules() -- one place that knows all four axes, so
-    Squid and AdGuard can never drift out of sync on what "authorized"
+    device_identity.resolve_device()) and controller/dns_rules.py's
+    DomainDenyRules -- one place that knows all four axes, so
+    Squid and the DNS policy can never drift out of sync on what "authorized"
     means.
 
     Returns a reason string (not a bare bool) so callers get their log
@@ -488,8 +523,8 @@ def device_allowlist_reason(conn: sqlite3.Connection, device: sqlite3.Row, allow
     """Same shape and precedence as device_domain_reason() above, against
     adguard_allowlist/user_adguard_allowlist/group_adguard_allowlist/
     device_adguard_allowlist instead of domains/user_domains/etc. Used by
-    controller/adguard_sync.py's build_adguard_allow_rules() to decide
-    which currently-bound devices a given AdGuard-allowlist exception
+    controller/dns_rules.py's AlwaysAllowRules to decide
+    which currently-bound devices a given Always Allow exception
     applies to -- an exception is a narrower, different claim than a
     domains-table grant (see adguard_allowlist's own schema comment), so
     this is a parallel check, not a reuse of device_domain_reason() itself.
@@ -522,7 +557,7 @@ def normalize_domain_pattern(pattern: str) -> str:
     `adguard_allowlist`/`domains` entry -- confirmed live 2026-09-18:
     `app-measurement\\.com` and `app\\-measurement\\.com` both got added as
     separate rows, since the database's own UNIQUE constraint only catches
-    an EXACT string match) and `controller/adguard_sync.py` (matching an
+    an EXACT string match) and `controller/dns_rules.py` (matching an
     `adguard_allowlist` entry against a `category_domains`/`domains`
     pattern it should except, and `category_overrides`'s own equivalent
     check) -- one definition so both sides of a comparison always agree
@@ -531,21 +566,18 @@ def normalize_domain_pattern(pattern: str) -> str:
     return pattern.replace("\\", "")
 
 
-# Real category blocklists range from tens to ~953K domains. Scoping a
-# list that size to a subset of clients via AdGuard's `$client=` custom-rule
-# modifier is exactly what AdGuard's own team calls "unworkable" for
-# per-client blocklist assignment (AdguardTeam/AdGuardHome#8103) -- a
-# category at or under this many domains can be assigned to a specific
-# user/group/device (controller/adguard_sync.py's
-# build_category_deny_rules(), same `$client=` mechanism as domain-level
-# rules); a category over it can only ever be `is_global` (enforced by
-# dashboard/dashboard.py's category routes), pushed to AdGuard as one of
-# its OWN native filter subscriptions instead
-# (controller/adguard_sync.py's sync_category_subscriptions()). Shared
-# here (not just in adguard_sync.py) since dashboard.py -- a separate
-# container image -- needs the same number for its own validation and can
-# only import from common/.
+# Real category blocklists range from tens to ~953K domains. A category
+# over this many domains behaves like a filter list in the DNS policy
+# (controller/dns_rules.py CategoryRules, yields_to_bypass): any matching
+# Always Allow entry lifts it and it shows no block page; at or under it,
+# only an exact-pattern exception lifts it. Any category can be assigned
+# to anyone: the Everyone-only limit went with the move from AdGuard.
+# Shared here because the controller and the dashboard both need it.
 MAX_SCOPED_CATEGORY_DOMAINS = 5000
+
+# How many domains a category's list holds, as a column of a query over
+# `categories c` (internal #463).
+CATEGORY_DOMAIN_COUNT_SQL = "(SELECT COUNT(*) FROM category_domains cd WHERE cd.category_id = c.id)"
 
 
 def category_applies_to_device(conn: sqlite3.Connection, device: sqlite3.Row, category: sqlite3.Row) -> bool:
@@ -579,15 +611,13 @@ def category_applies_to_device(conn: sqlite3.Connection, device: sqlite3.Row, ca
     return row is not None
 
 
-# GLOB (SQLite shell-style wildcards, not regex) matching any character
-# that only ever shows up in a hand-typed custom regex, never in a plain
-# re.escape()'d domain literal -- re.escape() only ever produces
-# alphanumerics/underscore plus escaped dots and hyphens (`\.`, `\-`),
-# so a raw (unescaped-context) `*`, `+`, `?`, `(`, `|`, or `[` is a
-# reliable signal this row is a genuine custom pattern, not a plain
-# domain. Used by find_categories_for_hostname()'s slow path below to
-# cheaply skip the overwhelming majority of rows.
-_COMPLEX_PATTERN_GLOB = "*[*+?(|[]*"
+# Whether a stored pattern is a hand-typed custom regex, not a plain
+# re.escape()'d domain: that holds only letters, digits, `_` and `-`
+# once its escaped dots and hyphens (`\.`, `\-`) are taken out, and
+# anything else left (`[`, `{`, `^`, `\d`, a bare dot, ...) is regex.
+# Used by find_categories_for_hostname()'s slow path below to cheaply
+# skip the overwhelming majority of rows.
+_COMPLEX_PATTERN_SQL = r"replace(replace(pattern, '\.', ''), '\-', '') GLOB '*[^a-zA-Z0-9_-]*'"
 
 
 def _candidate_exact_patterns(hostname: str) -> list[str]:
@@ -597,10 +627,36 @@ def _candidate_exact_patterns(hostname: str) -> list[str]:
     _domain_regex()'s suffix-anchored match semantics
     (`(?:^|\\.)(?:pattern)\\Z`) for the common case where the stored
     pattern is a plain re.escape()'d literal domain, letting
-    find_categories_for_hostname() check it via an indexed SQL equality
-    lookup instead of compiling and running a regex per row."""
+    find_categories_for_hostname() check it (through
+    stored_suffix_spellings(), which adds the unescaped-hyphen spelling)
+    via an indexed SQL equality lookup instead of compiling and running a
+    regex per row.
+
+    Only suffixes a DNS name can have: a made-up 64,000-character name has
+    tens of thousands of longer ones, gigabytes of text (internal #823). It still
+    matches every category it is under."""
+    if len(hostname) > MAX_NAME_LENGTH:
+        hostname = hostname[-(MAX_NAME_LENGTH + 1):].partition(".")[2]
     labels = hostname.split(".")
     return [re.escape(".".join(labels[i:])) for i in range(len(labels))]
+
+
+def stored_suffix_spellings(hostname: str) -> list[str]:
+    r"""Every plain category entry that covers `hostname`, in each spelling a writer stores: the escaped
+    suffixes (_candidate_exact_patterns()) and, for a hyphenated one, the hand-added spelling with the
+    hyphens unescaped (wildcard_to_pattern() writes `my-site\.com`; re.escape() writes `my\-site\.com`)."""
+    candidates = _candidate_exact_patterns(hostname)
+    return candidates + [c.replace(r"\-", "-") for c in candidates if r"\-" in c]
+
+
+def literal_spellings(domain: str) -> list[str]:
+    r"""Every spelling a writer may store `domain` in as a plain pattern,
+    its dots and its hyphens each escaped or not (`my\-site\.com`,
+    `my-site\.com`, ...): normalize_domain_pattern() gives `domain` back
+    for each. For an indexed equality lookup where comparing
+    normalize_domain_pattern(pattern) would read every row."""
+    dots = (domain.replace(".", r"\."), domain)
+    return list(dict.fromkeys(form for dotted in dots for form in (dotted.replace("-", r"\-"), dotted)))
 
 
 def category_blocking(conn: sqlite3.Connection, hostname: str) -> str | None:
@@ -640,7 +696,7 @@ def find_categories_for_hostname(conn: sqlite3.Connection, hostname: str) -> lis
     2. **Slow path**, only for categories the fast path didn't already
        match: real `_domain_regex()` + `_search_with_timeout()`
        evaluation, but scoped to just the rows flagged by
-       `_COMPLEX_PATTERN_GLOB` as NOT looking like a plain literal -- a
+       `_COMPLEX_PATTERN_SQL` as NOT looking like a plain literal -- a
        hand-typed custom regex the fast path can't recognize via exact
        equality. This is a tiny fraction of rows in any real deployment,
        so the remaining linear scan stays cheap.
@@ -667,13 +723,9 @@ def find_categories_for_hostname(conn: sqlite3.Connection, hostname: str) -> lis
 
     matched_pattern_by_category: dict[int, str] = {}
 
-    candidates = _candidate_exact_patterns(hostname)
-    # A domain typed into a category's own add form is stored through
-    # wildcard_to_pattern(), which leaves hyphens unescaped
-    # (`my-site\.com`); re.escape() writes `my\-site\.com`. Both spellings
-    # are plain literals, so look up both -- otherwise a hand-added
+    # Both spellings of a hyphenated name: otherwise a hand-added
     # hyphenated domain was invisible to this lookup (the internal planning notes).
-    candidates += [c.replace(r"\-", "-") for c in candidates if r"\-" in c]
+    candidates = stored_suffix_spellings(hostname)
     placeholders = ",".join("?" for _ in candidates)
     for row in conn.execute(
         f"SELECT category_id, pattern FROM category_domains WHERE pattern IN ({placeholders})",
@@ -686,19 +738,30 @@ def find_categories_for_hostname(conn: sqlite3.Connection, hostname: str) -> lis
         # source = 'manual' narrows this scan further, safely: every
         # category_fetch.py-synced ('subscription') row is always
         # re.escape()'d by construction, so it can NEVER match the
-        # complex-pattern GLOB -- only a hand-typed manual addition
+        # complex-pattern check -- only a hand-typed manual addition
         # ever could. Subscription rows are the huge majority of real
-        # data, so skipping them here matters.
+        # data, so skipping them here matters. A blocked service's
+        # category (categories.service_id) is the exception: its
+        # 'subscription' rows include the service's wildcard names, so its
+        # rows are scanned too, in a second query (the partial index
+        # idx_category_domains_manual serves only the first).
         id_placeholders = ",".join("?" for _ in still_unmatched)
-        for row in conn.execute(
+        manual_rows = conn.execute(
             f"SELECT category_id, pattern FROM category_domains "
-            f"WHERE category_id IN ({id_placeholders}) AND source = 'manual' AND pattern GLOB ?",
-            (*still_unmatched, _COMPLEX_PATTERN_GLOB),
-        ):
+            f"WHERE category_id IN ({id_placeholders}) AND source = 'manual' AND {_COMPLEX_PATTERN_SQL}",
+            still_unmatched,
+        ).fetchall()
+        service_rows = conn.execute(
+            f"SELECT category_id, pattern FROM category_domains "
+            f"WHERE category_id IN (SELECT id FROM categories WHERE id IN ({id_placeholders}) "
+            f"AND service_id IS NOT NULL) AND source = 'subscription' AND {_COMPLEX_PATTERN_SQL}",
+            still_unmatched,
+        ).fetchall()
+        for row in manual_rows + service_rows:
             if row["category_id"] in matched_pattern_by_category:
                 continue  # already matched by another complex row in this same category
             rx = _domain_regex(row["pattern"])
-            if rx is not None and _search_with_timeout(rx, hostname):
+            if rx is not None and _search_with_timeout(rx, hostname, when_slow=True):
                 matched_pattern_by_category[row["category_id"]] = row["pattern"]
 
     matches = []
@@ -707,8 +770,7 @@ def find_categories_for_hostname(conn: sqlite3.Connection, hostname: str) -> lis
         for row in conn.execute(
             "SELECT pattern FROM category_overrides WHERE category_id = ?", (category_id,)
         ):
-            rx = _domain_regex(row["pattern"])
-            if rx is not None and _search_with_timeout(rx, hostname):
+            if _domain_matches(row["pattern"], hostname):
                 overridden = True
                 break
         matches.append({"category": categories_by_id[category_id], "pattern": pattern, "overridden": overridden})
@@ -758,7 +820,7 @@ def schedule_applies_to_device(conn: sqlite3.Connection, device: sqlite3.Row, sc
     """Whether `schedule` targets `device` -- thin wrapper over
     schedule_applies_to_target() using the device's own user_id/group_id/
     id, kept as the device-shaped entry point every existing enforcement
-    call site (controller/policy_state.py, controller/adguard_sync.py)
+    call site (controller/policy_state.py, controller/dns_rules.py)
     already uses."""
     return schedule_applies_to_target(
         conn, schedule, user_id=device["user_id"], group_id=device["group_id"], device_id=device["id"]
@@ -773,13 +835,7 @@ def user_has_show(conn: sqlite3.Connection, user_id: int, series_id: str) -> boo
     return row is not None
 
 
-def get_user_by_username(conn: sqlite3.Connection, username: str) -> sqlite3.Row | None:
-    return conn.execute(
-        "SELECT * FROM users WHERE username = ?", (username,)
-    ).fetchone()
-
-
-def ip_in_configured_lan(conn: sqlite3.Connection, ip_str: str) -> bool:
+def ip_in_configured_lan(conn: sqlite3.Connection, ip_str: str, *, tunnel: bool = False) -> bool:
     """Check a client IP against the (dashboard-editable) local_network
     setting -- space-separated CIDRs, e.g. "192.168.1.0/24 10.0.0.0/24".
 
@@ -788,12 +844,28 @@ def ip_in_configured_lan(conn: sqlite3.Connection, ip_str: str) -> bool:
     under Docker bridge / Docker Desktop, where the proxy sees an internal
     gateway address rather than the real client IP and every request would
     otherwise be rejected as outside_lan.
+
+    `tunnel=True` also accepts the tunnel range while protection away from
+    home is on (internal #214, common/tunnel.py). Only the proxy helpers, which
+    check a phone's own traffic, pass it; binding discovery must never
+    record a tunnel address as a LAN device.
     """
     from db import get_setting  # local import: callers that don't need db stay light
 
-    raw = (get_setting(conn, "local_network") or "").strip()
+    if tunnel:
+        import tunnel as tunnel_peers  # local, as above
+
+        if tunnel_peers.in_range(conn, ip_str):
+            return True
+    return ip_in_local_network(get_setting(conn, "local_network"), ip_str)
+
+
+def ip_in_local_network(setting: str | None, ip_str: str) -> bool:
+    """`ip_str` against a local_network setting's value; an empty one
+    means the check is disabled."""
+    raw = (setting or "").strip()
     if not raw:
-        return True  # check disabled
+        return True
     try:
         ip = ipaddress.ip_address(ip_str)
     except ValueError:

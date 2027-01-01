@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Secrets OptiGate has to keep in its database and present to another
-service, encrypted at rest (internal #176): the AdGuard API password and the
-YouTube Data API key. They cannot be hashed, because AdGuard and Google
-need the real value.
+"""Secrets OptiGate has to keep in its database in a usable form, encrypted
+at rest (internal #176): the YouTube Data API key and the others SECRET_SETTINGS
+lists. They cannot be hashed, because another service, or OptiGate itself
+signing or encrypting with a key, needs the real value.
 
 Each is stored in its `settings` row as `enc:v1:<base64>`: AES-256-GCM with
 a random nonce, and the setting's own name as associated data, so one
@@ -45,11 +45,24 @@ import secrets as _secrets
 import sqlite3
 import sys
 
+import integration_folders
+
 log = logging.getLogger("stored_secrets")
 
-# Every setting stored encrypted. common/backup.py's ENCRYPTED_SETTINGS is
-# these plus adguard_username (half of a credential, not secret by itself).
-SECRET_SETTINGS = ("adguard_password", "yt_api_key")
+# Every setting stored encrypted, as common/backup.py's ENCRYPTED_SETTINGS.
+# Each integration folder's backup.py adds its own SECRET_SETTINGS
+# (common/integration_folders.py). kids_alerts_vapid_key signs alerts to
+# the children's devices (internal #265). tunnel_box_key is the box's private
+# key for protection away from home (internal #214, common/tunnel_key.py), and
+# ntfy_topic and ntfy_token read and post the parents' alerts
+# (common/ntfy_sender.py); ddns_token updates the endpoint's name on deSEC
+# (common/ddns.py).
+SECRET_SETTINGS = (
+    "yt_api_key", "kids_alerts_vapid_key", "tunnel_box_key", "ntfy_topic", "ntfy_token", "ddns_token",
+) + tuple(
+    name for _, module in integration_folders.FOLDERS.modules("backup")
+    for name in getattr(module, "SECRET_SETTINGS", ())
+)
 
 PREFIX = "enc:v1:"
 DEFAULT_KEY_PATH = "/secrets/stored-secrets.key"
@@ -192,6 +205,11 @@ def _stored(conn: sqlite3.Connection, name: str) -> str | None:
     return row["value"] if row else None
 
 
+def is_stored(conn: sqlite3.Connection, name: str) -> bool:
+    """Whether the secret is set at all, whether or not it can be opened."""
+    return bool(_stored(conn, name))
+
+
 def _report(conn: sqlite3.Connection, message: str) -> None:
     """Container log, and the Events page when the write can be made
     (identical errors are kept to one row per ten minutes there)."""
@@ -200,7 +218,7 @@ def _report(conn: sqlite3.Connection, message: str) -> None:
         import system_events
         system_events.log_event(conn, "stored_secrets", "error", message)
     except Exception:  # noqa: BLE001 -- reporting must never break a read
-        pass
+        log.warning("that couldn't be added to Events", exc_info=True)
 
 
 def get_secret(conn: sqlite3.Connection, name: str, default: str = "") -> str:

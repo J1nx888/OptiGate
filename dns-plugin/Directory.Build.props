@@ -1,0 +1,16 @@
+<Project>
+
+  <!-- Shared by every project in dns-plugin/ (docs/backend/dns-plugin.md). -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <!-- Technitium's DLLs (tools/fetch-technitium-refs.sh); the image build passes -p:TechnitiumRefs=/technitium-refs. -->
+    <TechnitiumRefs Condition="'$(TechnitiumRefs)' == ''">$(MSBuildThisFileDirectory)refs</TechnitiumRefs>
+  </PropertyGroup>
+
+</Project>

@@ -1,0 +1,44 @@
+name: Tunnel manager
+
+# phase3/tunnel-manager's unit tests (internal #214), as tests.yml's `go` job does
+# for the other two Go services. Its own file so that it runs only when
+# the service's paths change. Pure-logic and knftables-Fake tests only: nothing here needs
+# CAP_NET_ADMIN or a real network.
+on:
+  push:
+    branches: [main]
+    paths: ["phase3/tunnel-manager/**", "phase3/gocommon/**", ".github/workflows/tunnel-manager.yml"]
+  pull_request:
+    paths: ["phase3/tunnel-manager/**", "phase3/gocommon/**", ".github/workflows/tunnel-manager.yml"]
+  workflow_dispatch:
+
+# Read-only token: no job writes to the repository (internal #463).
+permissions:
+  contents: read
+
+concurrency:
+  group: tunnel-manager-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    runs-on: ${{ github.repository == 'J1nx888/OptiGate' && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
+    defaults:
+      run:
+        working-directory: phase3/tunnel-manager
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: phase3/tunnel-manager/go.mod
+          cache-dependency-path: phase3/tunnel-manager/go.sum
+
+      - name: gofmt
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go test
+        run: go test ./...

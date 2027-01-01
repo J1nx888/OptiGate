@@ -24,19 +24,23 @@ COPY spa/ ./
 RUN yarn build
 
 # ---- Stage 2: the dashboard runtime (Python only; no Node.js) ----------
-FROM python:3.12-slim
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 WORKDIR /app
 
 COPY dashboard/requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir --require-hashes -r requirements.txt
 
 COPY common/*.py /app/
 COPY common/data /app/data
-COPY dashboard/dashboard.py dashboard/ca_download.py dashboard/kids_front.py dashboard/kids_page.py dashboard/block_page_server.py dashboard/captive_portal_server.py dashboard/adguard_config_sync.py dashboard/adguard_report_sync.py dashboard/sni_router_config_sync.py dashboard/dashboard_tls.py dashboard/diagnostic_poller_status.py dashboard/host_tuning_status.py dashboard/device_performance.py dashboard/ipv6_watch.py dashboard/schedule_coverage.py dashboard/traffic_counts.py dashboard/spa_host.py dashboard/admin_sessions.py dashboard/watch_page.py dashboard/landing_page.py /app/
+COPY dashboard/dashboard.py dashboard/ca_download.py dashboard/kids_front.py dashboard/kids_page.py dashboard/managed_api.py dashboard/block_page_server.py dashboard/captive_portal_server.py dashboard/dns_report_sync.py dashboard/dashboard_tls.py dashboard/diagnostic_poller_status.py dashboard/nic_live_recorder.py dashboard/host_tuning_status.py dashboard/device_performance.py dashboard/ipv6_watch.py dashboard/schedule_coverage.py dashboard/traffic_counts.py dashboard/spa_host.py dashboard/admin_sessions.py dashboard/watch_page.py dashboard/landing_page.py dashboard/alert_sender.py dashboard/safety_sweep.py dashboard/safety_transcriber.py dashboard/update_watch.py /app/
 COPY dashboard/services /app/services
 COPY dashboard/webapi /app/webapi
 COPY dashboard/static /app/static
+# The phone setup kit's scripts (services/phone_setup_kit.py).
+COPY dashboard/phone_setup /app/phone_setup
+# Integration folders, found by common/integration_folders.py; never named here.
+COPY integrations/ /app/integrations/
 # The built SPA; spa_host.py serves it at /app/ (default path /app/spa_dist).
 COPY --from=spa-build /spa/dist /app/spa_dist
 
@@ -53,7 +57,9 @@ COPY --from=spa-build /spa/dist /app/spa_dist
 # but this image only ever runs `python3 dashboard.py`, so it's
 # equivalent in practice and is the standard fix for a non-root
 # interpreter needing a privileged port (the same pattern node/python
-# images needing port 80/443 commonly use).
+# images needing port 80 commonly use). Port 443 is the kids-tls
+# service's (docker-compose.yml), not this image's: the block page server
+# answers it on the loopback address behind that front.
 #
 # The sed below forces the base image's apt sources to HTTPS -- see
 # controller/Dockerfile's own comment on this same fix for the full
@@ -62,9 +68,8 @@ COPY --from=spa-build /spa/dist /app/spa_dist
 #
 # `openssl` (added 2026-09-06, alongside libcap2-bin above): the Settings
 # page's SSL-Bump CA cert management (regenerate / validate-and-replace an
-# uploaded cert+key pair, dashboard.py's _validate_ca_cert_pair()/
-# regenerate_ca_cert()) shells out to it rather than adding a Python
-# crypto library dependency for one admin action -- same tool
+# uploaded cert+key pair, services/settings_ca.py) and the dashboard's
+# own HTTPS certificate (dashboard_tls.py) shell out to it -- same tool
 # proxy/entrypoint.sh already uses to generate the default CA pair.
 RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources \
     && apt-get update && apt-get install -y --no-install-recommends libcap2-bin openssl \
@@ -78,8 +83,12 @@ RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.l
 RUN mkdir -p /config /tls && chown -R proxy:proxy /config /tls /app
 # The stored-secrets key file's directory (internal #176); see proxy/Dockerfile.
 RUN mkdir -p /secrets && chown proxy:proxy /secrets && chmod 700 /secrets
+# Safety scanning's photos and their keys, two volumes (internal #534), and the
+# safety worker's job folder (step 4d).
+RUN mkdir -p /safety-media /safety-keys /safety-jobs && chown proxy:proxy /safety-media /safety-keys /safety-jobs \
+    && chmod 700 /safety-media /safety-keys /safety-jobs
 USER proxy
 
-EXPOSE 8788 80 443 3131
+EXPOSE 8788 80 3131
 
 CMD ["python3", "dashboard.py"]

@@ -1,8 +1,6 @@
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import { useTheme } from '@mui/material/styles';
 import Typography from '@mui/material/Typography';
-import useMediaQuery from '@mui/material/useMediaQuery';
 import { visuallyHidden } from '@mui/utils';
 import { useWindowVirtualizer } from '@tanstack/react-virtual';
 import { type ReactNode, useEffect } from 'react';
@@ -10,6 +8,7 @@ import { useTranslation } from 'react-i18next';
 
 import { usePageOffsetTop } from '@/hooks/usePageOffsetTop';
 
+import { columnsTemplate, useColumns } from './columns';
 import { VideoGridSkeleton } from './Loading';
 
 const ROW_HEIGHT_ESTIMATE = 260;
@@ -19,16 +18,6 @@ const OVERSCAN_ROWS = 3;
 const LOAD_AHEAD_ROWS = 2;
 // Lists shorter than this don't say where they end.
 const SAY_END_FROM = 24;
-
-/** Cards per row: the same steps as VideoGrid. */
-function useColumns(): number {
-  const theme = useTheme();
-  const wide = useMediaQuery(theme.breakpoints.up('md'));
-  const medium = useMediaQuery(theme.breakpoints.up('sm'));
-
-  if (wide) return 4;
-  return medium ? 3 : 2;
-}
 
 /** A grid of videos that can be thousands long (internal #154). Only the rows
  *  near the screen are drawn, and the page itself scrolls. More videos
@@ -89,7 +78,7 @@ export function VirtualVideoGrid<T extends { video_id: string }>({
           >
             <Box
               sx={{ display: 'grid', gap: 1.5 }}
-              style={{ gridTemplateColumns: `repeat(${String(columns)}, minmax(0, 1fr))` }}
+              style={{ gridTemplateColumns: columnsTemplate(columns) }}
             >
               {videos.slice(row.index * columns, (row.index + 1) * columns).map(renderCard)}
             </Box>

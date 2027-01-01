@@ -56,6 +56,8 @@ type Worker struct {
 
 	sentCounters sync.Map // ip.String() -> *uint64
 
+	strangers strangerLog
+
 	// consecutiveSendFailures counts ARPSender.Reply() failures since
 	// the most recent success, across every target/direction combined
 	// -- reset to 0 on any successful send, incremented on any failed
@@ -206,10 +208,13 @@ func (w *Worker) ConsecutiveSendFailures() uint64 {
 
 // correctiveSet is what sendCorrective actually restores: a gateway
 // and the specific targets that need the truth re-sent to them.
+// stillIntercepted names the MACs that stay targets under another
+// address, which must not be told the gateway's real MAC.
 type correctiveSet struct {
-	gateway    Target
-	targets    []Target
-	fullDuplex bool
+	gateway          Target
+	targets          []Target
+	fullDuplex       bool
+	stillIntercepted map[string]bool
 }
 
 // sendCorrective sends the truth -- the gateway's real MAC and each
@@ -218,13 +223,19 @@ type correctiveSet struct {
 // rounds. Every path that stops poisoning a target (generation switch,
 // shutdown, lease expiry) must route through this before that target
 // is left unattended.
+//
+// A device that only changed address is not left unattended. Telling it
+// the gateway's real MAC would send its traffic straight to the router,
+// past every filter and any quarantine, until the next poisoning tick.
 func (w *Worker) sendCorrective(restore correctiveSet) {
 	if len(restore.targets) == 0 {
 		return
 	}
 	for i := 0; i < w.cfg.CorrectiveRepeats; i++ {
 		for _, t := range restore.targets {
-			w.sendGratuitousReply(restore.gateway.IP, restore.gateway.MAC, t.IP, t.MAC)
+			if !restore.stillIntercepted[t.MAC.String()] {
+				w.sendGratuitousReply(restore.gateway.IP, restore.gateway.MAC, t.IP, t.MAC)
+			}
 			if restore.fullDuplex {
 				w.sendGratuitousReply(t.IP, t.MAC, restore.gateway.IP, restore.gateway.MAC)
 			}
@@ -240,8 +251,10 @@ func (w *Worker) sendCorrective(restore correctiveSet) {
 // this subset gets a corrective pass on a direct generation switch.
 func restorationSet(prev, next Generation) correctiveSet {
 	keep := make(map[string]bool, len(next.Targets))
+	stillIntercepted := make(map[string]bool, len(next.Targets))
 	for _, t := range next.Targets {
 		keep[t.IP.String()] = true
+		stillIntercepted[t.MAC.String()] = true
 	}
 	var leaving []Target
 	for _, t := range prev.Targets {
@@ -249,7 +262,12 @@ func restorationSet(prev, next Generation) correctiveSet {
 			leaving = append(leaving, t)
 		}
 	}
-	return correctiveSet{gateway: prev.Gateway, targets: leaving, fullDuplex: prev.FullDuplex}
+	return correctiveSet{
+		gateway:          prev.Gateway,
+		targets:          leaving,
+		fullDuplex:       prev.FullDuplex,
+		stillIntercepted: stillIntercepted,
+	}
 }
 
 func (w *Worker) incrementCounter(ip net.IP) {
@@ -322,6 +340,8 @@ func (w *Worker) RunResponder(ctx context.Context, listener ARPRequestListener) 
 		if senderIP, senderMAC, dstMAC, target, ok := w.matchActiveGeneration(req); ok {
 			w.sendGratuitousReply(senderIP, senderMAC, req.RequesterIP, dstMAC)
 			w.incrementCounter(target)
+		} else {
+			w.noteStranger(req)
 		}
 		w.replyMu.RUnlock()
 	}

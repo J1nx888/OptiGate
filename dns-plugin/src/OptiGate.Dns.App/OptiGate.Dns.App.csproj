@@ -1,0 +1,45 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The Technitium adapter, packaged like Technitium's own apps (Apps/AdvancedBlockingApp): a flat output with
+       OptiGate.Dns.App.deps.json, and the host's SDK DLLs referenced but never copied, so the plugin binds to the
+       server's own types. -->
+  <PropertyGroup>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <Version>1.0.0</Version>
+    <AssemblyName>OptiGate.Dns.App</AssemblyName>
+    <RootNamespace>OptiGate.Dns.App</RootNamespace>
+    <Description>OptiGate's per-device DNS policy, read from /config/dns/policy.json. Installed by the OptiGate image on every start; changes made in this console are lost at the next restart.</Description>
+    <OutputType>Library</OutputType>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\OptiGate.Dns.Core\OptiGate.Dns.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="DnsServerCore.ApplicationCommon">
+      <HintPath>$(TechnitiumRefs)\DnsServerCore.ApplicationCommon.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="TechnitiumLibrary">
+      <HintPath>$(TechnitiumRefs)\TechnitiumLibrary.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="TechnitiumLibrary.Net">
+      <HintPath>$(TechnitiumRefs)\TechnitiumLibrary.Net.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="dnsApp.config">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="OptiGate.Dns.App.Tests" />
+  </ItemGroup>
+
+</Project>

@@ -2,8 +2,6 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
 
-import { allowlistKeys } from '@/api/endpoints/allowlist';
-import { domainKeys } from '@/api/endpoints/domains';
 import { integrationKeys } from '@/api/endpoints/integrations';
 import { metaKeys } from '@/api/endpoints/meta';
 import {
@@ -13,15 +11,14 @@ import {
   reportApi,
   reportKeys,
 } from '@/api/endpoints/report';
-import { userKeys } from '@/api/endpoints/users';
 import type { ApiError } from '@/api/errors';
+import { DOMAIN_INVALIDATE } from '@/pages/domains/shared';
 import { pushNotice } from '@/stores/noticeStore';
 
+/** Allowing from here changes a site's rule, like the Sites tab does. */
 export const REPORT_INVALIDATE = [
   reportKeys.all,
-  domainKeys.all,
-  allowlistKeys.all,
-  userKeys.all,
+  ...DOMAIN_INVALIDATE,
   integrationKeys.crunchyroll,
 ];
 

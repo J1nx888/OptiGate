@@ -108,13 +108,27 @@ def test_handle_records_and_merges_split_advertisements():
     assert w.handle(ra(options=opt_lla("aa:bb:cc:dd:ee:ff") + opt_prefix("2001:db8:1::")), f"{ROUTER}%enp1s0",
                     IFINDEX, 255, NOW)
     assert w.handle(ra(options=opt_rdnss("2001:db8:1::1")), ROUTER, IFINDEX, 255, NOW + 5)
-    # A later RA withdrawing the prefix (valid lifetime 0) replaces it.
+    # A later RA withdrawing the prefix (valid lifetime 0) drops it (internal #463).
     assert w.handle(ra(options=opt_prefix("2001:db8:1::", valid=0, preferred=0)), ROUTER, IFINDEX, 255, NOW + 9)
     r = w.routers[ROUTER]
     assert r["mac"] == "aa:bb:cc:dd:ee:ff" and r["count"] == 3
     assert r["first_seen"] == NOW and r["last_seen"] == NOW + 9
-    assert [(p["prefix"], p["valid"]) for p in r["prefixes"]] == [("2001:db8:1::/64", 0)]
+    assert r["prefixes"] == []
     assert [d["address"] for d in r["dns"]] == ["2001:db8:1::1"]
+
+
+def test_an_option_whose_lifetime_runs_out_is_dropped():
+    """internal #463: a router that stops naming a DNS server without withdrawing
+    it kept it in the state until the router itself went silent."""
+    w = _watcher()
+    w.handle(ra(options=opt_rdnss("2001:db8:1::1", lifetime=60) + opt_prefix("2001:db8:1::", valid=0xFFFFFFFF)),
+             ROUTER, IFINDEX, 255, NOW)
+
+    w.forget_silent(NOW + 59)
+    assert [d["address"] for d in w.routers[ROUTER]["dns"]] == ["2001:db8:1::1"]
+    w.forget_silent(NOW + 60)
+    assert w.routers[ROUTER]["dns"] == []
+    assert len(w.routers[ROUTER]["prefixes"]) == 1, "an infinite lifetime never runs out"
 
 
 def test_silent_routers_are_forgotten():
@@ -229,7 +243,7 @@ def test_an_ipv6_dns_server_is_exposed_even_without_internet(tmp_path):
     current = ipv6_watch.status(_state(tmp_path, (ROUTER, ra(0, 0, opt_rdnss("fd00::1")))), NOW)
     assert current["state"] == "exposed"
     assert [f["key"] for f in current["findings"]] == [f"dns:{ROUTER}"]
-    assert "without AdGuard" in current["findings"][0]["message"]
+    assert "without OptiGate's DNS filtering" in current["findings"][0]["message"]
 
 
 def test_a_smart_home_hub_with_local_addresses_is_only_a_notice(tmp_path):

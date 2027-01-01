@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,7 +13,7 @@ import (
 )
 
 // setupDB creates a throwaway SQLite file with just enough schema
-// (interception_runtime's singleton row) for ReadDesiredPolicy/WriteHealth
+// (interception_runtime's singleton row) for ReadPolicy/WriteHealth
 // to exercise against -- a minimal stand-in for common/db.py's real
 // migration, since this package only ever touches this one table.
 func setupDB(t *testing.T, desiredPolicyJSON string) string {
@@ -49,6 +50,17 @@ func setupDB(t *testing.T, desiredPolicyJSON string) string {
 	return path
 }
 
+// openStore is a Store on path, closed when the test ends.
+func openStore(t *testing.T, path string) *Store {
+	t.Helper()
+	store, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open(%s): %v", path, err)
+	}
+	t.Cleanup(func() { store.Close() })
+	return store
+}
+
 // Guards against desiredPolicyWire silently dropping the "bump" JSON
 // field: controller/policy_state.py always writes one (see
 // tests/test_controller_run_cycle.py's own expected dict), and a
@@ -64,9 +76,10 @@ func TestReadDesiredPolicy_PopulatesBumpField(t *testing.T) {
 		"bump": ["192.168.1.10"]
 	}`)
 
-	got, err := ReadDesiredPolicy(path)
+	read, err := openStore(t, path).ReadPolicy()
+	got := read.Sets
 	if err != nil {
-		t.Fatalf("ReadDesiredPolicy: %v", err)
+		t.Fatalf("ReadPolicy: %v", err)
 	}
 
 	if len(got.Bump) != 1 || got.Bump[0] != "192.168.1.10" {
@@ -86,9 +99,9 @@ func TestReadDesiredPolicy_PopulatesBumpField(t *testing.T) {
 func TestReadDesiredPolicy_NoRowReturnsErrNoDesiredPolicy(t *testing.T) {
 	path := setupDB(t, "")
 
-	_, err := ReadDesiredPolicy(path)
+	_, err := openStore(t, path).ReadPolicy()
 	if !errors.Is(err, ErrNoDesiredPolicy) {
-		t.Fatalf("ReadDesiredPolicy err = %v, want ErrNoDesiredPolicy", err)
+		t.Fatalf("ReadPolicy err = %v, want ErrNoDesiredPolicy", err)
 	}
 }
 
@@ -111,9 +124,9 @@ func TestReadDesiredPolicy_NullColumnReturnsErrNoDesiredPolicy(t *testing.T) {
 		t.Fatalf("seed NULL row: %v", err)
 	}
 
-	_, err = ReadDesiredPolicy(path)
+	_, err = openStore(t, path).ReadPolicy()
 	if !errors.Is(err, ErrNoDesiredPolicy) {
-		t.Fatalf("ReadDesiredPolicy err = %v, want ErrNoDesiredPolicy", err)
+		t.Fatalf("ReadPolicy err = %v, want ErrNoDesiredPolicy", err)
 	}
 }
 
@@ -132,9 +145,10 @@ func TestReadDesiredPolicy_RealEmptyPolicyIsNotAnError(t *testing.T) {
 		"bump": []
 	}`)
 
-	got, err := ReadDesiredPolicy(path)
+	read, err := openStore(t, path).ReadPolicy()
+	got := read.Sets
 	if err != nil {
-		t.Fatalf("ReadDesiredPolicy: %v", err)
+		t.Fatalf("ReadPolicy: %v", err)
 	}
 	if len(got.Bump) != 0 || len(got.Authenticated) != 0 {
 		t.Fatalf("expected zero-value DesiredPolicy, got %+v", got)
@@ -167,7 +181,7 @@ func readNftHealth(t *testing.T, path string) (mode string, healthyAt sql.NullSt
 func TestWriteHealth_DoesNotAdvanceLastHealthyOnFailOpen(t *testing.T) {
 	path := setupDB(t, "")
 
-	if err := WriteHealth(path, "running", nil); err != nil {
+	if err := openStore(t, path).WriteHealth("running", nil); err != nil {
 		t.Fatalf("WriteHealth(running): %v", err)
 	}
 	_, firstHealthyAt, _ := readNftHealth(t, path)
@@ -175,7 +189,7 @@ func TestWriteHealth_DoesNotAdvanceLastHealthyOnFailOpen(t *testing.T) {
 		t.Fatalf("expected nft_last_healthy_at to be set after a successful report, got %+v", firstHealthyAt)
 	}
 
-	if err := WriteHealth(path, "fail_open", errFake{"nft command failed"}); err != nil {
+	if err := openStore(t, path).WriteHealth("fail_open", errFake{"nft command failed"}); err != nil {
 		t.Fatalf("WriteHealth(fail_open): %v", err)
 	}
 	mode, healthyAtAfterFailure, failReason := readNftHealth(t, path)
@@ -198,7 +212,7 @@ func TestWriteHealth_DoesNotAdvanceLastHealthyOnFailOpen(t *testing.T) {
 func TestWriteHealth_FailOpenOnFirstWriteLeavesLastHealthyNull(t *testing.T) {
 	path := setupDB(t, "")
 
-	if err := WriteHealth(path, "fail_open", errFake{"never started"}); err != nil {
+	if err := openStore(t, path).WriteHealth("fail_open", errFake{"never started"}); err != nil {
 		t.Fatalf("WriteHealth(fail_open): %v", err)
 	}
 	mode, healthyAt, failReason := readNftHealth(t, path)
@@ -250,7 +264,7 @@ func TestWriteHealth_WaitsOutABriefLockInsteadOfFailingImmediately(t *testing.T)
 		close(released)
 	}()
 
-	if err := WriteHealth(path, "running", nil); err != nil {
+	if err := openStore(t, path).WriteHealth("running", nil); err != nil {
 		t.Fatalf("WriteHealth should have waited out the brief lock, not failed: %v", err)
 	}
 	<-released
@@ -264,7 +278,7 @@ func (e errFake) Error() string { return e.msg }
 // dashboard's staleness check needs a timestamp every report updates.
 func TestWriteHealth_StampsLastReportedEvenOnFailOpen(t *testing.T) {
 	path := setupDB(t, "")
-	if err := WriteHealth(path, "fail_open", errors.New("boom")); err != nil {
+	if err := openStore(t, path).WriteHealth("fail_open", errors.New("boom")); err != nil {
 		t.Fatalf("WriteHealth: %v", err)
 	}
 	db, err := sql.Open("sqlite", path)
@@ -278,5 +292,131 @@ func TestWriteHealth_StampsLastReportedEvenOnFailOpen(t *testing.T) {
 	}
 	if !reported.Valid || reported.String == "" {
 		t.Fatalf("nft_last_reported_at not stamped on a fail_open report: %+v", reported)
+	}
+}
+
+// Interception turned off from the dashboard (internal #142): the controller
+// adds the flag to the desired policy; anything without it is on.
+func TestReadPolicy_InterceptionOff(t *testing.T) {
+	cases := []struct {
+		name   string
+		policy string
+		want   bool
+	}{
+		{"flag set", `{"authenticated": [], "interception_off": true}`, true},
+		{"flag false", `{"authenticated": [], "interception_off": false}`, false},
+		{"no flag", `{"authenticated": []}`, false},
+		{"no policy yet", "", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			read, err := openStore(t, setupDB(t, c.policy)).ReadPolicy()
+			if err != nil && !errors.Is(err, ErrNoDesiredPolicy) {
+				t.Fatalf("ReadPolicy: %v", err)
+			}
+			if got := read.InterceptionOff; got != c.want {
+				t.Fatalf("got %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+// A policy that can't be parsed is an error, never "on": the caller then
+// keeps whatever state it is in.
+func TestReadPolicy_UnparseablePolicyIsAnError(t *testing.T) {
+	if _, err := openStore(t, setupDB(t, "not json")).ReadPolicy(); err == nil {
+		t.Fatal("expected an error for an unparseable policy")
+	}
+}
+
+func TestReadDesiredPolicy_PinListsAreCanonicalAndWithoutOverlaps(t *testing.T) {
+	path := setupDB(t, `{
+		"authenticated": ["192.168.1.10"], "unauthenticated": [], "bypass": [], "quarantine": [], "bump": [],
+		"pin_enforce": ["192.168.1.10", "not an ip"],
+		"pin_expected": ["89.106.19.0/24", "89.106.19.7", "23.246.5.9/18", "203.0.113.4/32", "198.51.100.1",
+			"2001:db8::/32", "nonsense", "45.57.0.0/17"]
+	}`)
+	read, err := openStore(t, path).ReadPolicy()
+	got := read.Sets
+	if err != nil {
+		t.Fatalf("ReadPolicy: %v", err)
+	}
+	if len(got.PinEnforce) != 1 || got.PinEnforce[0] != "192.168.1.10" {
+		t.Fatalf("PinEnforce = %v", got.PinEnforce)
+	}
+	want := []string{"89.106.19.0/24", "23.246.0.0/18", "203.0.113.4", "198.51.100.1", "45.57.0.0/17"}
+	if strings.Join(got.PinExpected, ",") != strings.Join(want, ",") {
+		t.Fatalf("PinExpected = %v, want %v", got.PinExpected, want)
+	}
+}
+
+func TestReadDesiredPolicy_ReadsTheTunnelAddresses(t *testing.T) {
+	path := setupDB(t, `{"authenticated": [], "unauthenticated": [], "bypass": [], "quarantine": [], "bump": [],
+		"tunnel_pin": ["10.214.0.2", "nonsense"]}`)
+	read, err := openStore(t, path).ReadPolicy()
+	got := read.Sets
+	if err != nil {
+		t.Fatalf("ReadPolicy: %v", err)
+	}
+	if len(got.TunnelPin) != 1 || got.TunnelPin[0] != "10.214.0.2" {
+		t.Fatalf("TunnelPin = %v", got.TunnelPin)
+	}
+}
+
+func TestReadDesiredPolicy_AnOlderControllersPolicyBlocksNothing(t *testing.T) {
+	path := setupDB(t, `{"authenticated": ["192.168.1.10"], "unauthenticated": [], "bypass": [], "quarantine": [],
+		"bump": []}`)
+	read, err := openStore(t, path).ReadPolicy()
+	got := read.Sets
+	if err != nil {
+		t.Fatalf("ReadPolicy: %v", err)
+	}
+	if len(got.PinEnforce) != 0 || len(got.PinExpected) != 0 {
+		t.Fatalf("pin lists = %v, %v", got.PinEnforce, got.PinExpected)
+	}
+}
+
+// An IPv4-mapped address passes the IPv4 check, but nft refuses it in an
+// IPv4 set, which failed every set's update that cycle (internal #463).
+func TestReadDesiredPolicy_WritesIPv4MappedAddressesInDottedForm(t *testing.T) {
+	path := setupDB(t, `{"authenticated": ["::ffff:192.168.1.10", "192.168.1.11"], "unauthenticated": [],
+		"bypass": [], "quarantine": [], "bump": []}`)
+	read, err := openStore(t, path).ReadPolicy()
+	if err != nil {
+		t.Fatalf("ReadPolicy: %v", err)
+	}
+
+	want := "192.168.1.10,192.168.1.11"
+	if got := strings.Join(read.Sets.Authenticated, ","); got != want {
+		t.Fatalf("Authenticated = %v, want %v", got, want)
+	}
+}
+
+// One Store carries a whole cycle: the policy read, a settings read and
+// the health write all go through the same connection.
+func TestStore_ServesAWholeCycleOnOneConnection(t *testing.T) {
+	path := setupDB(t, `{"authenticated": ["192.168.1.10"], "interception_off": true}`)
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	if _, err := db.Exec("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)"); err != nil {
+		t.Fatalf("create settings: %v", err)
+	}
+	db.Close()
+
+	store := openStore(t, path)
+	read, err := store.ReadPolicy()
+	if err != nil || !read.InterceptionOff || len(read.Sets.Authenticated) != 1 {
+		t.Fatalf("ReadPolicy = %+v, %v", read, err)
+	}
+	if _, err := store.ReadSNATSettings(); err != nil {
+		t.Fatalf("ReadSNATSettings: %v", err)
+	}
+	if err := store.WriteHealth("stopped", nil); err != nil {
+		t.Fatalf("WriteHealth: %v", err)
+	}
+	if open := store.db.Stats().OpenConnections; open != 1 {
+		t.Fatalf("open connections = %d, want 1", open)
 	}
 }

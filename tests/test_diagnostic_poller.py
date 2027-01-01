@@ -146,6 +146,15 @@ def test_dashboard_reads_the_heartbeat_read_only():
     assert dps.HEARTBEAT_PATH == Path("/diagnostics") / "heartbeat"
 
 
+def test_dashboard_reads_the_poller_log_read_only():
+    """Live NIC monitoring reads the log (internal #148); never writes it."""
+    import nic_live_recorder
+
+    compose = yaml.safe_load((REPO / "docker-compose.yml").read_text())
+    assert "/var/log/optigate:/diagnostics-log:ro" in compose["services"]["dashboard"]["volumes"]
+    assert nic_live_recorder.LOG_PATH == Path("/diagnostics-log") / "diagnostic-poller.log"
+
+
 def test_setup_installs_and_enables_the_service():
     setup = (REPO / "setup.sh").read_text()
     assert "install -m 755 diagnostic-poller/optigate-diagnostic-poller.sh /usr/local/bin/optigate-diagnostic-poller.sh" in setup

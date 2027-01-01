@@ -32,3 +32,33 @@ export interface AccessSelection {
   group_ids: number[];
   device_ids: number[];
 }
+
+/** How long one chart bar is (services/time_range.py). */
+export type PeriodUnit = '5min' | 'hour' | 'day';
+
+/** The period a page shows, resolved by the server into one exact window
+ *  (internal #254). `range` is a preset key ("24h") or "custom"; `from` and `to`
+ *  are the window's ends as wall-clock times in the household zone, the
+ *  shape a datetime-local field takes. */
+export interface TimePeriod {
+  range: string;
+  start: string;
+  end: string;
+  from: string;
+  to: string;
+  unit: PeriodUnit;
+  /** Why a custom range was refused (the default preset is shown instead). */
+  error: Notice | null;
+  presets: string[];
+  /** The preset shown when none is chosen. */
+  default: string;
+  max_custom_days: number;
+}
+
+/** One bar of a chart over a period. `partial`: the first or last bar,
+ *  shorter than its unit. */
+export interface ChartBar {
+  start: string;
+  end: string;
+  partial: boolean;
+}

@@ -1,39 +1,45 @@
-"""The Report: filters, the activity query, and approving or dismissing a
-row (the internal planning notes section 2). Moved from dashboard.py's
-report(), approve_from_report() and dismiss_request() with the same order
-of checks and the same wording; the classic routes map the outcomes back to
-their old redirects."""
+"""The recorded activity: filters, what a row says, its counts, and
+approving or dismissing one (the internal planning notes section 2). The
+Activity page's own lists are in services/activity.py.
+
+Moved from dashboard.py's report(), approve_from_report() and
+dismiss_request() with the same order of checks and the same wording; the
+classic routes map the outcomes back to their old redirects."""
 from __future__ import annotations
 
+import logging
 import sqlite3
 import time
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from typing import Literal
 
 import cr_api
 import db
+import dns_report_sync
+import integration_folders
 import integration_registry
 import integration_switch
 import matching
-from services import adguard_apply, filters, traffic_figures
+import policy_snapshot
+import yt_restricted
+from services import dns_apply, filters
 from services import patterns as patterns_service
 from services.result import Notice, ServiceError, chain
-from services.timefmt import household_tz, iso_utc
+from services.time_range import TimeRange
+from services.timefmt import household_tz, iso_utc, iso_utc_dt
 from services.users import grant_show
+from site_row import SiteRow
 
-REPORT_DAY_OPTIONS = (1, 7, 14, 30)
-REPORT_DEFAULT_DAYS = 7
-ACTIVITY_ROW_LIMIT = 200
-TOP_DOMAIN_LIMIT = 8
+log = logging.getLogger("dashboard.report")
 
+PENDING_ROW_LIMIT = 200
 
-def parse_report_days(value) -> int:
-    try:
-        days = int(value)
-    except (TypeError, ValueError):
-        return REPORT_DEFAULT_DAYS
-    return days if days in REPORT_DAY_OPTIONS else REPORT_DEFAULT_DAYS
+# Routine allowed lookups and the DNS server's own blocks are pruned after a
+# month, every other row after a year (dns_report_sync's prune).
+SHORT_RETENTION_DAYS = min(dns_report_sync.ALLOWED_RETENTION_DAYS,
+                           dns_report_sync.NATIVE_BLOCK_RETENTION_DAYS)
+LONG_RETENTION_DAYS = dns_report_sync.ACCESS_LOG_RETENTION_DAYS
 
 
 # access_log.reason is populated with a specific, real value for
@@ -52,6 +58,7 @@ def parse_report_days(value) -> int:
 # and approve() refuses them instead of reporting a misleading "Approved".
 UNAPPROVABLE_REASONS = {
     "blocked_shape": "Crunchyroll blocks this kind of request by design -- there's nothing to approve.",
+    "path_hidden": "This address could be read as a different page, so it is never allowed; there's nothing to approve.",
     "resolution_failed": "The show couldn't be looked up at the time (a temporary Crunchyroll error) -- "
                          "try the page again; there's nothing to approve.",
     "show_requires_user": "Shows are approved per person, and this device isn't assigned to anyone -- "
@@ -67,10 +74,15 @@ UNAPPROVABLE_REASONS = {
                              "approve this video, on Integrations > YouTube.",
     "yt_live_not_included": "Turn on Live streams for this channel, or approve this video, on Integrations > YouTube.",
     "yt_bad_referer": "Only the Watch page may open YouTube's player; there's nothing to approve.",
+    yt_restricted.REASON: "Something on the device or network is turning on Restricted Mode: an app's YouTube "
+                          "safe-search option, or a DNS server's SafeSearch. There's nothing to approve.",
     "yt_resolution_failed": "YouTube couldn't be reached at the time; try again. There's nothing to approve.",
     "yt_blocked_shape": "This kind of YouTube player request is never allowed; there's nothing to approve.",
     "yt_blocked_by_parent": "This video or its channel is on the YouTube block list. Unblock it on Integrations > "
                             "YouTube before approving it.",
+    "dns_rebinding_deny": "A public name pointed into your home network, which DNS rebinding protection blocks -- "
+                          "there's nothing to approve. If a device needs it, add the name under Rules > "
+                          "Filters > DNS protections.",
 }
 
 ACCESS_LOG_REASON_LABELS = {
@@ -88,7 +100,7 @@ ACCESS_LOG_REASON_LABELS = {
     "unconfigured_domain": "not configured anywhere -- allowed by default (not on any blocklist)",
     # Blocked
     "outside_lan": "request didn't come from the configured LAN range",
-    "address_mismatch": "plain HTTP sent to an address that isn't this site's (hosts-file entry or forged Host)",
+    "address_mismatch": "sent to an address that isn't this site's (hosts-file entry, or a Host that isn't the site connected to)",
     "address_unverified": "plain HTTP whose destination couldn't be checked (DNS didn't answer)",
     # unknown_domain/not_bump_mode: kept for OLD rows only -- neither is
     # written anymore (an unconfigured or splice-mode domain is now
@@ -100,6 +112,7 @@ ACCESS_LOG_REASON_LABELS = {
     "domain_not_assigned": "domain exists, but isn't assigned to this user/group/device",
     "show_requires_user": "Crunchyroll show rules need a real user, this device has none assigned",
     "path_not_allowed": "this specific path isn't in the allowed list for this domain",
+    "path_hidden": "an address that could be read as a different page -- never allowed",
     "blocked_shape": "Crunchyroll URL shape this project deliberately never allows",
     "resolution_failed": "couldn't resolve show/episode metadata to check it",
     "show_not_approved": "this specific show hasn't been approved for this user",
@@ -117,107 +130,95 @@ ACCESS_LOG_REASON_LABELS = {
     "yt_blocked_shape": "a YouTube player request that could play other videos -- never allowed",
     "yt_blocked_by_parent": "this YouTube video, or its channel, is on the block list",
     "yt_unapproved_play": "an unapproved YouTube video was playing (seen in YouTube's own playback stats)",
+    yt_restricted.REASON: "YouTube's Restricted Mode is on for this device, so YouTube may refuse some approved videos",
     "yt_search": "searched YouTube from the Watch page",
-    "dns_tier_denied": "blocked at the DNS/category layer (AdGuard) before reaching the proxy",
-    "dns_hard_deny": "blocked at the DNS/category layer (AdGuard) -- HTTPS, so the block page itself never loaded",
+    "yt_link": "looked up a YouTube link on the Kids Check page",
+    "dns_tier_denied": "blocked at the DNS/category layer before reaching the proxy",
+    "dns_hard_deny": "blocked at the DNS/category layer -- HTTPS, so the block page itself never loaded",
     "dns_tier_allowed": "routine DNS-tier activity, sampled -- not reviewed or assigned, just visibility",
-    "dns_category_deny": "blocked by one of this household's own categories, via AdGuard's own filter list",
-    "dns_native_filter_deny": "blocked by AdGuard's own built-in filter, not something this household configured",
+    "dns_category_deny": "blocked by one of this household's own categories, at the DNS layer",
+    "dns_native_filter_deny": "blocked by a filter list, not something this household configured",
+    "dns_rebinding_deny": "Blocked: a public name pointing into your network",
+    "dns_filter_rewrite": "answered by a filter list's custom answer -- routine, like DNS-tier activity",
 }
 
 DNS_REASONS = ("dns_category_deny", "dns_native_filter_deny", "dns_hard_deny", "dns_tier_denied")
 
 
-# ---- outcomes ----
-
 ROUTINE_REASON = "dns_tier_allowed"
+REWRITE_REASON = "dns_filter_rewrite"
+# What the "ordinary allowed lookups" switch hides: sampled lookups and filter lists' custom answers.
+ROUTINE_REASONS = (ROUTINE_REASON, REWRITE_REASON)
+CATEGORY_BLOCK_REASON = "dns_category_deny"
 NATIVE_BLOCK_REASON = "dns_native_filter_deny"
 
-BLOCKED_CATEGORY = "blocked_category"
-BLOCKED_ADGUARD = "blocked_adguard"
-BLOCKED_NOT_ASSIGNED = "blocked_not_assigned"
-BLOCKED_CRUNCHYROLL = "blocked_crunchyroll"
-BLOCKED_YOUTUBE = "blocked_youtube"
-BLOCKED_OUTSIDE_HOME = "blocked_outside_home"
-BLOCKED_ADDRESS = "blocked_address"
-BLOCKED_OLD = "blocked_old"
-ALLOWED_RULE = "allowed_rule"
-ALLOWED_DEFAULT = "allowed_default"
-ALLOWED_CRUNCHYROLL = "allowed_crunchyroll"
-ALLOWED_YOUTUBE = "allowed_youtube"
-YOUTUBE_SEARCH = "youtube_search"
-
-# What a parent reads under Result (internal #144): the reasons above say how a
-# request was decided, an outcome says who decided it. The SPA words each
-# outcome (report.json `outcomes`) and keeps the reason's own text as the
-# detail behind it.
-REASON_OUTCOMES = {
-    "global_domain": ALLOWED_RULE,
-    "user_domain": ALLOWED_RULE,
-    "group_domain": ALLOWED_RULE,
-    "device_domain": ALLOWED_RULE,
-    "show_approved": ALLOWED_CRUNCHYROLL,
-    "unconfigured_domain": ALLOWED_DEFAULT,
-    "outside_lan": BLOCKED_OUTSIDE_HOME,
-    "address_mismatch": BLOCKED_ADDRESS,
-    "address_unverified": BLOCKED_ADDRESS,
-    "unknown_domain": BLOCKED_OLD,
-    "not_bump_mode": BLOCKED_OLD,
-    "domain_not_assigned": BLOCKED_NOT_ASSIGNED,
-    "show_requires_user": BLOCKED_CRUNCHYROLL,
-    "path_not_allowed": BLOCKED_NOT_ASSIGNED,
-    "blocked_shape": BLOCKED_CRUNCHYROLL,
-    "resolution_failed": BLOCKED_CRUNCHYROLL,
-    "show_not_approved": BLOCKED_CRUNCHYROLL,
-    "yt_video_approved": ALLOWED_YOUTUBE,
-    "yt_channel_approved": ALLOWED_YOUTUBE,
-    "yt_not_approved": BLOCKED_YOUTUBE,
-    "yt_short_not_included": BLOCKED_YOUTUBE,
-    "yt_video_not_included": BLOCKED_YOUTUBE,
-    "yt_live_not_included": BLOCKED_YOUTUBE,
-    "yt_bad_referer": BLOCKED_YOUTUBE,
-    "yt_resolution_failed": BLOCKED_YOUTUBE,
-    "yt_blocked_shape": BLOCKED_YOUTUBE,
-    "yt_blocked_by_parent": BLOCKED_YOUTUBE,
-    "yt_unapproved_play": BLOCKED_YOUTUBE,
-    "yt_search": YOUTUBE_SEARCH,
-    # The household's own DNS denies: a category when one lists the site
-    # (RowOutcomes), otherwise a site on the Domains page this person or
-    # device was never given.
-    "dns_tier_denied": BLOCKED_NOT_ASSIGNED,
-    "dns_hard_deny": BLOCKED_NOT_ASSIGNED,
-    ROUTINE_REASON: ALLOWED_DEFAULT,
-    "dns_category_deny": BLOCKED_CATEGORY,
-    NATIVE_BLOCK_REASON: BLOCKED_ADGUARD,
-}
-
+# The household's own DNS denies: a category's when one lists the site
+# (BlockSources), otherwise a site this person or device was never given.
 HOUSEHOLD_DNS_DENIES = ("dns_tier_denied", "dns_hard_deny")
 
+# The block page's (heading, text) for a denial that needs its own words
+# instead of "This site or show isn't approved" (dashboard.py's /blocked).
+# Each is a refusal inside an embedded player, which the child reaches
+# from the Watch page.
+BLOCK_PAGE_TEXTS = {
+    "yt_bad_referer": ("This video didn't start properly.", "Go back and tap the video again."),
+}
 
-class RowOutcomes:
-    """The outcome of each Report row, and the category or AdGuard list
-    that goes with it (internal #144).
+# Each integration folder's own reasons (its report.py,
+# common/integration_folders.py); the SPA's wording comes from the
+# folder's text.json "report" section.
+# Every reason a folder writes, and the folder's key: its rows' series_id
+# is its own, never a Crunchyroll show (resolve_series_names()).
+FOLDER_REASONS: dict[str, str] = {}
+for _name, _module in integration_folders.FOLDERS.modules("report"):
+    FOLDER_REASONS.update(dict.fromkeys(_module.REASON_LABELS, _name))
+    ACCESS_LOG_REASON_LABELS.update(_module.REASON_LABELS)
+    UNAPPROVABLE_REASONS.update(_module.UNAPPROVABLE_REASONS)
+    BLOCK_PAGE_TEXTS.update(getattr(_module, "BLOCK_PAGE_TEXTS", {}))
+
+# Each integration folder's own Approve for its refusals (its
+# report_approve.py): REASONS, approve(conn, row, scope) -> Notice, and
+# kid_block(conn, row, user_id), what still blocks a row on the Kids
+# Dashboard, and optionally block_page_text(conn, row), the block page's
+# heading and text for it. Its rows never reach the shared grants below, which would read
+# a folder's series_id as a Crunchyroll show.
+FOLDER_APPROVERS = {
+    reason: _module
+    for _name, _module in integration_folders.FOLDERS.modules("report_approve")
+    for reason in _module.REASONS
+}
+
+
+def block_page_text(conn, row) -> tuple[str, str] | None:
+    """The block page's heading and text for a refusal; None for its own."""
+    worded = getattr(FOLDER_APPROVERS.get(row["reason"]), "block_page_text", None)
+    return BLOCK_PAGE_TEXTS.get(row["reason"]) if worded is None else worded(conn, row)
+
+
+class BlockSources:
+    """The category or filter list behind each blocked row, by name (internal #144).
 
     A household DNS deny is stored without what caused it, so the category
     is looked up from today's lists, once per site."""
+
+    CATEGORY = "category"
+    FILTER_LIST = "filter_list"
 
     def __init__(self, conn) -> None:
         self._conn = conn
         self._categories: dict[str, str | None] = {}
 
-    def of(self, row) -> dict:
+    def of(self, row) -> dict | None:
         reason = row["reason"]
-        outcome = REASON_OUTCOMES.get(reason)
         name = row["block_source"]
+        kind = self.FILTER_LIST if reason == NATIVE_BLOCK_REASON else self.CATEGORY
 
         if reason in HOUSEHOLD_DNS_DENIES:
             name = name or self._category_of(row["domain"])
-            outcome = BLOCKED_CATEGORY if name else outcome
-
-        if outcome not in (BLOCKED_CATEGORY, BLOCKED_ADGUARD):
+        elif reason not in (CATEGORY_BLOCK_REASON, NATIVE_BLOCK_REASON):
             name = None
 
-        return {"outcome": outcome, "outcome_name": name}
+        return {"kind": kind, "name": name} if name else None
 
     def _category_of(self, host: str) -> str | None:
         if host not in self._categories:
@@ -232,24 +233,25 @@ class RowOutcomes:
 class ReportFilters:
     target: filters.TargetFilter | None
     status: Literal["", "blocked", "allowed"]
-    days: int
+    # The one window every figure on the page counts (internal #254).
+    period: TimeRange
     show_routine: bool
     show_native_blocks: bool
 
     @classmethod
-    def from_args(cls, conn, args) -> "ReportFilters":
+    def from_args(cls, conn, args, now: datetime | None = None) -> "ReportFilters":
         status = args.get("status", "")
         return cls(
             target=_target_filter(conn, args),
             status=status if status in ("blocked", "allowed") else "",
-            days=parse_report_days(args.get("days")),
-            # Routine DNS-tier "allowed" rows (adguard_report_sync.py) are
+            period=TimeRange.from_args(args, household_tz(conn), now),
+            # Routine DNS-tier "allowed" rows (both DNS servers' pollers) are
             # expected to vastly outnumber every other reason code -- hidden
             # by default so the Report stays focused on blocks and
             # proxy-tier traffic.
             show_routine=_truthy(args.get("show_routine")),
-            # A block from AdGuard's own built-in filter or the uBlockOrigin
-            # extras isn't tied to anything this household configured --
+            # A block from a filter list isn't tied to anything this
+            # household configured --
             # hidden by default too, a separate toggle since it governs
             # blocked rows, not allowed ones (a block from one of the
             # household's own categories, dns_category_deny, always shows).
@@ -261,14 +263,15 @@ class ReportFilters:
         the activity table), so they can't disagree about what the Report
         is showing."""
         who_sql, who_params = self.who()
-        where_sql = "WHERE ts >= ?" + who_sql
-        params: list = [db.iso_secs_ago(self.days * 86400), *who_params]
+        period_sql, period_params = self.period.sql()
+        where_sql = f"WHERE {period_sql}{who_sql}"
+        params: list = [*period_params, *who_params]
         if self.status == "blocked":
             where_sql += " AND allowed = 0"
         elif self.status == "allowed":
             where_sql += " AND allowed = 1"
         if not self.show_routine:
-            where_sql += f" AND reason IS NOT '{ROUTINE_REASON}'"
+            where_sql += " AND (reason IS NULL OR reason NOT IN (" + ", ".join(f"'{r}'" for r in ROUTINE_REASONS) + "))"
         if not self.show_native_blocks:
             where_sql += f" AND reason IS NOT '{NATIVE_BLOCK_REASON}'"
         return where_sql, params
@@ -287,14 +290,15 @@ class ReportFilters:
         return " AND device_id = ?", [self.target.row["id"]]
 
     def is_default(self) -> bool:
-        return not (self.target or self.status or self.days != REPORT_DEFAULT_DAYS
+        return not (self.target or self.status or not self.period.is_default
                     or self.show_routine or self.show_native_blocks)
 
     def to_json(self) -> dict:
         return {
-            "target": self.target.to_json() if self.target else None, "status": self.status, "days": self.days,
+            "target": self.target.to_json() if self.target else None, "status": self.status,
+            "period": self.period.to_json(),
             "show_routine": self.show_routine, "show_native_blocks": self.show_native_blocks,
-            "is_default": self.is_default(), "day_options": list(REPORT_DAY_OPTIONS),
+            "is_default": self.is_default(),
         }
 
 
@@ -374,11 +378,13 @@ def resolve_series_names(conn, rows) -> dict:
     SERIES_TITLE_LOOKUP_CAP per load), for a show nobody approved. A title
     found via (2)/(3) is written back onto every matching `access_log` row
     so it's a one-time cost and older rows get the name too. YouTube rows
-    are skipped, and an id (3) found nothing for waits in `missed_titles`."""
+    are skipped, as are an integration folder's (its series_id is its own),
+    and an id (3) found nothing for waits in `missed_titles`."""
     wanted = {
         r["series_id"] for r in rows
         if r["series_id"] and not (r["series_name"] or "").strip()
         and not (r["reason"] or "").startswith(_YOUTUBE_REASON_PREFIX)
+        and (r["reason"] or "") not in FOLDER_REASONS
     }
     if not wanted:
         return {}
@@ -397,6 +403,7 @@ def resolve_series_names(conn, rows) -> dict:
         try:
             title = cr_api.series_title(sid)
         except Exception:  # display-only enrichment -- never break the page
+            log.warning("no title for Crunchyroll series %s", sid, exc_info=True)
             title = None
         if title:
             names[sid] = title
@@ -413,6 +420,7 @@ def resolve_series_names(conn, rows) -> dict:
                 )
             conn.commit()
         except sqlite3.Error:
+            log.warning("the shows' titles couldn't be saved", exc_info=True)
             conn.rollback()
 
     return names
@@ -421,34 +429,49 @@ def resolve_series_names(conn, rows) -> dict:
 # ---- the page ----
 
 # A blocked row for an unauthenticated device shows "(unauthenticated)" as
-# its user; the device columns say WHICH device. LEFT JOIN: a device later
-# deleted still shows its historical rows, just without the MAC/label.
+# its user; the device columns say WHICH device. LEFT JOIN: a device or
+# person later deleted still shows its historical rows, just without a name.
 _ROW_SELECT = (
-    "SELECT access_log.*, devices.mac_address AS device_mac, devices.label AS device_label "
-    "FROM access_log LEFT JOIN devices ON devices.id = access_log.device_id "
+    "SELECT access_log.*, users.display_name AS person, devices.mac_address AS device_mac, "
+    "devices.label AS device_label FROM access_log "
+    "LEFT JOIN users ON users.id = access_log.user_id LEFT JOIN devices ON devices.id = access_log.device_id "
 )
 
 
-def activity_rows(conn, f: ReportFilters) -> list:
-    where_sql, params = f.where()
-    return conn.execute(
-        f"{_ROW_SELECT}{where_sql} ORDER BY access_log.id DESC LIMIT {ACTIVITY_ROW_LIMIT}", params
-    ).fetchall()
+def rows_by_id(conn, ids: list[int]) -> list[dict]:
+    """The log's rows `ids` as the pages show them, in that order."""
+    found = {
+        row["id"]: row
+        for row in conn.execute(f"{_ROW_SELECT}WHERE access_log.id IN ({', '.join('?' * len(ids))})", ids)
+    }
+    return _rows_json(conn, [found[log_id] for log_id in ids if log_id in found])
+
+
+def _rows_json(conn, rows: list) -> list[dict]:
+    names, sources = resolve_series_names(conn, rows), BlockSources(conn)
+    return [row_json(row, names, sources) for row in rows]
 
 
 def pending_requests(conn) -> list:
-    """Independent of the filters: a persistent "needs attention" list."""
+    """What children asked for and nobody answered, newest first. Capped: Home reads it on every load
+    (internal #463)."""
     return conn.execute(
-        f"{_ROW_SELECT}WHERE approval_requested_at IS NOT NULL ORDER BY approval_requested_at DESC"
+        f"{_ROW_SELECT}WHERE approval_requested_at IS NOT NULL ORDER BY approval_requested_at DESC "
+        f"LIMIT {PENDING_ROW_LIMIT}"
     ).fetchall()
 
 
-def totals(conn, f: ReportFilters) -> dict:
-    """Every matching row, not just the 200 shown in the table."""
-    where_sql, params = f.where()
-    counts = conn.execute(f"SELECT allowed, COUNT(*) c FROM access_log {where_sql} GROUP BY allowed", params).fetchall()
-    allowed_total = next((r["c"] for r in counts if r["allowed"]), 0)
-    blocked_total = next((r["c"] for r in counts if not r["allowed"]), 0)
+def pending_view(conn) -> list[dict]:
+    """`pending_requests()` as rows, for Home."""
+    return _rows_json(conn, pending_requests(conn))
+
+
+def totals(bars: list[dict]) -> dict:
+    """Every matching row, not just the ones listed: summed from
+    activity_bars(), which counts every row the filters match into some
+    bar, so the period isn't scanned a second time (internal #360)."""
+    allowed_total = sum(bar["allowed"] for bar in bars)
+    blocked_total = sum(bar["blocked"] for bar in bars)
     total = allowed_total + blocked_total
     return {"total": total, "allowed": allowed_total, "blocked": blocked_total,
             "blocked_pct": round(blocked_total / total * 100) if total else 0}
@@ -462,97 +485,83 @@ def hidden_counts(conn, f: ReportFilters) -> dict:
     counts = {
         r["reason"]: r["c"]
         for r in conn.execute(
-            f"SELECT reason, COUNT(*) c FROM access_log {where_sql} AND reason IN (?, ?) GROUP BY reason",
-            (*params, ROUTINE_REASON, NATIVE_BLOCK_REASON),
+            f"SELECT reason, COUNT(*) c FROM access_log {where_sql} AND reason IN (?, ?, ?) GROUP BY reason",
+            (*params, *ROUTINE_REASONS, NATIVE_BLOCK_REASON),
         )
     }
     return {
-        "routine": 0 if f.show_routine else counts.get(ROUTINE_REASON, 0),
+        "routine": 0 if f.show_routine else sum(counts.get(reason, 0) for reason in ROUTINE_REASONS),
         "native_blocks": 0 if f.show_native_blocks else counts.get(NATIVE_BLOCK_REASON, 0),
     }
 
 
-def top_domains(conn, f: ReportFilters) -> list[dict]:
+def activity_bars(conn, f: ReportFilters) -> list[dict]:
+    """Allowed/blocked per bar of the period, oldest first, over exactly the
+    rows the table and the totals count (internal #254: "Last 1 day" used to be
+    today since midnight). Bars follow the household's clock, so a 9pm
+    Eastern row never lands on tomorrow's bar. One grouped query, folded
+    into bars here: a count per bar took seconds on a long period (internal #78)."""
     where_sql, params = f.where()
-    return [
-        {"domain": r["domain"], "count": r["c"]}
-        for r in conn.execute(
-            f"SELECT domain, COUNT(*) c FROM access_log {where_sql} GROUP BY domain ORDER BY c DESC "
-            f"LIMIT {TOP_DOMAIN_LIMIT}", params,
-        )
-    ]
+    bars = f.period.bars()
+    counts = [{"allowed": 0, "blocked": 0} for _ in range(len(bars))]
+    for r in conn.execute(
+        f"SELECT substr(ts, 1, {bars.prefix_length()}) part, allowed, COUNT(*) c FROM access_log {where_sql} "
+        "GROUP BY part, allowed",
+        params,
+    ):
+        counts[bars.index_of(r["part"])]["allowed" if r["allowed"] else "blocked"] += r["c"]
+    return [{**bar.to_json(), **count} for bar, count in zip(bars.items, counts)]
 
 
-def daily(conn, f: ReportFilters, tz) -> list[dict]:
-    """Allowed/blocked per LOCAL calendar day, oldest first -- otherwise a
-    9pm-Eastern event lands on tomorrow's bar and disagrees with the table.
-    One indexed count per day, bounded by that day's local midnights in UTC:
-    pulling every row into Python took seconds on a 30-day window, since
-    blocked rows are never pruned (internal #78)."""
-    where_sql, params = f.where()
-    today = datetime.now(tz).date()
-    days = [today - timedelta(days=i) for i in range(f.days - 1, -1, -1)]
-
-    def utc_midnight(local_day):
-        midnight = datetime.combine(local_day, datetime.min.time(), tzinfo=tz)
-        return midnight.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-    out = []
-    for day in days:
-        counts = {"allowed": 0, "blocked": 0}
-        bounds = (utc_midnight(day), utc_midnight(day + timedelta(days=1)))
-        for r in conn.execute(
-            f"SELECT allowed, COUNT(*) c FROM access_log {where_sql} AND ts >= ? AND ts < ? GROUP BY allowed",
-            (*params, *bounds),
-        ):
-            counts["allowed" if r["allowed"] else "blocked"] = r["c"]
-        out.append({"date": day.isoformat(), **counts})
-    return out
+def retention(f: ReportFilters) -> dict | None:
+    """Where the period reaches back past what is still kept, so the page
+    can say so instead of showing a ratio of what's left (internal #254):
+    `short_from` when it starts before routine lookups and filter-list
+    blocks are pruned, `kept_from` when it starts before anything is kept."""
+    now = f.period.now
+    short_from = now - timedelta(days=SHORT_RETENTION_DAYS)
+    if f.period.start >= short_from:
+        return None
+    kept_from = now - timedelta(days=LONG_RETENTION_DAYS)
+    return {
+        "short_from": iso_utc_dt(short_from),
+        "short_days": SHORT_RETENTION_DAYS,
+        "kept_from": iso_utc_dt(kept_from) if f.period.start < kept_from else None,
+        "kept_days": LONG_RETENTION_DAYS,
+    }
 
 
 def item_of(r) -> dict | None:
     """The integration item a row names, for the admin's link to it on the
-    service (internal #228): a YouTube video or a Crunchyroll show."""
+    service (internal #228): a YouTube video or a Crunchyroll show, or an
+    integration folder's own item, the first kind its registry entry
+    links (none when it links nothing): its series_id is never a show."""
     if not r["series_id"]:
         return None
-    if (r["reason"] or "").startswith(_YOUTUBE_REASON_PREFIX):
-        return {"integration": integration_registry.YOUTUBE, "kind": "video"}
-    return {"integration": integration_registry.CRUNCHYROLL, "kind": "show"}
+    reason = r["reason"] or ""
+    key = FOLDER_REASONS.get(reason)
+    if key is None:
+        key = (integration_registry.YOUTUBE if reason.startswith(_YOUTUBE_REASON_PREFIX)
+               else integration_registry.CRUNCHYROLL)
+    entry = integration_registry.get(key)
+    if not entry.admin_links:
+        return None
+    kind = "video" if key == integration_registry.YOUTUBE else entry.admin_links[0][0]
+    return {"integration": key, "kind": kind, "name": entry.name}
 
 
-def row_json(r, series_names: dict, outcomes: RowOutcomes) -> dict:
+def row_json(r, series_names: dict, sources: BlockSources) -> dict:
     return {
-        **outcomes.of(r),
         "id": r["id"], "ts": iso_utc(r["ts"]), "approval_requested_at": iso_utc(r["approval_requested_at"]),
-        "username": r["username"], "user_id": r["user_id"],
+        "username": r["username"], "user_id": r["user_id"], "person": r["person"],
         "device_id": r["device_id"], "device_label": r["device_label"], "device_mac": r["device_mac"],
         "ip_address": r["ip_address"], "domain": r["domain"], "path": r["path"],
         "series_id": r["series_id"],
         "series_name": r["series_name"] or series_names.get(r["series_id"]),
         "item": item_of(r),
-        "allowed": bool(r["allowed"]), "reason": r["reason"],
+        "allowed": bool(r["allowed"]), "reason": r["reason"], "blocked_by": sources.of(r),
         "asked_from_kids": bool(r["asked_from_kids"]),
         "approvable": (not r["allowed"]) and r["reason"] not in UNAPPROVABLE_REASONS,
-    }
-
-
-def report_view(conn, f: ReportFilters) -> dict:
-    rows = activity_rows(conn, f)
-    pending = pending_requests(conn)
-    series_names = resolve_series_names(conn, list(rows) + list(pending))
-    outcomes = RowOutcomes(conn)
-    tz = household_tz(conn)
-    return {
-        "filters": f.to_json(),
-        "resolver_error": db.get_setting(conn, "cr_resolver_last_error") or None,
-        "totals": totals(conn, f),
-        "hidden": hidden_counts(conn, f),
-        "daily": daily(conn, f, tz),
-        "traffic": traffic_figures.TrafficFigures(conn, f, tz).to_json(),
-        "top_domains": top_domains(conn, f),
-        "rows": [row_json(r, series_names, outcomes) for r in rows],
-        "row_limit": ACTIVITY_ROW_LIMIT,
-        "pending": [row_json(r, series_names, outcomes) for r in pending],
     }
 
 
@@ -575,7 +584,7 @@ class ConfirmWiden:
     parent: str
     categories: list[str]
     label: str
-    label_kind: Literal["everyone", "group", "name"]
+    label_kind: Literal["everyone", "name"]
 
 
 @dataclass(frozen=True)
@@ -586,28 +595,31 @@ class InAllowlistGroup:
 
 ApproveOutcome = Approved | ReviewPath | ConfirmWiden | InAllowlistGroup
 
-APPROVE_SCOPES = ("user", "device", "group", "global")
+APPROVE_SCOPES = ("user", "device", "global")
 
 
 def covering_category_parents(conn, host: str) -> list[tuple[str, list[str]]]:
     """Parent domains of `host` (not `host` itself) that a small category
     blocks as a literal pattern, with the categories that list each,
-    nearest parent first. Such a rule is a `$dnsrewrite` deny covering the
+    nearest parent first. Such a rule is a deny covering the
     whole subtree, and an Always Allow entry for just `host` can't lift
-    it: adguard_sync only excepts a device when the allow's pattern equals
+    it: the DNS policy only excepts a device when the allow's pattern equals
     the deny's (internal #44)."""
     labels = host.strip().rstrip(".").lower().split(".")
     parents = [".".join(labels[i:]) for i in range(1, len(labels) - 1)]
     found = []
     for parent in parents:
+        # Each stored spelling of the parent, so the pattern index finds
+        # them; stripping every row's backslashes read the whole table.
+        spellings = matching.literal_spellings(parent)
         names = [
             r["name"] for r in conn.execute(
                 "SELECT DISTINCT c.name FROM category_domains cd JOIN categories c ON c.id = cd.category_id "
-                "WHERE replace(cd.pattern, '\\', '') = ? "
-                # Over the threshold a category is an AdGuard filter list,
+                f"WHERE cd.pattern IN ({', '.join('?' * len(spellings))}) "
+                # Over the threshold a category behaves like a filter list,
                 # a plain block an exact-host allow does beat.
-                "AND (SELECT COUNT(*) FROM category_domains x WHERE x.category_id = c.id) <= ? ORDER BY c.name",
-                (parent, matching.MAX_SCOPED_CATEGORY_DOMAINS),
+                f"AND {matching.CATEGORY_DOMAIN_COUNT_SQL} <= ? ORDER BY c.name",
+                (*spellings, matching.MAX_SCOPED_CATEGORY_DOMAINS),
             )
         ]
         if names:
@@ -641,10 +653,10 @@ def _dismiss(conn, log_id) -> None:
 
 
 def approve(conn, log_id, scope: str, widen_to: str = "") -> ApproveOutcome:
-    """`scope`: "user" = the person who hit this (the default); "device" /
-    "group": for a device- or group-only row (no user_id at all, see
-    common/matching.py's device_domain_reason()); "global" = everyone
-    (offered from the pending-requests card).
+    """`scope`: "user" = the person who hit this (the default); "device":
+    for a device-only row (no user_id at all, see common/matching.py's
+    device_domain_reason()); "global" = everyone (offered from the
+    pending-requests card).
 
     A child's request counts as approved only once something was really
     granted: a refusal or a further question leaves it without an answer."""
@@ -681,10 +693,8 @@ def _approve(conn, log_id, scope: str, widen_to: str) -> ApproveOutcome:
                            params={"reason": row["reason"]})
     if scope == "user" and row["user_id"] is None:
         raise ServiceError("report.approve.no_user", "This entry has no associated user.")
-    if scope in ("device", "group") and device is None:
+    if scope == "device" and device is None:
         raise ServiceError("report.approve.no_device", "This entry has no associated device.")
-    if scope == "group" and device is not None and device["group_id"] is None:
-        raise ServiceError("report.approve.no_group", "This device isn't in a group.")
 
     # Whatever happens below, the admin has now acted on this row -- clear
     # any outstanding "Request approval" flag so it drops off the pending
@@ -692,6 +702,10 @@ def _approve(conn, log_id, scope: str, widen_to: str) -> ApproveOutcome:
     # refusals below keep it cleared, as the classic page always did.
     conn.execute("UPDATE access_log SET approval_requested_at = NULL WHERE id = ?", (row["id"],))
     conn.commit()
+
+    approver = FOLDER_APPROVERS.get(row["reason"])
+    if approver is not None:
+        return Approved(approver.approve(conn, row, scope))
 
     if row["series_id"]:
         return Approved(_approve_show(conn, row, scope))
@@ -703,7 +717,7 @@ def _approve(conn, log_id, scope: str, widen_to: str) -> ApproveOutcome:
         # pattern governs future access, so send the admin to review a
         # derived starting pattern rather than auto-saving one. Path rules
         # are domain-wide, so there's no "for everyone" version of this.
-        domain = matching.find_domain(conn, row["domain"])
+        domain = policy_snapshot.SHARED.get(conn).find_domain(row["domain"])
         if domain is None:
             raise ServiceError("report.approve.domain_gone", "Couldn't find that domain anymore.", status=404)
         # The plain path, query stripped: add_path() converts it with
@@ -712,7 +726,7 @@ def _approve(conn, log_id, scope: str, widen_to: str) -> ApproveOutcome:
         # matches (e.g. `/one-piece` stored as `^/one\\\-piece`) (internal #70).
         return ReviewPath(domain["id"], (row["path"] or "/").split("?", 1)[0])
 
-    curated = matching.find_domain(conn, row["domain"]) if row["reason"] in DNS_REASONS else None
+    curated = policy_snapshot.SHARED.get(conn).find_domain(row["domain"]) if row["reason"] in DNS_REASONS else None
     if row["reason"] in DNS_REASONS and curated is not None and curated["mode"] == "bump":
         # A bump (decrypted) domain is DNS-blocked for devices without bump
         # on purpose: only Squid can enforce its per-show/per-page rules.
@@ -722,8 +736,8 @@ def _approve(conn, log_id, scope: str, widen_to: str) -> ApproveOutcome:
         raise ServiceError(
             "report.approve.bump_site",
             f"{row['domain']} is a bump (decrypted) site, so it can't be allowed from here: that would "
-            "skip its show and page approvals. To let this device use it, turn on SSL-Bump for the "
-            "device on its Devices page, then approve individual shows or pages as they come up.",
+            "skip its show and page approvals. To let this device use it, turn on \"Single pages and "
+            "shows\" on the device's page, then approve individual shows or pages as they come up.",
             params={"domain": row["domain"]},
         )
     # A site with its own Domains-page row (splice/trusted) falls through
@@ -736,12 +750,12 @@ def _approve(conn, log_id, scope: str, widen_to: str) -> ApproveOutcome:
 
 
 def _approve_show(conn, row, scope: str) -> Notice:
-    if scope in ("device", "group"):
-        # user_shows is keyed by user_id only -- there's no group/device
-        # show list (see authz_helper.decide()'s "show_requires_user").
+    if scope == "device":
+        # user_shows is keyed by user_id only -- there's no device show
+        # list (see authz_helper.decide()'s "show_requires_user").
         raise ServiceError(
             "report.approve.show_needs_person",
-            "Shows can only be approved for a specific kid or everyone, not a device or group.",
+            "Shows can only be approved for a specific kid or everyone, not a device.",
         )
     name = cr_api.series_title(row["series_id"]) or row["series_id"]
     if scope == "global":
@@ -753,25 +767,25 @@ def _approve_show(conn, row, scope: str) -> Notice:
             switched_on = integration_registry.people_switched_on(conn, integration_registry.CRUNCHYROLL)
             grant_show(conn, everyone, row["series_id"], name, tell=switched_on)
         return Notice("report.approve.show_done_everyone", f"Approved {name} for everyone.", {"name": name})
-    grant_show(conn, [row["user_id"]], row["series_id"], name)
-    # A show blocked for this person means they are switched on already;
-    # kept in step with the other approve paths (internal #172). "For everyone"
-    # above adds the show only: it must not start managing every account.
-    integration_switch.set_person(conn, integration_registry.CRUNCHYROLL, row["user_id"], True)
+    with db.transaction(conn):
+        grant_show(conn, [row["user_id"]], row["series_id"], name)
+        # A show blocked for this person means they are switched on already;
+        # kept in step with the other approve paths (internal #172). "For everyone"
+        # above adds the show only: it must not start managing every account.
+        integration_switch.set_person(conn, integration_registry.CRUNCHYROLL, row["user_id"], True)
     return Notice("report.approve.show_done", f"Approved {name} for {row['username']}.",
                   {"name": name, "who": row["username"]})
 
 
 def _approve_always_allow(conn, row, device, scope: str, widen_to: str) -> ApproveOutcome:
-    """ALL FOUR DNS reasons can mean "AdGuard answered with a $dnsrewrite
-    block-page redirect or a native-list refusal", whichever of this
-    project's rule sources produced it (a `domains` row or a small
-    category's own list, which has no `domains` row). A `domains` grant
-    does nothing against a category deny -- what silently failed to fix
-    Roblox's app-measurement.com the first time -- so adguard_allowlist is
-    the single target: controller/adguard_sync.py's
-    `_excepted_ips_for_pattern()` makes every deny builder consult it, and
-    the `@@` rule covers AdGuard's own native lists."""
+    """Every DNS reason can mean "the OptiGate DNS App answered with the
+    block page's address or refused the name", whichever of this project's
+    rule sources produced it (a `domains` row or a small category's own
+    list, which has no `domains` row). A `domains` grant does nothing
+    against a category deny -- what silently failed to fix Roblox's
+    app-measurement.com the first time -- so adguard_allowlist is the
+    single target: controller/dns_rules.py's CategoryExceptions makes every
+    category consult it, and its bypass rule lifts filter-list blocks too."""
     target_host = row["domain"]
     covering = covering_category_parents(conn, row["domain"])
     widen_to = (widen_to or "").strip().lower()
@@ -784,8 +798,6 @@ def _approve_always_allow(conn, row, device, scope: str, widen_to: str) -> Appro
         parent, categories = covering[0]
         if scope == "global":
             return ConfirmWiden(row["domain"], parent, categories, "everyone", "everyone")
-        if scope == "group":
-            return ConfirmWiden(row["domain"], parent, categories, "this group", "group")
         label = row["username"] or (device["label"] if device is not None else None) or "this device"
         return ConfirmWiden(row["domain"], parent, categories, label, "name")
     if covering:
@@ -824,23 +836,16 @@ def _approve_always_allow(conn, row, device, scope: str, widen_to: str) -> Appro
         elif scope == "device":
             conn.execute("INSERT OR IGNORE INTO device_adguard_allowlist (device_id, allowlist_id) VALUES (?,?)",
                          (device["id"], entry["id"]))
-        elif scope == "group":
-            conn.execute("INSERT OR IGNORE INTO group_adguard_allowlist (group_id, allowlist_id) VALUES (?,?)",
-                         (device["group_id"], entry["id"]))
         else:
             conn.execute("INSERT OR IGNORE INTO user_adguard_allowlist (user_id, allowlist_id) VALUES (?,?)",
                          (row["user_id"], entry["id"]))
-    note = adguard_apply.apply_note(conn)
+    note = dns_apply.apply_note(conn)
     domain = row["domain"]
     widened = target_host != domain
     if scope == "global":
         main = (Notice("report.approve.allowed_parent_everyone", f"Allowed all of {target_host} for everyone.",
                        {"parent": target_host}) if widened else
                 Notice("report.approve.allowed_everyone", f"Allowed {domain} for everyone.", {"domain": domain}))
-    elif scope == "group":
-        main = (Notice("report.approve.allowed_parent_group", f"Allowed all of {target_host} for this group.",
-                       {"parent": target_host}) if widened else
-                Notice("report.approve.allowed_group", f"Allowed {domain} for this group.", {"domain": domain}))
     else:
         who = row["username"]
         main = (Notice("report.approve.allowed_parent", f"Allowed all of {target_host} for {who}.",
@@ -850,7 +855,7 @@ def _approve_always_allow(conn, row, device, scope: str, widen_to: str) -> Appro
 
 
 def _approve_domain(conn, row, device, scope: str) -> Notice:
-    domain = matching.find_domain(conn, row["domain"])
+    domain = policy_snapshot.SHARED.get(conn).find_domain(row["domain"])
     with db.transaction(conn):
         if domain is None:
             # Never seen this domain before (it wasn't blocked by an
@@ -868,20 +873,16 @@ def _approve_domain(conn, row, device, scope: str) -> Notice:
         if scope == "global":
             if not domain["is_global"]:
                 conn.execute("UPDATE domains SET is_global = 1 WHERE id = ?", (domain["id"],))
+            SiteRow(conn, domain["pattern"]).open_for_everyone()
         elif scope == "device":
             conn.execute("INSERT OR IGNORE INTO device_domains (device_id, domain_id) VALUES (?,?)",
                          (device["id"], domain["id"]))
-        elif scope == "group":
-            conn.execute("INSERT OR IGNORE INTO group_domains (group_id, domain_id) VALUES (?,?)",
-                         (device["group_id"], domain["id"]))
         else:
             conn.execute("INSERT OR IGNORE INTO user_domains (user_id, domain_id) VALUES (?,?)",
                          (row["user_id"], domain["id"]))
     name = row["domain"]
     if scope == "global":
         return Notice("report.approve.domain_done_everyone", f"Approved {name} for everyone.", {"domain": name})
-    if scope == "group":
-        return Notice("report.approve.domain_done_group", f"Approved {name} for this group.", {"domain": name})
     # For a device row the username is already the device's own label/MAC
     # (see log_identity_fields()).
     return Notice("report.approve.domain_done", f"Approved {name} for {row['username']}.",

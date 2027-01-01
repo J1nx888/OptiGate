@@ -1,5 +1,6 @@
 import type { IconDefinition } from '@fortawesome/free-solid-svg-icons';
 import {
+  faBook,
   faCirclePlay,
   faClock,
   faComments,
@@ -30,11 +31,14 @@ import Skeleton from '@mui/material/Skeleton';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { DateTime } from 'luxon';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { formatTimeIn } from '@/datetime/format';
+import { KIDS_FOLDERS } from '@/integrations/kids';
+import { hasIntegrationText, useIntegrationText } from '@/integrations/text';
 
+import { AlertsBar } from './AlertsBar';
 import {
   type ContentType,
   type KnownHome,
@@ -45,6 +49,7 @@ import {
   useRequestsQuery,
 } from './api';
 import { CheckScreen } from './CheckScreen';
+import { EXTERNAL_REL } from './external';
 import { NewsScreen } from './NewsScreen';
 import { RequestsScreen } from './RequestsScreen';
 
@@ -62,12 +67,23 @@ const REQUESTS: Section = 'requests';
  */
 const CHECK_ARRIVAL = /^#check(?:=(.*))?$/;
 
+/** Tapping an alert opens `/kids#news` (internal #265). */
+const NEWS_ARRIVAL = '#news';
+
+/** What the push worker sends an open Kids Dashboard when an alert is tapped. */
+const OPEN_NEWS_MESSAGE = 'optigate-open-news';
+
 interface Arrival {
   section: Section;
   site: string;
 }
 
 function readArrival(): Arrival {
+  if (window.location.hash === NEWS_ARRIVAL) {
+    window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    return { section: NEWS, site: '' };
+  }
+
   const match = CHECK_ARRIVAL.exec(window.location.hash);
 
   if (!match) return { section: HOME, site: '' };
@@ -92,9 +108,6 @@ const SECTION_BAR_HEIGHT = 56;
 /** The Troubleshooting Page: server-rendered, at the kids' origin's root. */
 const TROUBLESHOOTING_URL = '/';
 
-/** A service's own site learns nothing about where the visit came from. */
-const EXTERNAL_REL = 'noopener noreferrer';
-
 const TYPE_ICONS: Record<ContentType, IconDefinition> = {
   video: faCirclePlay,
   streaming: faTv,
@@ -102,6 +115,7 @@ const TYPE_ICONS: Record<ContentType, IconDefinition> = {
   chat: faComments,
   games: faGamepad,
   learning: faGraduationCap,
+  books: faBook,
 };
 
 export function KidsApp() {
@@ -109,6 +123,19 @@ export function KidsApp() {
   const home = useHomeQuery();
   const [arrival] = useState(readArrival);
   const [section, setSection] = useState<Section>(arrival.section);
+
+  useEffect(() => {
+    const container = 'serviceWorker' in navigator ? navigator.serviceWorker : null;
+    const openNews = (event: MessageEvent<{ type?: string } | null>) => {
+      if (event.data?.type === OPEN_NEWS_MESSAGE) setSection(NEWS);
+    };
+
+    container?.addEventListener('message', openNews);
+
+    return () => {
+      container?.removeEventListener('message', openNews);
+    };
+  }, []);
 
   if (home.isPending) {
     return (
@@ -140,6 +167,7 @@ export function KidsApp() {
   return (
     <>
       <Container maxWidth="sm" component="main" sx={{ pt: 3, pb: `${SECTION_BAR_HEIGHT + 32}px` }}>
+        <AlertsBar offer={home.data.alerts} />
         {section === HOME && <HomeScreen home={home.data} />}
         {section === NEWS && <NewsScreen zone={home.data.time_zone} />}
         {section === CHECK && <CheckScreen zone={home.data.time_zone} arrivedFor={arrival.site} />}
@@ -317,6 +345,11 @@ function RulesCard({ rules, zone }: { rules: NowAndNext; zone: string }) {
           {until}
         </Typography>
         {body && <Typography color="text.secondary">{body}</Typography>}
+        {rules.holiday && now.kind !== 'paused' && now.kind !== 'not_filtered' && (
+          <Typography color="text.secondary">
+            {t('rules.holiday', { name: rules.holiday.name })}
+          </Typography>
+        )}
         {rules.shifted && <Typography color="text.secondary">{t('rules.shifted')}</Typography>}
         {rules.next && rules.until && (
           <>
@@ -369,6 +402,38 @@ function Tiles({ tiles }: { tiles: ServiceTile[] }) {
             </Box>
           ))}
         </Box>
+      )}
+      {tiles.map((tile) => (
+        <FolderTileNote key={tile.key} tile={tile} />
+      ))}
+      {KIDS_FOLDERS.filter((folder) => tiles.some((tile) => tile.key === folder.key)).map(
+        ({ key, Card }) => (
+          <Card key={key} />
+        ),
+      )}
+    </Box>
+  );
+}
+
+/** An integration folder's own words under the tiles: how to use the
+ *  service here (its text's `kids.tile.note`) and the tile's count
+ *  (`kids.tile.count`). Nothing for a service that has neither. */
+function FolderTileNote({ tile }: { tile: ServiceTile }) {
+  const folderText = useIntegrationText(tile.key);
+  const note = hasIntegrationText(tile.key, 'kids.tile.note') ? folderText('kids.tile.note') : null;
+  const count =
+    tile.count !== undefined && hasIntegrationText(tile.key, 'kids.tile.count')
+      ? folderText('kids.tile.count', { count: tile.count })
+      : null;
+  if (!note && !count) return null;
+
+  return (
+    <Box sx={{ mt: 1.5 }}>
+      {note && <Alert severity="info">{note}</Alert>}
+      {count && (
+        <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+          {count}
+        </Typography>
       )}
     </Box>
   );

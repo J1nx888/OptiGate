@@ -10,43 +10,75 @@
     "stopped": "stopped"
   },
   "toggle": {
-    "running": "Currently running -- to turn it off, run on the host:",
-    "off": "Currently off -- to turn it on, run on the host:",
+    "running": "Currently running. To turn it off, run on the host:",
+    "off": "Currently off. To turn it on, run on the host:",
     "copy": "Copy command",
     "copied": "Copied"
   },
   "not_running": {
     "title": "Interception layer",
-    "body": "Not running. This dashboard's device-classification enforcement (ARP-based traffic redirection and nftables policy sets) is an optional layer on top of the proxy -- it's brought up with <code>docker compose --profile interception up -d</code> and is deliberately a separate opt-in, since it changes how traffic on the LAN is routed. If you meant to have it running, check <code>docker compose ps</code> for the <code>arp-worker</code>, <code>nftables-manager</code>, and <code>controller</code> containers."
+    "body": "Not running. This dashboard's device-classification enforcement (ARP-based traffic redirection and nftables policy sets) is an optional layer on top of the proxy. It's brought up with <code>docker compose --profile interception up -d</code> and is deliberately a separate opt-in, since it changes how traffic on the LAN is routed. If you meant to have it running, check <code>docker compose ps</code> for the <code>arp-worker</code>, <code>nftables-manager</code>, and <code>controller</code> containers."
+  },
+  "switch": {
+    "title": "Filtering for the whole house",
+    "on": "On. Turning it off asks for your password and for how long.",
+    "about": "Turning it off sends every device straight to the router within a few seconds: nothing is filtered, blocked, scheduled or logged in Activity until it's back on. Only a device whose DNS points at this box some other way keeps DNS filtering. You'll be asked for the admin password, even though you're signed in.",
+    "turn_off": "Turn off for a while",
+    "turn_on": "Turn filtering back on",
+    "turning_on": "Turning on…",
+    "off_until": "<strong>Filtering is off.</strong> {{by}} turned it off at {{at}}. It turns back on by itself at {{until}}.",
+    "off_until_on": "<strong>Filtering is off.</strong> {{by}} turned it off at {{at}}, until it's turned back on.",
+    "off_unreadable": "<strong>Filtering is off, but its setting can't be read,</strong> so OptiGate keeps doing what it did last. Turn filtering back on to clear it.",
+    "someone": "An admin",
+    "confirm_on_title": "Turn filtering back on for the whole house?",
+    "confirm_on_body": "Every device goes through OptiGate and is filtered again within a few seconds.",
+    "dialog": {
+      "title": "Turn filtering off for the whole house?",
+      "body": "Every device goes straight to the router. Nothing is filtered, blocked, scheduled or logged in Activity while filtering is off.",
+      "duration": "For how long",
+      "durations": {
+        "15m": "15 minutes",
+        "1h": "1 hour",
+        "until_on": "Until I turn it back on"
+      },
+      "password": "Admin password",
+      "password_hint": "Asked again even though you're signed in, so an unattended session can't turn filtering off.",
+      "password_required": "Enter the admin password.",
+      "confirm": "Turn off",
+      "busy": "Turning off…"
+    },
+    "toggle": "Turned off from the dashboard. Turn it back on under Filtering for the whole house, on System > Health."
   },
   "controller": {
     "title": "Device tracking & blocking",
     "subtitle": "(controller & arp-worker)",
     "fail_open": "<strong>Fail-open: devices are NOT being tracked or blocked right now.</strong> Reason: {{reason}}. Traffic is passed through unrestricted rather than silently dropped. This is deliberate: when OptiGate can't enforce its rules safely, it never cuts the household off the internet.",
-    "stale": "<strong>Stale: last reported healthy over {{seconds}}s ago, but its status is still \"{{mode}}\".</strong> A crashed or crash-looping controller can't self-report its own failure -- the reporting call lives in the same process that died -- so a status frozen well past its normal reconciliation interval is itself the signal something's wrong. Check <code>docker compose ps controller</code> and <code>docker compose logs controller</code>.",
-    "never_healthy": "Never reported healthy yet -- the controller container may still be starting, or hasn't completed a reconciliation cycle.",
+    "fail_open_last_rules": "<strong>Fail-open: devices are still held to the last rules, but newer changes are NOT being applied right now.</strong> Reason: {{reason}}. The devices it was already filtering stay filtered; one that joined since then isn't until this recovers.",
+    "fail_open_unknown": "<strong>Fail-open: devices may NOT be tracked or blocked right now.</strong> Reason: {{reason}}. Traffic OptiGate can't check is passed through unrestricted rather than silently dropped. This is deliberate: when OptiGate can't enforce its rules safely, it never cuts the household off the internet.",
+    "stale": "<strong>Stale: last reported healthy over {{seconds}}s ago, but its status is still \"{{mode}}\".</strong> A crashed or crash-looping controller can't self-report its own failure (the reporting call lives in the same process that died) so a status frozen well past its normal reconciliation interval is itself the signal something's wrong. Check <code>docker compose ps controller</code> and <code>docker compose logs controller</code>.",
+    "never_healthy": "Never reported healthy yet: the controller container may still be starting, or hasn't completed a reconciliation cycle.",
     "generation": "Applied ARP-worker generation: {{generation}}."
   },
   "nftables": {
     "title": "Traffic redirection",
     "subtitle": "(nftables-manager)",
     "fail_open": "<strong>Fail-open: nftables policy sets are NOT being kept in sync right now.</strong> Reason: {{reason}}. Whatever sets were last applied stay in place; devices' access won't reflect changes made since.",
-    "stale": "<strong>Stale: last reported healthy over {{seconds}}s ago, but its status is still \"{{mode}}\".</strong> Same reasoning as the controller card above -- a crashed nftables-manager can't self-report its own failure.",
-    "never_healthy": "Never reported healthy yet -- the nftables-manager container may still be starting.",
-    "running_with_problem": "<strong>Running, with a problem:</strong> {{reason}}. The policy sets are in sync; see Settings > Network for the masquerade option."
+    "stale": "<strong>Stale: last reported healthy over {{seconds}}s ago, but its status is still \"{{mode}}\".</strong> Same reasoning as the controller card above: a crashed nftables-manager can't self-report its own failure.",
+    "never_healthy": "Never reported healthy yet: the nftables-manager container may still be starting.",
+    "running_with_problem": "<strong>Running, with a problem:</strong> {{reason}}. The policy sets are in sync; see System > Settings, Send traffic under OptiGate's own address."
   },
   "sni_router": {
     "title": "SNI routing",
     "subtitle": "(sni-router)",
+    "left_out_rules": "<strong>Some site rules aren't in use.</strong> {{problem}}",
     "relay_problem": "<strong>Relay broken: bump/splice-mode HTTPS from real devices is failing</strong> (the domain list itself is in sync). {{problem}}",
     "fail_open": "<strong>Fail-open: sni-router's own domain list may be out of date.</strong> Reason: {{reason}}. Whatever domain list was last pushed stays in force; a domain added or removed since then won't take effect until this recovers.",
-    "stale": "<strong>Stale: last reported healthy over {{seconds}}s ago, but its status is still \"{{mode}}\".</strong> Same reasoning as the other cards above -- a crashed sync loop can't self-report its own failure.",
-    "never_healthy": "Never reported healthy yet -- either the <code>sni-router</code> or <code>controller</code> container may still be starting, or the interception profile (which controller/sni_router_sync.py runs under) isn't up.",
-    "about": "Only domains actually configured <code>mode='bump'</code> or <code>mode='splice'</code> ever reach Squid at all -- everything else (an unconfigured domain, or <code>mode='trusted'</code>) is relayed directly, never touching Squid's own bump/splice decision. This keeps traffic OptiGate has no rule for away from Squid entirely, so an unrelated site can never be slowed or broken by inspection.",
-    "login_problem": "<strong>Stats-page login not applied:</strong> {{problem}}",
+    "stale": "<strong>Stale: last reported healthy over {{seconds}}s ago, but its status is still \"{{mode}}\".</strong> Same reasoning as the other cards above: a crashed sync loop can't self-report its own failure.",
+    "never_healthy": "Never reported healthy yet: either the <code>sni-router</code> or <code>controller</code> container may still be starting, or the interception profile (which controller/sni_router_sync.py runs under) isn't up.",
+    "about": "Only domains actually configured <code>mode='bump'</code> or <code>mode='splice'</code> ever reach Squid at all: everything else (an unconfigured domain, or <code>mode='trusted'</code>) is relayed directly, never touching Squid's own bump/splice decision. This keeps traffic OptiGate has no rule for away from Squid entirely, so an unrelated site can never be slowed or broken by inspection.",
     "live_stats": "Connections since this container last started: <strong>{{squid}}</strong> to Squid, <strong>{{direct}}</strong> relayed directly.",
     "open_stats": "Open HAProxy's own stats page →",
-    "stats_hint": "Deep-debugging detail this dashboard doesn't duplicate (per-backend connection/error counts, session states) -- routine use never needs this, the summary above is enough day to day. <strong>Only reachable if <code>HAPROXY_STATS_BIND</code> in <code>.env</code> is set to something other than the default <code>127.0.0.1</code></strong> (same idea as <code>ADGUARD_WEB_BIND</code>) -- otherwise this link only works from the Beelink itself, not your browser. <strong>Logs in with the same username/password as this dashboard's own admin login</strong> (Settings page) once you've saved a new admin password there -- until then a fresh install still uses its own generated AdGuard password."
+    "stats_hint": "Deep-debugging detail this dashboard doesn't duplicate (per-backend connection/error counts, session states). Routine use never needs this, the summary above is enough day to day. <strong>Only reachable if <code>HAPROXY_STATS_BIND</code> in <code>.env</code> is set to something other than the default <code>127.0.0.1</code></strong> (same idea as this dashboard's own <code>DASHBOARD_BIND</code>). Otherwise this link only works from the Beelink itself, not your browser. <strong>The page has a password of its own</strong>, new each time the container starts. The user is <code>optigate</code>, and this shows the password: <code>docker compose exec sni-router cat /etc/haproxy/stats-password</code>"
   },
   "dns_pinning": {
     "title": "DNS-pinned connections",
@@ -58,7 +90,7 @@
     "learner_down": "<strong>the DNS reader isn't running</strong>, so nothing is being checked (it fails open: traffic flows as usual). See <code>docker logs optigate-nftables-manager</code>.",
     "checking": "checking. {{addresses}} addresses learned from {{replies}} DNS replies since nftables-manager started; last report {{at}}.",
     "snapshot_error": "Couldn't read the latest results: {{error}}",
-    "about": "Catches a device reaching a site without asking DNS for it -- a hosts-file entry, or a browser's \"secure DNS\" pointed at a raw address -- which gets past DNS filtering. The box notes every address DNS gives each device; a new web connection (HTTP, HTTPS or QUIC) to a public address the device wasn't given is listed here. <strong>Report-only: nothing is blocked.</strong> Blocking comes later, per device, once these results show what legitimately needs an exception. Not covered yet: SSL-Bump devices' HTTPS, and devices set to skip login or ignored.",
+    "about": "Catches a device reaching a site without asking DNS for it (a hosts-file entry, or a browser's \"secure DNS\" pointed at a raw address), which gets past DNS filtering. The box notes every address DNS gives each device; a new web connection (HTTP, HTTPS or QUIC) to a public address the device wasn't given is listed here. <strong>Every device is only recorded, unless it's set to refuse them</strong> (on its page or its person's): then the connection is refused too, except to the <expected>destinations that never use OptiGate's DNS</expected>, which are listed as expected. Not covered yet: HTTPS on devices with \"Single pages and shows\" on, devices that go online without signing in, and devices that aren't filtered.",
     "turn_off": "Turn off",
     "start": "Start report-only checking",
     "columns": {
@@ -66,32 +98,124 @@
       "destination": "Destination",
       "traffic": "Traffic",
       "attempts": "Attempts",
-      "last_attempt": "Last attempt"
+      "last_attempt": "Last attempt",
+      "status": "Status"
     },
     "shown": "{{shown}} of {{total}} shown, most attempts first; each is kept for 24 hours after its latest attempt.",
     "nothing": "Nothing recorded in the last 24 hours.",
     "show_old_one": "Show {{count}} finding from before checking was turned off (it expires within 24 hours)",
     "show_old_other": "Show {{count}} findings from before checking was turned off (they expire within 24 hours)",
-    "hide_old": "Hide the earlier findings"
+    "hide_old": "Hide the earlier findings",
+    "statuses": {
+      "recorded": "recorded",
+      "blocked": "refused",
+      "expected": "expected"
+    },
+    "counts": "{{recorded}} recorded, {{blocked}} refused, {{expected}} expected (on the allow-list).",
+    "blocking_one": "{{count}} device refuses them.",
+    "blocking_other": "{{count}} devices refuse them.",
+    "blocking_none": "No device is set to refuse them, so every connection is only recorded."
+  },
+  "dns": {
+    "title": "DNS server",
+    "subtitle": "(Technitium and the OptiGate DNS App)",
+    "activity_link": "Lookups, blocks, the busiest devices and the DNS cache are on Activity, under <a>Behind the scenes</a>.",
+    "trouble": "trouble",
+    "trouble_text": "{{message}} Noticed {{at}}.",
+    "server": {
+      "answering": "answering",
+      "answering_text": "Technitium answers its API health check.",
+      "not_answering": "not answering",
+      "not_answering_text": "Technitium's API health check failed: the DNS server is stopped or failing. See <code>docker compose ps technitium</code>.",
+      "not_checked": "not checked",
+      "no_token": "OptiGate can't read Technitium's API token (<code>/auth/api-token</code>), so it can't ask the server or show its statistics. Technitium writes it when it starts; see <code>docker compose ps technitium</code>."
+    },
+    "version": {
+      "label": "Technitium",
+      "bundled": "version {{version}}, bundled with OptiGate.",
+      "selected": "version {{version}}, chosen on System > Settings (OptiGate bundles {{bundled}}).",
+      "last_switch": "{{version}}, {{at}}: {{detail}}",
+      "states": {
+        "switching": "switching",
+        "running": "switched",
+        "rolled_back": "rolled back",
+        "failed": "switch failed",
+        "needs_build": "rebuilding"
+      }
+    },
+    "plugin": {
+      "reporting": "reporting",
+      "reporting_text": "OptiGate DNS App {{version}}, last report {{at}}.",
+      "stopped": "stopped reporting",
+      "stopped_text": "the OptiGate DNS App's last report was {{at}}: the plugin or Technitium has stopped.",
+      "never": "no report",
+      "never_text": "the OptiGate DNS App hasn't written <code>/config/dns/status.json</code>: the plugin isn't running in Technitium."
+    },
+    "policy": {
+      "newest": "newest policy",
+      "in_force": "policy",
+      "in_force_text": "policy {{version}} is in force.",
+      "pending": "not the newest",
+      "pending_text": "policy {{version}} is in force; the controller has written a newer one.",
+      "none": "no policy",
+      "none_text": "no policy is loaded, so devices that ask Technitium get SERVFAIL.",
+      "refused": "refused",
+      "refused_text": "the newest policy file was refused, so the previous one stays in force: {{error}}"
+    },
+    "not_running": "The DNS policy comes from the controller, which runs only with the interception profile. Without it nothing updates the policy: Technitium answers this box, and a device that asks it gets the last policy it loaded, or SERVFAIL if it never had one.",
+    "counters": {
+      "title": "Since the DNS server started {{at}}:",
+      "label": "DNS server counters",
+      "queries": "Lookups checked",
+      "blocked": "Blocked",
+      "nodata": "HTTPS records withheld (ECH strip)",
+      "nxdomain": "Answered \"no such name\"",
+      "servfail": "Failed (SERVFAIL)",
+      "refused": "Refused by a filter list (REFUSED)",
+      "local": "Local names answered",
+      "rewritten": "SafeSearch rewrites and filter-list custom answers",
+      "bypassed": "Let through without filtering (Always Allow)",
+      "aaaa_filtered": "IPv6 answers withheld",
+      "rebinding_blocked": "Rebinding answers blocked",
+      "backup_answered": "Failed lookups the backup DNS servers answered",
+      "backup_failed": "Failed lookups the backups couldn't answer either"
+    },
+    "skipped_one": "{{count}} pattern can't be used by the DNS server and is ignored:",
+    "skipped_other": "{{count}} patterns can't be used by the DNS server and are ignored (up to 20 listed):",
+    "events_dropped_one": "{{count}} Activity entry was lost since the DNS server started, so Activity may miss a lookup.",
+    "events_dropped_other": "{{count}} Activity entries were lost since the DNS server started, so Activity may miss some lookups."
   },
   "report_log": {
-    "title": "Report log",
+    "title": "Activity log",
     "subtitle": "(proxy)",
     "complete": "complete",
     "gaps": "has gaps",
-    "none_dropped": "No Report rows have been dropped.",
-    "dropped_one": "{{count}} Report row was dropped.",
-    "dropped_other": "{{count}} Report rows were dropped.",
+    "none_dropped": "No Activity rows have been dropped.",
+    "dropped_one": "{{count}} Activity row was dropped.",
+    "dropped_other": "{{count}} Activity rows were dropped.",
     "last_dropped": "Last dropped:",
-    "about": "The proxy answers each connection first and writes its Report row afterwards, in batches. If the database stays busy long enough for a proxy helper's queue of 10,000 rows to fill, the oldest rows are dropped and counted here. Filtering decisions are never affected: only the Report misses those rows."
+    "about": "The proxy answers each connection first and writes its Activity row afterwards, in batches. If the database stays busy long enough for a proxy helper's queue of 10,000 rows to fill, the oldest rows are dropped and counted here. Filtering decisions are never affected: only Activity misses those rows."
+  },
+  "category_lists": {
+    "title": "Category lists",
+    "subtitle": "(controller)",
+    "full": "complete",
+    "gaps": "empty lists",
+    "none": "No category downloads its list.",
+    "all_hold_one": "The {{count}} downloaded category list holds its domains.",
+    "all_hold_other": "All {{count}} downloaded category lists hold their domains.",
+    "empty_one": "{{count}} downloaded category list holds no domains, so its sites aren't blocked:",
+    "empty_other": "{{count}} downloaded category lists hold no domains, so their sites aren't blocked:",
+    "requested": "A restore asked for every list to be downloaded again:",
+    "about": "A backup doesn't carry the downloaded lists, only the domains you added yourself. A restore asks the controller to download them all again, which takes a few minutes; it also downloads them once a day. If a list stays empty, Events says why, and <categories>Categories</categories> has Update from their lists."
   },
   "arp_stalls": {
     "title": "ARP-poisoning stalls",
     "subtitle": "(diagnostic tracking, controller)",
     "tracking": "tracking",
     "paused": "paused",
-    "toggle_from": "toggle from <settings>Settings → Network</settings>.",
-    "about": "A row here means a device's ARP-poisoning send-counter was confirmed to stop advancing while it should still have been actively poisoned. <strong>The absence of a row is not proof this hasn't happened</strong> -- it only means the fault, if any, happened downstream of arp-worker's own send loop (a wire-level drop, or device ARP-cache behavior), which this mechanism cannot see.",
+    "toggle_from": "turn it on or off in <settings>System > Settings</settings>.",
+    "about": "A row here means a device's ARP-poisoning send-counter was confirmed to stop advancing while it should still have been actively poisoned. <strong>The absence of a row is not proof this hasn't happened</strong>. It only means the fault, if any, happened downstream of arp-worker's own send loop (a wire-level drop, or device ARP-cache behavior), which this mechanism cannot see.",
     "none": "No incidents recorded.",
     "columns": {
       "device": "Device",
@@ -110,21 +234,47 @@
   "nic": {
     "title": "NIC load balancing",
     "subtitle": "(interrupt/packet-processing distribution)",
-    "unavailable": "Not available -- this container can't see the host's network interfaces directly (needs <code>network_mode: host</code>), or no default-route interface was found yet.",
+    "unavailable": "Not available: this container can't see the host's network interfaces directly (needs <code>network_mode: host</code>), or no default-route interface was found yet.",
     "interface": "Interface <code>{{interface}}</code>:",
     "rps_on": "RPS enabled",
     "rps_off": "RPS not enabled",
-    "rps_hint": "A single-queue NIC funnels every packet's processing through whichever one CPU core its hardware interrupt lands on -- under sustained, high-volume traffic (a large upload, full-duplex relay of a whole household's traffic) that one core can bottleneck even while the others sit idle. Receive Packet Steering (RPS) spreads that processing across every core in software. This matters even before the interception layer above is ever turned on, since it's what does that full-duplex relay work. Single-queue NICs, common on small boxes, hit exactly this; <code>nic-tuning/optigate-nic-tuning.sh</code> plus its systemd unit turn this on automatically at every boot, installed by <code>setup.sh</code> (or manually if this deployment predates that).",
-    "lifetime": "Hardware-level packet loss on this interface, lifetime (since the driver/interface last reset -- a reboot or an interface bounce, not since this dashboard started): <strong>{{missed}}</strong> missed, <strong>{{dropped}}</strong> dropped.",
+    "rps_hint": "A single-queue NIC funnels every packet's processing through whichever one CPU core its hardware interrupt lands on. Under sustained, high-volume traffic (a large upload, full-duplex relay of a whole household's traffic) that one core can bottleneck even while the others sit idle. Receive Packet Steering (RPS) spreads that processing across every core in software. This matters even before the interception layer above is ever turned on, since it's what does that full-duplex relay work. Single-queue NICs, common on small boxes, hit exactly this; <code>nic-tuning/optigate-nic-tuning.sh</code> plus its systemd unit turn this on automatically at every boot, installed by <code>setup.sh</code> (or manually if this deployment predates that).",
+    "lifetime": "Hardware-level packet loss on this interface, lifetime (since the driver/interface last reset by a reboot or an interface bounce, not since this dashboard started): <strong>{{missed}}</strong> missed, <strong>{{dropped}}</strong> dropped.",
     "since": "Since counters were last reset ({{at}}): <strong>{{missed}}</strong> missed, <strong>{{dropped}}</strong> dropped.",
-    "counters_reset": "Note: the raw counters are now lower than the stored baseline -- this interface itself was reset since then (e.g. a reboot), so its real counts genuinely restarted from 0. Reset again below to re-baseline.",
-    "interface_changed": "A counter reset exists but is for a different interface than the one detected now -- click reset again to re-baseline this one.",
-    "no_baseline": "No baseline set yet -- the numbers above are this NIC's entire lifetime, which may predate any actual troubleshooting.",
+    "counters_reset": "Note: the raw counters are now lower than the stored baseline. This interface itself was reset since then (e.g. a reboot), so its real counts genuinely restarted from 0. Reset again below to re-baseline.",
+    "interface_changed": "A counter reset exists but is for a different interface than the one detected now. Click reset again to re-baseline this one.",
+    "no_baseline": "No baseline set yet: the numbers above are this NIC's entire lifetime, which may predate any actual troubleshooting.",
     "reset": "Reset counters",
-    "reset_hint": "Marks a new starting point for the \"since\" numbers above -- doesn't touch the real hardware counters or the interface itself (that would need bouncing the NIC, which would briefly cut this whole box's network connectivity). Useful right before a troubleshooting test, so you can see what happened DURING it.",
+    "reset_hint": "Marks a new starting point for the \"since\" numbers above; it doesn't touch the real hardware counters or the interface itself (that would need bouncing the NIC, which would briefly cut this whole box's network connectivity). Useful right before a troubleshooting test, so you can see what happened DURING it.",
     "rate_since": "Loss rate since the reset: <strong>{{rate}}</strong> of packets received ({{lost}} of {{packets}}).",
     "rate_lifetime": "Loss rate over this card's lifetime: <strong>{{rate}}</strong> of packets received ({{lost}} of {{packets}}).",
-    "rate_hint": "A few missed packets are normal: when one device pulls data at full speed, a short burst can overflow the card's receive buffer, and the download just resends them. Health flags it from 0.1% of traffic (worth a look) and 1% (needs fixing)."
+    "rate_hint": "A few missed packets are normal: when one device pulls data at full speed, a short burst can overflow the card's receive buffer, and the download just resends them. Health flags it from 0.1% of traffic (worth a look) and 1% (needs fixing).",
+    "live": {
+      "title": "Live monitoring",
+      "about": "For chasing a drop someone reported (a game disconnecting, a call breaking up): every second's packets and losses from the diagnostics collector, so a burst of losses at light traffic stands out from the normal ones at full speed. It turns itself off after an hour; its samples stay for 24 hours.",
+      "start": "Start live monitoring",
+      "stop": "Stop",
+      "on_until": "On until {{until}}",
+      "waiting": "Waiting for the first seconds…",
+      "packets_chart": "Packets received per second",
+      "lost_chart": "Packets lost per second",
+      "lossy_title_one": "{{count}} second with losses",
+      "lossy_title_other": "{{count}} seconds with losses",
+      "lossy_shown": "Showing the newest {{shown}} of {{total}}.",
+      "none_lost": "No packets lost in the seconds recorded.",
+      "flagged": "Worth a look",
+      "flag_hint": "<strong>Worth a look</strong>: losses while the card carried less than half its busiest second in the chart, or losses three seconds or more in a row. A lone loss at full speed is the normal kind.",
+      "columns": {
+        "at": "Time",
+        "packets": "Packets",
+        "lost": "Lost",
+        "note": ""
+      },
+      "show_old_one": "Show the earlier samples ({{count}} second)…",
+      "show_old_other": "Show the earlier samples ({{count}} seconds)…",
+      "hide_old": "Hide the earlier samples",
+      "no_collector": "Needs Diagnostics collector, on this page, which isn't running."
+    }
   },
   "poller": {
     "title": "Diagnostic poller",
@@ -134,21 +284,21 @@
     "not_installed": "not installed",
     "running_text": "last heartbeat {{at}}",
     "watching": ", watching <code>{{interface}}</code>",
-    "log_hint": "Counter changes are logged on the host to <code>/var/log/optigate/diagnostic-poller.log</code> -- the place to look after an intermittent drop or stall.",
+    "log_hint": "Counter changes are logged on the host to <code>/var/log/optigate/diagnostic-poller.log</code>, the place to look after an intermittent drop or stall.",
     "stale_text": "no heartbeat for {{age}}",
     "stale_last": " (last {{at}})",
     "stale_hint": "Check it on the host with <code>systemctl status optigate-diagnostic-poller</code>. It normally restarts itself within seconds, so staying down means something is wrong with the service itself.",
-    "install_hint": "It's a host service, installed by <code>setup.sh</code> on Linux. To install it by hand, from the directory OptiGate is checked out in (if your account can't enter that directory, give the two <code>install</code> commands the files' full paths instead -- <code>sudo</code> can read them):"
+    "install_hint": "It's a host service, installed by <code>setup.sh</code> on Linux. To install it by hand, from the directory OptiGate is checked out in (if your account can't enter that directory, give the two <code>install</code> commands the files' full paths instead; <code>sudo</code> can read them):"
   },
   "device": {
     "title": "Device performance",
     "subtitle": "(this box, read every 10 seconds by the diagnostic poller)",
     "not_available": "not available",
-    "not_available_text": "the host poller hasn't written a device report yet. Install the current poller (see the card above).",
+    "not_available_text": "the host poller hasn't written a device report yet. Install the current poller (see Diagnostics collector, on this page).",
     "not_updated": "not being updated",
     "not_updated_text": "the diagnostic poller hasn't refreshed this recently",
     "not_updated_last": "; showing its last reading from {{at}}",
-    "not_updated_end": ". See the poller card above.",
+    "not_updated_end": ". See Diagnostics collector, on this page.",
     "warnings_one": "{{count}} warning",
     "warnings_other": "{{count}} warnings",
     "healthy": "healthy",
@@ -205,9 +355,9 @@
     "drift_text_one": "{{count}} setting checked, last checked {{at}}.",
     "drift_text_other": "{{count}} settings checked, last checked {{at}}.",
     "stale": "not being checked",
-    "stale_text": "the diagnostic poller has not updated this report recently. See the poller card above.",
+    "stale_text": "the diagnostic poller has not updated this report recently. See Diagnostics collector, on this page.",
     "not_available": "not available",
-    "not_available_text": "the host poller has not written a tuning report yet. Install the current poller (see the card above).",
+    "not_available_text": "the host poller has not written a tuning report yet. Install the current poller (see Diagnostics collector, on this page).",
     "columns": {
       "setting": "Setting",
       "expected": "Should be",
@@ -231,9 +381,9 @@
     "disk_full": "Disk {{mount}} is {{percent}}% full",
     "memory_low": "Only {{percent}}% of memory is available",
     "swap_used": "Swap is {{percent}}% used",
-    "nic_slow": "Network link {{iface}} came up at {{speed}} Mb/s {{duplex}} duplex -- usually a cable or port problem",
+    "nic_slow": "Network link {{iface}} came up at {{speed}} Mb/s {{duplex}} duplex. That's usually a cable or port problem",
     "nic_down": "Network link {{iface}} is {{state}}",
-    "memory_errors_uncorrected": "{{count}} uncorrected memory error(s) since boot -- the RAM may be failing",
+    "memory_errors_uncorrected": "{{count}} uncorrected memory error(s) since boot. The RAM may be failing",
     "memory_errors_corrected": "{{count}} corrected memory error(s) since boot",
     "drive_state": "Drive {{name}} ({{model}}) is in state '{{state}}'",
     "row_cpu": "{{cores}} cores, {{busy}}% busy ({{softirq}}% handling network traffic), load {{load}}",
@@ -253,11 +403,11 @@
     "row_uptime_hours": "{{hours}} h {{minutes}} min",
     "ipv6_internet_prefix": "{{who}} is offering IPv6 internet access (prefix {{prefixes}}). OptiGate filters only IPv4, so a device that takes an IPv6 address can reach IPv6 sites around every block, schedule and category.",
     "ipv6_internet_dhcpv6": "{{who}} is offering IPv6 internet access (addresses handed out by DHCPv6). OptiGate filters only IPv4, so a device that takes an IPv6 address can reach IPv6 sites around every block, schedule and category.",
-    "ipv6_dns": "{{who}} is announcing an IPv6 DNS server ({{servers}}). Devices that use it look names up without AdGuard, so DNS blocking doesn't apply to them.",
-    "ipv6_local_no_route": "{{who}} is announcing IPv6 with only local addresses ({{prefixes}}) and no route to the internet -- typical of a smart-home hub (Thread/Matter). Not a way around filtering on its own.",
-    "ipv6_local": "{{who}} is announcing IPv6 with only local addresses ({{prefixes}}) -- typical of a smart-home hub (Thread/Matter). Not a way around filtering on its own.",
-    "ipv6_no_addresses_no_route": "{{who}} is announcing IPv6 with no addresses and no route to the internet -- typical of a smart-home hub (Thread/Matter). Not a way around filtering on its own.",
-    "ipv6_no_addresses": "{{who}} is announcing IPv6 with no addresses -- typical of a smart-home hub (Thread/Matter). Not a way around filtering on its own.",
+    "ipv6_dns": "{{who}} is announcing an IPv6 DNS server ({{servers}}). Devices that use it look names up without OptiGate's DNS filtering, so DNS blocking doesn't apply to them.",
+    "ipv6_local_no_route": "{{who}} is announcing IPv6 with only local addresses ({{prefixes}}) and no route to the internet, typical of a smart-home hub (Thread/Matter). Not a way around filtering on its own.",
+    "ipv6_local": "{{who}} is announcing IPv6 with only local addresses ({{prefixes}}), typical of a smart-home hub (Thread/Matter). Not a way around filtering on its own.",
+    "ipv6_no_addresses_no_route": "{{who}} is announcing IPv6 with no addresses and no route to the internet, typical of a smart-home hub (Thread/Matter). Not a way around filtering on its own.",
+    "ipv6_no_addresses": "{{who}} is announcing IPv6 with no addresses, typical of a smart-home hub (Thread/Matter). Not a way around filtering on its own.",
     "offer_public": "public addresses from {{prefixes}}",
     "offer_dhcpv6": "addresses by DHCPv6",
     "offer_local": "local addresses from {{prefixes}}",
@@ -266,9 +416,6 @@
     "offer_no_route": "no route to the internet",
     "effect_conntrack_liberal": "downloads start, then slowly stall (packets wrongly marked invalid)",
     "effect_conntrack_checksum": "packets wrongly marked invalid, so downloads stall",
-    "sni_login_not_picked_up": "sni-router hasn't picked up the login saved on the Settings page, so its stats page still uses the previous one. Restarting the sni-router container applies it.",
-    "sni_login_rejected_at_startup": "HAProxy rejected the login last saved on the Settings page, so sni-router started with no stats-page login at all (see 'docker logs optigate-sni-router'). Saving the admin password again writes a fresh copy.",
-    "sni_login_rejected": "HAProxy rejected the login last saved on the Settings page, so its stats page keeps the previous one (see 'docker logs optigate-sni-router'). Saving the admin password again writes a fresh copy.",
     "event_cleared": "Cleared: {{message}}",
     "event_no_longer_seen": "No longer seen: {{message}}",
     "event_throttled": "The CPU throttled itself for heat {{count}} more time(s) (core {{core}}, package {{package}} since boot)",
@@ -291,46 +438,79 @@
     },
     "areas": {
       "filtering": "Filtering",
+      "dns": "DNS server",
       "dns_pinning": "Devices skipping OptiGate's DNS",
       "arp_stalls": "Filtering interruptions",
-      "report_log": "Report log",
+      "report_log": "Activity log",
+      "category_lists": "Category lists",
       "nic": "Network card",
+      "nic_live": "Live network monitoring",
       "poller": "Diagnostics collector",
       "device": "Box performance",
       "ipv6": "IPv6 leaks",
-      "tuning": "System tuning"
+      "tuning": "System tuning",
+      "safety_checker": "Safety scanning's checker"
     },
     "states": {
       "filtering": {
         "running": "Filtering is running normally.",
-        "degraded": "Filtering is running in a reduced mode.",
-        "stale": "Part of the filtering layer has stopped reporting — it may have crashed.",
-        "fail_open": "Filtering has failed open: traffic is passing through unfiltered.",
-        "not_running": "Filtering isn't running (the interception profile is off)."
+        "degraded": "Part of filtering is starting, or has lost touch with the rest.",
+        "turned_off": "Filtering is turned off for the whole house.",
+        "stale": "Part of filtering has stopped reporting, so it may have crashed.",
+        "nothing_filtered": "Nothing is being filtered right now.",
+        "maybe_unfiltered": "Part of filtering isn't working, so some devices may be online without it.",
+        "fail_open": "Filtering still follows the rules from before, but newer changes may not apply.",
+        "router_changed": "Your router looks different, so devices that join now aren't filtered.",
+        "not_running": "Filtering isn't running."
+      },
+      "dns": {
+        "running": "Filtering with the newest rules.",
+        "technitium_trouble": "The DNS server has had trouble for a few minutes.",
+        "not_running": "Not filtering: its rules come from filtering, which isn't running.",
+        "unreachable": "The DNS server isn't answering.",
+        "status_missing": "OptiGate's filter in the DNS server hasn't reported yet, so it may not be running.",
+        "status_stale": "OptiGate's filter in the DNS server has stopped reporting.",
+        "policy_error": "The DNS server refused the newest rules. The ones before them still apply.",
+        "no_policy": "The DNS server has no rules yet, so it doesn't answer the devices that ask it.",
+        "policy_pending": "The DNS server is still using older rules, not the newest ones.",
+        "token_missing": "OptiGate can't check how the DNS server is doing.",
+        "skipped_regex_one": "{{count}} pattern in your rules or lists doesn't work on the DNS server.",
+        "skipped_regex_other": "{{count}} patterns in your rules or lists don't work on the DNS server.",
+        "events_dropped_one": "{{count}} Activity entry was lost.",
+        "events_dropped_other": "{{count}} Activity entries were lost."
       },
       "dns_pinning": {
         "off": "Not being watched (turned off).",
-        "stale": "The watcher hasn't reported recently.",
-        "devices_found_one": "{{count}} device is reaching sites without OptiGate's DNS.",
-        "devices_found_other": "{{count}} devices are reaching sites without OptiGate's DNS.",
+        "stale": "The check for this hasn't reported recently.",
+        "devices_found_one": "{{count}} connection was made without asking OptiGate's DNS.",
+        "devices_found_other": "{{count}} connections were made without asking OptiGate's DNS.",
         "none_found": "No device is going around OptiGate's DNS."
       },
       "arp_stalls": {
-        "off": "Not being watched (turned off in Settings → Network).",
+        "off": "Not being watched (turned off in System > Settings).",
         "ongoing_one": "Filtering stopped reaching {{count}} device in the last two hours and hasn't recovered yet.",
         "ongoing_other": "Filtering stopped reaching {{count}} devices in the last two hours and hasn't recovered yet.",
         "recent_one": "{{count}} interruption in the last day, now recovered.",
         "recent_other": "{{count}} interruptions in the last day, now recovered.",
         "none": "No interruptions in the last day.",
-        "unclosed_one": "{{count}} older interruption has no end recorded — most likely left open when the controller restarted, not still happening.",
-        "unclosed_other": "{{count}} older interruptions have no end recorded — most likely left open when the controller restarted, not still happening."
+        "unclosed_one": "{{count}} older interruption has no end recorded. OptiGate most likely restarted before it ended, so it's most likely over.",
+        "unclosed_other": "{{count}} older interruptions have no end recorded. OptiGate most likely restarted before they ended, so they're most likely over."
       },
       "report_log": {
-        "complete": "Every decision is reaching the Report.",
-        "dropping_one": "{{count}} Report row was dropped, the last one within a day. Filtering was not affected.",
-        "dropping_other": "{{count}} Report rows were dropped, the last one within a day. Filtering was not affected.",
-        "dropped_before_one": "{{count}} Report row was dropped in the past; none in the last day.",
-        "dropped_before_other": "{{count}} Report rows were dropped in the past; none in the last day."
+        "complete": "Every decision is reaching Activity.",
+        "dropping_one": "{{count}} Activity row was dropped, the last one within a day. Filtering was not affected.",
+        "dropping_other": "{{count}} Activity rows were dropped, the last one within a day. Filtering was not affected.",
+        "dropped_before_one": "{{count}} Activity row was dropped in the past; none in the last day.",
+        "dropped_before_other": "{{count}} Activity rows were dropped in the past; none in the last day."
+      },
+      "category_lists": {
+        "none": "No category downloads its list.",
+        "full_one": "The {{count}} downloaded category list holds its domains.",
+        "full_other": "All {{count}} downloaded category lists hold their domains.",
+        "downloading_one": "{{count}} category list is downloading again after a restore: until it finishes, its sites aren't blocked.",
+        "downloading_other": "{{count}} category lists are downloading again after a restore: until they finish, their sites aren't blocked.",
+        "empty_one": "{{count}} downloaded category list holds no domains, so its sites aren't blocked. Events says why the download failed.",
+        "empty_other": "{{count}} downloaded category lists hold no domains, so their sites aren't blocked. Events says why the downloads failed."
       },
       "nic": {
         "not_reported": "The network card isn't reporting its counters.",
@@ -342,9 +522,13 @@
         "heavy_loss_one": "{{rate}} of packets lost ({{count}} packet) — the network card is dropping real traffic.",
         "heavy_loss_other": "{{rate}} of packets lost ({{count}} packets) — the network card is dropping real traffic."
       },
+      "nic_live": {
+        "on_one": "On for troubleshooting; it turns itself off in {{count}} minute.",
+        "on_other": "On for troubleshooting; it turns itself off in {{count}} minutes."
+      },
       "poller": {
         "running": "Collecting diagnostics.",
-        "stale": "Has stopped reporting — the other host checks may be out of date.",
+        "stale": "Has stopped reporting, so other checks of this box may be out of date.",
         "not_installed": "Not installed on this box."
       },
       "device": {
@@ -356,22 +540,111 @@
       },
       "ipv6": {
         "clear": "Nothing on the network is offering IPv6.",
-        "notice": "Something on the network mentions IPv6 — worth a look.",
+        "notice": "Something at home uses IPv6, but not in a way that gets around filtering.",
         "exposed": "Devices can get IPv6 addresses, which can go around filtering.",
         "stale": "Hasn't been checked recently.",
         "not_installed": "Not checked on this box."
       },
       "tuning": {
         "ok": "All system settings are as expected.",
-        "drift_one": "{{count}} system setting has drifted.",
-        "drift_other": "{{count}} system settings have drifted.",
+        "drift_one": "{{count}} system setting isn't as it should be.",
+        "drift_other": "{{count}} system settings aren't as they should be.",
         "stale": "Hasn't been checked recently.",
         "not_installed": "Not checked on this box."
+      },
+      "safety_checker": {
+        "not_needed": "No phone has safety scanning on, so nothing uses it.",
+        "running": "Running.",
+        "stopped": "Installed on this box, but not running: conversations aren't checked for bullying and grooming, and flagged videos get no transcript.",
+        "left_out": "Not on this box: conversations aren't checked for bullying and grooming, and flagged videos get no transcript."
       }
     },
-    "needs_fixing": "Needs fixing:",
-    "worth_a_look": "Worth a look:",
+    "advice": {
+      "filtering": {
+        "degraded": "Until it's back, some devices may be online without filtering. This normally ends by itself within a minute or two. If it stays, Technical details shows which part it is.",
+        "turned_off": "Nothing is filtered, blocked or scheduled on any device. Turn it back on under Filtering for the whole house, further down this page. If it was turned off for a set time, it also comes back by itself.",
+        "stale": "Some devices may be online without filtering, or some sites may not open. OptiGate restarts a part that crashes, so give it a minute or two. If this stays, Technical details shows which part it is; Device tracking & blocking there has the commands that show what's wrong, to run on the box.",
+        "nothing_filtered": "Devices at home go straight to the internet, so blocks and schedules don't apply to them: OptiGate lets the internet work rather than cutting the house off. It keeps trying by itself. If this lasts more than a few minutes, Technical details gives the reason.",
+        "maybe_unfiltered": "Devices may be online without filtering, or your latest changes may not apply yet: OptiGate lets the internet work rather than cutting the house off. It keeps trying by itself. If this lasts more than a few minutes, Technical details gives the reason.",
+        "fail_open": "What was blocked or allowed before still is. Something newer, such as a rule you just changed or a schedule that just started, may not apply yet, and a device that just joined may not be filtered. It keeps trying by itself. If this lasts more than a few minutes, Technical details gives the reason.",
+        "router_changed": "It answers with another hardware address than the one OptiGate was set up with. Devices already filtered stay filtered until the box restarts, and pauses and schedules still work on them. If you replaced the router, empty GATEWAY_MAC in the .env file on the box and run setup.sh again. If you didn't, another device on the network may be posing as your router.",
+        "not_running": "Devices go straight to the router, so blocks and schedules don't apply to them. If you meant to have filtering on, the Interception layer card under Technical details has the command that starts it, to run on the box."
+      },
+      "dns": {
+        "technitium_trouble": "Sites may not open, or your newest rules may not apply. OptiGate restarts the DNS server if it stops, so give it a few minutes; this clears about three minutes after it works again. If it stays, the DNS server card under Technical details shows what's wrong.",
+        "unreachable": "Sites may not open until it answers again. It restarts by itself if it stopped, so give it a minute or two. If this stays, the DNS server card under Technical details has the command to check it, to run on the box.",
+        "status_missing": "Sites may not open: the DNS server gives no answers rather than unfiltered ones. It restarts itself to fix this, so give it a few minutes. If this stays, the DNS server card under Technical details shows what's missing.",
+        "status_stale": "Sites may not open: the DNS server gives no answers rather than unfiltered ones. It restarts itself to fix this, so give it a few minutes. If this stays, the DNS server card under Technical details shows when it last reported.",
+        "policy_error": "Sites are still filtered, but changes you made since then don't apply yet. The DNS server card under Technical details gives the reason.",
+        "no_policy": "Sites don't open on devices that use the DNS server. Its rules come from filtering, normally within seconds, so see whether Filtering on this page needs a look first.",
+        "policy_pending": "Sites are still filtered, but your latest changes may not apply yet. They normally do within a few seconds, so give it a minute. If this stays, the DNS server card under Technical details shows which rules it uses.",
+        "token_missing": "Sites may well be filtered as usual; OptiGate just can't tell. The DNS server writes the key OptiGate needs each time it starts, so this clears by itself after a start. If it stays, the DNS server card under Technical details has the command to check it, to run on the box.",
+        "skipped_regex": "What these patterns should block or allow isn't covered. Technical details lists them. If one is your own, write it another way on the Rules page; one from a downloaded list can be left as it is.",
+        "events_dropped": "Filtering isn't affected: Activity may just miss some lookups, mostly those of a device that made hundreds in a second. There's nothing to do. This clears when the DNS server restarts."
+      },
+      "dns_pinning": {
+        "stale": "A device that gets around OptiGate's DNS wouldn't show here right now. The check is part of filtering, so see whether Filtering on this page needs a look first. If it doesn't, give this a few minutes.",
+        "devices_found": "A block may not have applied, because the device didn't look the address up first. Some apps always work this way. Technical details lists the devices and addresses. To refuse these connections, open the device from the list and turn on Refuse them under Connections that skip OptiGate's DNS."
+      },
+      "arp_stalls": {
+        "ongoing": "The devices named above may be online without filtering. This normally ends by itself within about ten minutes, so give it that long. Technical details shows when it started.",
+        "recent": "The devices named above may have been online without filtering for a few minutes. It's over, so there's nothing to do. This clears after a day.",
+        "unclosed": "The devices named above may have been online without filtering for a few minutes back then. It's most likely over, so there's nothing to do unless Filtering on this page needs a look too."
+      },
+      "report_log": {
+        "dropping": "Blocks and schedules worked as usual: the box was just too busy to write everything down, so Activity misses a few entries. There's nothing to do. This clears a day after the last one."
+      },
+      "category_lists": {
+        "downloading": "This takes a few minutes and ends by itself. There's nothing to do but wait.",
+        "empty": "Until the list is back, only the sites you added yourself are blocked in that category. OptiGate tries again once a day. To try now, open Categories on the Rules page and choose Update from their lists."
+      },
+      "nic": {
+        "packets_lost": "Downloads may be slower, and calls or games may stutter; filtering isn't affected. It may have been one busy moment: choose Reset counters under Technical details and look again tomorrow. If it comes back, see whether System tuning on this page needs a look.",
+        "heavy_loss": "The internet may be slow, and calls or games may break up. It may be over already: choose Reset counters under Technical details and look again tomorrow. If it comes back, see whether System tuning on this page needs a look."
+      },
+      "nic_live": {
+        "on": "Someone turned this on to look into a connection problem. It changes nothing for the family. It turns itself off after an hour, or choose Stop under Technical details."
+      },
+      "poller": {
+        "stale": "Filtering isn't affected, but Box performance and System tuning on this page may be old. It normally restarts by itself within seconds. If this stays, the Diagnostic poller card under Technical details has the command to check it, to run on the box."
+      },
+      "device": {
+        "warning": "If this goes on, the box may get slow or stop. What's wrong is named above. For heat, make sure air can get to the box. For the network link, try another cable or another port.",
+        "stale": "Filtering isn't affected, but a box that gets too hot or full wouldn't show here. Diagnostics collector on this page does this check, so see whether that needs a look first."
+      },
+      "ipv6": {
+        "notice": "This is usual for a smart-home hub. There's nothing to do.",
+        "exposed": "A device that uses IPv6 can get around blocks and schedules. Turn IPv6 off where it comes from, which is normally the router: Technical details names it and says how.",
+        "stale": "Filtering isn't affected, but if the network started to use IPv6, which gets around filtering, it wouldn't show here. The check normally restarts by itself within seconds. If this stays, the card under Technical details has the command to check it, to run on the box."
+      },
+      "tuning": {
+        "drift": "Downloads may slow down or stop halfway, and some sites may not open. The Host tuning card under Technical details has the commands that put the settings back, to run on the box.",
+        "stale": "Filtering isn't affected, but a changed setting wouldn't show here. Diagnostics collector on this page does this check, so see whether that needs a look first."
+      },
+      "safety_checker": {
+        "stopped": "The phones still check photos, videos and words. It normally restarts by itself within a minute or two. If this stays, Technical details has the commands to run on the box.",
+        "left_out": "The phones still check photos, videos and words. To add the checker, the box needs four processor cores, 16 GB of memory and about 30 GB of free disk. Set SAFETY_CHECKER=yes in the .env file on the box, then run setup again. If you don't want it, turn safety scanning off on the phone to clear this."
+      }
+    },
     "affected": "Affected:",
-    "see_details": "See details"
+    "see_details": "See details",
+    "see_details_aria": "See details: {{name}}",
+    "what_to_do": "What to do",
+    "what_to_do_aria": "What to do: {{name}}",
+    "technical_details": "Technical details",
+    "working_one": "{{count}} part is working normally",
+    "working_other": "{{count}} parts are working normally",
+    "not_used_one": "{{count}} more is off or not set up",
+    "not_used_other": "{{count}} more are off or not set up"
+  },
+  "safety_checker": {
+    "title": "Safety scanning's checker",
+    "subtitle": "(the safety-worker container)",
+    "running": "running",
+    "stopped": "not running",
+    "left_out": "not installed",
+    "running_hint": "It judges the conversations the phones send, and writes down what flagged videos say. Everything stays on this box.",
+    "stopped_hint": "On the box, the first command shows why it stopped. The second, run in OptiGate's folder, installs and starts it again.",
+    "left_out_hint": "It's optional. To add it, set SAFETY_CHECKER=yes in the .env file in OptiGate's folder on the box, then run this there. The first time downloads about 5 GB."
   }
 }

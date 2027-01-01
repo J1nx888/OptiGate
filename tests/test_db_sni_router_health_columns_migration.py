@@ -37,9 +37,9 @@ def _drop_sni_router_columns(conn) -> None:
     )
     conn.execute(
         "INSERT INTO interception_runtime "
-        "(singleton_id, desired_generation, applied_generation, mode, last_healthy_at, "
+        "(singleton_id, applied_generation, mode, last_healthy_at, "
         "fail_open_reason, desired_policy_json, nft_mode, nft_last_healthy_at, nft_fail_reason) "
-        "SELECT singleton_id, desired_generation, applied_generation, mode, last_healthy_at, "
+        "SELECT singleton_id, applied_generation, mode, last_healthy_at, "
         "fail_open_reason, desired_policy_json, nft_mode, nft_last_healthy_at, nft_fail_reason "
         "FROM interception_runtime_new"
     )

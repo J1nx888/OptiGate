@@ -4,9 +4,9 @@ dashboard (the internal design notes, internal #139).
 
 Pure decisions over the shared database: whether the integration is
 switched on for the household and for a device's person, whether a channel
-or video is approved for it, which hosts DNS must deny, the Watch page's
-origin (for the Referer check), and the one domain row the integration
-decrypts.
+or video is approved for it, which hosts DNS must deny, and the one domain row the integration
+decrypts. The Watch page's origin (the Referer check) is in
+watch_origin.py.
 
 The integration is OFF by default and optional (owner decision
 2026-10-03): until the household switch (ENABLED_SETTING, read through
@@ -25,21 +25,21 @@ import re
 import sqlite3
 from dataclasses import dataclass
 from typing import Callable, Optional
-from urllib.parse import urlsplit
 
 import db
 import integration_registry
-from household_origins import HouseholdOrigins
+import integration_switch
+from curated_scope import CuratedScope, ScopeTables
+from curated_tables import BlockList, WatchLog
 
 # The embedded player's host -- the ONLY YouTube host OptiGate decrypts
-# (design doc, "Coexistence"). Its domains row exists only while the
-# integration is on and someone is switched on (sync_embed_domain()).
-EMBED_HOST = "www.youtube-nocookie.com"
-EMBED_DOMAIN_PATTERN = r"www\.youtube-nocookie\.com"
-EMBED_DOMAIN_NOTE = (
-    "YouTube's embedded player: the only YouTube host OptiGate decrypts, so the "
-    "Watch page can check each video (Integrations > YouTube)."
-)
+# (design doc, "Coexistence") -- and YouTube's sites, from the registry
+# (integration_registry.Embed). The player's domains row exists only
+# while the integration is on and someone is switched on
+# (sync_embed_domain()).
+_EMBED = integration_registry.get(integration_registry.YOUTUBE).embed
+EMBED_HOST = _EMBED.host
+EMBED_DOMAIN_PATTERN = _EMBED.domain_pattern
 
 # users.youtube_stage holds this value for a person the integration is
 # switched on for, and NULL otherwise. It is the only stage: the earlier
@@ -70,6 +70,7 @@ QUOTA_ALERT_SETTING = "yt_quota_alert_level"
 SYNC_RUN_NOW_SETTING = "yt_sync_run_now_requested_at"
 LAST_SYNC_SETTING = "yt_last_sync_at"
 LAST_SYNC_ERROR_SETTING = "yt_last_sync_error"
+KEY_CHECK_SETTING = "yt_key_check"
 LIVE_CHECKED_SETTING = "yt_live_checked_at"
 LIVE_CHECK_REQUESTED_SETTING = "yt_live_check_requested_at"
 
@@ -86,11 +87,6 @@ INT_SETTINGS: dict[str, tuple[int, int, int]] = {
     CHANNEL_VIDEO_LIMIT_SETTING: (5_000, 200, 20_000),
 }
 
-# Exact host names denied at DNS for a switched-on person's devices.
-# Never a wildcard, and never a YouTube Kids host: the YouTube Kids app
-# uses s.youtube.com (design finding 17), and the integration must only
-# ever affect YouTube itself.
-SITE_HOSTS = ("youtube.com", "www.youtube.com", "m.youtube.com")
 
 def int_setting(conn: sqlite3.Connection, key: str) -> int:
     """One of INT_SETTINGS, parsed and clamped; the default when unset or
@@ -120,7 +116,7 @@ def normalize_stage(value: object) -> str | None:
 
 
 def dns_deny_hosts(stage: str | None, bump_ok: bool, blocked_now: bool = False) -> tuple[str, ...]:
-    """Host names AdGuard must deny for a device of a switched-on person:
+    """Host names the DNS policy denies for a device of a switched-on person:
     YouTube's sites, always. The embedded player's host too when the proxy
     can't check embeds on this device (it isn't bump-eligible), or when
     YouTube is blocked for it right now by a category, schedule or domain
@@ -128,17 +124,14 @@ def dns_deny_hosts(stage: str | None, bump_ok: bool, blocked_now: bool = False) 
     Nothing for anyone else."""
     if stage != STAGE_CURATED:
         return ()
-    if not bump_ok or blocked_now:
-        return SITE_HOSTS + (EMBED_HOST,)
-    return SITE_HOSTS
+    return _EMBED.dns_deny_hosts(bump_ok, blocked_now)
 
 
 def effective_stage(conn: sqlite3.Connection, device: sqlite3.Row | None) -> str | None:
     """STAGE_CURATED when the integration is on for the household AND for
     this device's person; else None (not affected). A device with no
-    person is never affected (shared devices are out of scope, internal #150),
-    and devices.youtube_stage is no longer read. Read fresh, so a change
-    applies to the very next request."""
+    person is never affected (shared devices are out of scope, internal #150).
+    Read fresh, so a change applies to the very next request."""
     if device is None or device["id"] is None or not integration_registry.enabled(conn, integration_registry.YOUTUBE):
         return None
     row = conn.execute(
@@ -174,61 +167,28 @@ def user_options(conn: sqlite3.Connection, device: sqlite3.Row) -> UserOptions:
     )
 
 
-# kind -> (root table, key column, user scope, group scope, device scope).
-# Public: dashboard/services/youtube.py writes approvals with the same map.
-SCOPE_TABLES: dict[str, tuple[str, str, str, str, str]] = {
-    "channel": ("yt_channels", "channel_id", "yt_channel_users", "yt_channel_groups", "yt_channel_devices"),
-    "video": ("yt_videos", "video_id", "yt_video_users", "yt_video_groups", "yt_video_devices"),
-}
-
-
-def _identity(device: sqlite3.Row) -> tuple[int, int, int]:
-    """(user_id, group_id, device_id) with -1 for "none" -- never a real
-    rowid, so a NULL axis matches no scope row."""
-    return (
-        device["user_id"] if device["user_id"] is not None else -1,
-        device["group_id"] if device["group_id"] is not None else -1,
-        device["id"] if device["id"] is not None else -1,
-    )
+# YouTube's approval kinds and their tables (curated_scope.py). Public:
+# dashboard/services/youtube.py writes approvals with the same tables.
+# "live" is who a channel's live streams are on for (internal #310); it counts
+# only together with the channel's own approval.
+SCOPE = CuratedScope({
+    "channel": ScopeTables("yt_channels", "channel_id", "yt_channel_users", "yt_channel_groups", "yt_channel_devices"),
+    "video": ScopeTables("yt_videos", "video_id", "yt_video_users", "yt_video_groups", "yt_video_devices"),
+    "live": ScopeTables("yt_live_access", "channel_id", "yt_live_users", "yt_live_groups", "yt_live_devices"),
+})
 
 
 def approved_for(conn: sqlite3.Connection, kind: str, target_id: str, device: sqlite3.Row) -> bool:
     """Whether a channel (kind="channel") or a video directly
     (kind="video") is approved for this device: for everyone, its user,
-    its group, or the device itself -- the same four axes as
-    matching.device_domain_reason()."""
-    root, key, users_t, groups_t, devices_t = SCOPE_TABLES[kind]
-    user_id, group_id, device_id = _identity(device)
-    row = conn.execute(
-        f"SELECT 1 FROM {root} r WHERE r.{key} = ? AND (r.everyone = 1 "
-        f"OR EXISTS (SELECT 1 FROM {users_t} WHERE {key} = r.{key} AND user_id = ?) "
-        f"OR EXISTS (SELECT 1 FROM {groups_t} WHERE {key} = r.{key} AND group_id = ?) "
-        f"OR EXISTS (SELECT 1 FROM {devices_t} WHERE {key} = r.{key} AND device_id = ?))",
-        (target_id, user_id, group_id, device_id),
-    ).fetchone()
-    return row is not None
+    its group, or the device itself."""
+    return SCOPE.approved_for(conn, kind, target_id, device)
 
 
 def approved_ids(conn: sqlite3.Connection, kind: str, device: sqlite3.Row) -> set[str]:
     """Every channel id (kind="channel") or directly approved video id
     (kind="video") approved for this device."""
-    root, key, users_t, groups_t, devices_t = SCOPE_TABLES[kind]
-    user_id, group_id, device_id = _identity(device)
-    rows = conn.execute(
-        f"SELECT {key} FROM {root} WHERE everyone = 1 "
-        f"UNION SELECT {key} FROM {users_t} WHERE user_id = ? "
-        f"UNION SELECT {key} FROM {groups_t} WHERE group_id = ? "
-        f"UNION SELECT {key} FROM {devices_t} WHERE device_id = ?",
-        (user_id, group_id, device_id),
-    ).fetchall()
-    return {row[0] for row in rows}
-
-
-def channel_includes_shorts(conn: sqlite3.Connection, channel_id: str) -> bool:
-    """Whether a parent turned Shorts on for this approved channel. Shorts
-    are shown only where both this and the person's own option are on."""
-    row = conn.execute("SELECT include_shorts FROM yt_channels WHERE channel_id = ?", (channel_id,)).fetchone()
-    return row is not None and bool(row["include_shorts"])
+    return SCOPE.approved_ids(conn, kind, device)
 
 
 def channel_content(conn: sqlite3.Connection, channel_id: str) -> tuple[bool, bool]:
@@ -242,42 +202,36 @@ def channel_content(conn: sqlite3.Connection, channel_id: str) -> tuple[bool, bo
     return bool(row["include_videos"]), bool(row["include_shorts"])
 
 
-def channel_includes_live(conn: sqlite3.Connection, channel_id: str) -> bool:
-    """Whether a parent turned live streams on for this approved channel
-    (internal #171): live now, upcoming, and recordings of past streams."""
-    row = conn.execute("SELECT include_live FROM yt_channels WHERE channel_id = ?", (channel_id,)).fetchone()
-    return row is not None and bool(row["include_live"])
+def channel_includes_live(conn: sqlite3.Connection, channel_id: str, device: sqlite3.Row) -> bool:
+    """Whether this channel's live streams (live now, upcoming, and
+    recordings of past ones; internal #171) are on for this device: for
+    everyone, its person, its group or the device itself (internal #310)."""
+    return approved_for(conn, "live", channel_id, device)
+
+
+# The household block list (common/curated_tables.py): a blocked channel
+# blocks its videos.
+BLOCKED = BlockList("yt_blocked", parent_kind="channel", parent_column="channel_id",
+                    parent_title_column="channel_title")
+# What the Watch page played: play/pause/end, a progress beat, and
+# 'unapproved' from the page's self-check.
+WATCH_LOG = WatchLog("yt_watch_events", item_column="video_id",
+                     events=("play", "pause", "end", "progress", "unapproved"))
 
 
 def blocked_ids(conn: sqlite3.Connection, kind: str) -> set[str]:
     """The household block list: channel ids (kind="channel") or video
     ids (kind="video") a parent blocked for everyone."""
-    return {row[0] for row in conn.execute("SELECT target_id FROM yt_blocked WHERE kind = ?", (kind,))}
+    return BLOCKED.ids(conn, kind)
 
 
 def blocked_by_parent(conn: sqlite3.Connection, video_id: str | None, channel_id: str | None) -> bool:
     """Whether a parent blocked this video, or the channel it is from."""
-    row = conn.execute(
-        "SELECT 1 FROM yt_blocked WHERE (kind = 'video' AND target_id = ?) "
-        "OR (kind = 'channel' AND target_id = ?) LIMIT 1",
-        (video_id or "", channel_id or ""),
-    ).fetchone()
-    return row is not None
+    return BLOCKED.blocks(conn, "video", video_id, channel_id)
 
 
 # SQL for "this yt_videos / yt_search_items row isn't on the block list".
-NOT_BLOCKED_SQL = (
-    "video_id NOT IN (SELECT target_id FROM yt_blocked WHERE kind = 'video') "
-    "AND channel_id NOT IN (SELECT target_id FROM yt_blocked WHERE kind = 'channel')"
-)
-
-
-def video_visible(video: sqlite3.Row, include_shorts: bool) -> bool:
-    """Whether a channel-approved video belongs on the Watch page: it can
-    be embedded, and it's a known regular video (or Shorts are included)."""
-    if not video["embeddable"]:
-        return False
-    return video["is_short"] == 0 or include_shorts
+NOT_BLOCKED_SQL = BLOCKED.not_blocked_sql("video", "video_id", "channel_id")
 
 
 @dataclass(frozen=True)
@@ -306,8 +260,8 @@ def decide_video(
        denied, yt_resolution_failed
     4. its channel isn't approved -> denied, yt_not_approved
     4a. a live stream (live, upcoming, or a past one's recording):
-       allowed only when the channel's live streams are on, else
-       denied, yt_live_not_included (internal #171)
+       allowed only when the channel's live streams are on for this
+       device, else denied, yt_live_not_included (internal #171, #310)
     5. a Short, unless Shorts are included both for this person and for
        that channel -> denied, yt_short_not_included
     5a. a regular video from a channel approved for its Shorts only ->
@@ -340,7 +294,7 @@ def decide_video(
     if not approved_for(conn, "channel", video["channel_id"], device):
         return VideoDecision(False, "yt_not_approved", title)
     if video["live_state"] is not None:
-        if not channel_includes_live(conn, video["channel_id"]):
+        if not channel_includes_live(conn, video["channel_id"], device):
             return VideoDecision(False, "yt_live_not_included", title)
         return VideoDecision(True, "yt_channel_approved", title)
     videos_ok, channel_shorts = channel_content(conn, video["channel_id"])
@@ -352,97 +306,14 @@ def decide_video(
     return VideoDecision(True, "yt_channel_approved", title)
 
 
-# ---- the Watch page's origin (the embed check's Referer gate) ----
-
-def _origin(host: str, port: int | None) -> str:
-    host = host.lower().rstrip(".")
-    return f"https://{host}" if port in (None, 443) else f"https://{host}:{port}"
-
-
-def canonical_watch_origin(conn: sqlite3.Connection) -> str:
-    """Where kids open the Watch page: https://optigate.home, the kids'
-    origin on port 443 (internal #174)."""
-    return HouseholdOrigins.for_household(conn).kids
-
-
-def watch_origins(conn: sqlite3.Connection) -> frozenset[str]:
-    """Every origin a genuine Watch page can be served from: the kids'
-    origin only. kids-tls refuses a connection that names anything else."""
-    return frozenset({canonical_watch_origin(conn)})
-
-
-def referer_origin(referer: str | None) -> str | None:
-    """The https origin a Referer header names, or None (absent, "-",
-    malformed, or not https)."""
-    if not referer or referer == "-":
-        return None
-    try:
-        parts = urlsplit(referer)
-        port = parts.port
-    except ValueError:
-        return None
-    if parts.scheme != "https" or not parts.hostname:
-        return None
-    return _origin(parts.hostname, port)
-
-
-_SAFE_HOST = re.compile(r"^[a-z0-9.\-\[\]:]{1,253}$")
-_SAFE_SCHEME = re.compile(r"^[a-z][a-z0-9+.\-]{0,15}$")
-
-
-def describe_referer(referer: str | None) -> str:
-    """What a refused embed's Referer named, for the proxy's log (internal #266):
-    "absent", "malformed", or scheme://host[:port]. Never the path or
-    query, and nothing that could break a log line."""
-    if not referer or referer == "-":
-        return "absent"
-    try:
-        parts = urlsplit(referer)
-        port = parts.port
-    except ValueError:
-        return "malformed"
-
-    scheme, host = parts.scheme.lower(), (parts.hostname or "")
-    if not _SAFE_SCHEME.match(scheme) or not _SAFE_HOST.match(host):
-        return "malformed"
-    return f"{scheme}://{host}" if port is None else f"{scheme}://{host}:{port}"
-
-
 # ---- the embed domain row ----
 
 def ensure_embed_domain(conn: sqlite3.Connection) -> int:
-    """Create (or repair) the embed host's domains row: mode 'bump', for
-    everyone, protected. Called through sync_embed_domain(). Returns its id. kind stays 'generic'
-    -- authz_helper.py routes YouTube by hostname (plan decision P1)."""
-    row = conn.execute(
-        "SELECT id, mode, is_global, protected FROM domains WHERE pattern = ?", (EMBED_DOMAIN_PATTERN,)
-    ).fetchone()
-    if row is None:
-        return conn.execute(
-            "INSERT INTO domains (pattern, mode, kind, is_global, protected, note, created_at) "
-            "VALUES (?, 'bump', 'generic', 1, 1, ?, ?)",
-            (EMBED_DOMAIN_PATTERN, EMBED_DOMAIN_NOTE, db.now_iso()),
-        ).lastrowid
-    if (row["mode"], row["is_global"], row["protected"]) != ("bump", 1, 1):
-        conn.execute(
-            "UPDATE domains SET mode = 'bump', is_global = 1, protected = 1 WHERE id = ?", (row["id"],)
-        )
-    return row["id"]
+    """YouTube's player row: integration_switch.ensure_embed_domain()."""
+    return integration_switch.ensure_embed_domain(conn, integration_registry.YOUTUBE)
 
 
 def sync_embed_domain(conn: sqlite3.Connection) -> bool:
-    """Make the embed host's domains row match the integration's state: it
-    exists exactly while the household switch is on and at least one
-    person is switched on, and is deleted otherwise -- so with the
-    integration off (or unused) the domain list, sni-router's list and
-    what gets decrypted are what they would be without this feature.
-    Returns whether the row exists afterwards. Call inside the caller's
-    transaction, after changing the switch or a person."""
-    wanted = integration_registry.enabled(conn, integration_registry.YOUTUBE) and conn.execute(
-        "SELECT 1 FROM users WHERE youtube_stage = ? LIMIT 1", (STAGE_CURATED,)
-    ).fetchone() is not None
-    if wanted:
-        ensure_embed_domain(conn)
-        return True
-    conn.execute("DELETE FROM domains WHERE pattern = ?", (EMBED_DOMAIN_PATTERN,))
-    return False
+    """YouTube's player row follows its switch and its people:
+    integration_switch.sync_embed_domain()."""
+    return integration_switch.sync_embed_domain(conn, integration_registry.YOUTUBE)

@@ -12,8 +12,10 @@
 # traffic, so a cheap single-queue NIC bottlenecking one core under
 # sustained load is a real risk on hardware like this, not a hypothetical.
 #
-# This does four things, all standard, safe, reversible Linux networking
-# tuning -- none change routing/forwarding behavior:
+# This does the eight things numbered below (there is no 5 or 8: those
+# were dropped, and the other numbers kept because comments further down
+# refer to them), all standard, safe, reversible Linux tuning -- none
+# change which traffic is forwarded where:
 #   1. RPS (Receive Packet Steering): spreads RX packet *processing*
 #      across every CPU core in software. The hardware interrupt itself
 #      still lands on whichever core the NIC/IRQ affinity picked -- RPS
@@ -187,6 +189,21 @@ apply_cpu_performance() {
   else
     log "cpufreq: no cpufreq controls found -- skipping."
   fi
+  if [ "$changed" -gt 0 ]; then warn_power_profiles_daemon; fi
+}
+
+# power-profiles-daemon (on by default on Ubuntu desktop installs) applies its
+# own "balanced" profile -- governor powersave, EPP balance_performance --
+# after this runs, so the Health page reports drift after every reboot.
+# setup.sh masks it; this names it in the journal if it is back (a reinstall,
+# or masked by hand on one box but not another).
+warn_power_profiles_daemon() {
+  local state
+  state=$(systemctl is-enabled power-profiles-daemon.service 2>/dev/null) || true
+  case "$state" in
+    ""|not-found|masked|masked-runtime) ;;
+    *) log "cpufreq: power-profiles-daemon is $state and will put back its own CPU profile -- mask it: sudo systemctl mask --now power-profiles-daemon.service" ;;
+  esac
 }
 apply_cpu_performance
 
@@ -225,8 +242,26 @@ if [ -z "$iface" ]; then
 fi
 log "tuning interface: $iface"
 
+# The rps_cpus bitmap for the first $1 cores, as the kernel writes one:
+# 32-bit hex groups joined by commas, highest first. One shift of a 64-bit
+# shell number went negative at 63 cores (internal #463).
+rps_mask() {
+  local left="$1" groups="" group
+  while [ "$left" -gt 0 ]; do
+    if [ "$left" -ge 32 ]; then
+      group=ffffffff
+      left=$((left - 32))
+    else
+      group="$(printf '%x' $(( (1 << left) - 1 )))"
+      left=0
+    fi
+    groups="$group${groups:+,$groups}"
+  done
+  echo "${groups:-0}"
+}
+
 cpu_count="$(nproc 2>/dev/null || echo 1)"
-mask="$(printf '%x' $(( (1 << cpu_count) - 1 )))"
+mask="$(rps_mask "$cpu_count")"
 
 # Global RFS flow-table size (item 7) -- a standard starting value per
 # upstream kernel docs, divided evenly across however many RX queues are

@@ -1,6 +1,7 @@
 // Command pp-nftables-manager is a small, CAP_NET_ADMIN-scoped daemon
 // that maintains the dedicated "optigate" nftables table and reconciles
-// its four named policy sets against the DesiredPolicy blob
+// its named policy sets (four exclusive classes plus the bump,
+// DNS-pinning and tunnel sets) against the DesiredPolicy blob
 // controller/policy_state.py (Python) computes and writes into the
 // shared SQLite database's interception_runtime table. EnsureBaseline
 // is safe to call against an already-populated table (idempotent, see
@@ -18,8 +19,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/coreos/go-systemd/v22/daemon"
-
+	"github.com/J1nx888/parental_proxy/phase3/gocommon/boxaddr"
+	"github.com/J1nx888/parental_proxy/phase3/gocommon/ports"
+	"github.com/J1nx888/parental_proxy/phase3/gocommon/systemd"
 	"github.com/J1nx888/parental_proxy/phase3/nftables-manager/internal/dbsource"
 	"github.com/J1nx888/parental_proxy/phase3/nftables-manager/internal/dnspin"
 	"github.com/J1nx888/parental_proxy/phase3/nftables-manager/internal/nft"
@@ -40,16 +42,16 @@ func main() {
 		"Create the baseline table/sets/chain and exit, without a reconciliation loop.",
 	)
 	dnsRedirectPort := flag.Int(
-		"dns-redirect-port", nft.DefaultDNSRedirectPort,
-		"Local port the baseline ruleset redirects DNS/DoT traffic to (AdGuard's own DNS listener, "+
-			"docker-compose.yml's ADGUARD_DNS_PORT). Configurable because a hardcoded 5353 can conflict "+
-			"with avahi-daemon (mDNS), a common default service on many Linux distributions -- keep this "+
-			"in sync with ADGUARD_DNS_PORT, whatever it's set to.",
+		"dns-redirect-port", ports.Resolver,
+		"Local port the baseline ruleset redirects DNS/DoT traffic to (Technitium's DNS listener, "+
+			"docker-compose.yml's DNS_PORT). Configurable because a hardcoded 5353 can conflict "+
+			"with avahi-daemon (mDNS), a common default service on many Linux distributions -- compose "+
+			"passes the same DNS_PORT the technitium service listens on.",
 	)
 	dashboardURL := flag.String(
 		"dashboard-url", "",
 		"This project's own DASHBOARD_URL setting (e.g. http://192.168.1.200:8787), reused here purely "+
-			"to learn the box's own LAN IP -- see nft.SelfIPFromDashboardURL, so bump_v4's Squid redirect "+
+			"to learn the box's own LAN IP -- see boxaddr.FromDashboardURL, so bump_v4's Squid redirect "+
 			"can exclude traffic addressed to the box itself. Left unset means no self-IP exception is "+
 			"installed -- not a fatal error, since not every install runs the interception profile at all.",
 	)
@@ -60,7 +62,7 @@ func main() {
 	)
 	flag.Parse()
 
-	mgr, err := nft.New(*dnsRedirectPort, nft.SelfIPFromDashboardURL(*dashboardURL))
+	mgr, err := nft.New(*dnsRedirectPort, selfIP(*dashboardURL))
 	if err != nil {
 		log.Fatalf("open nftables interface (needs CAP_NET_ADMIN): %v", err)
 	}
@@ -82,27 +84,26 @@ func main() {
 		log.Fatal("-db-path is required unless -bootstrap-only is set")
 	}
 
-	if ok, notifyErr := daemon.SdNotify(false, daemon.SdNotifyReady); notifyErr != nil {
-		log.Printf("sd_notify READY failed (non-fatal, likely not running under systemd): %v", notifyErr)
-	} else if !ok {
-		log.Print("sd_notify not supported here (not running under systemd) -- continuing without watchdog pings")
-	} else {
-		go watchdogLoop()
-	}
+	systemd.AnnounceReady()
 
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)
 
 	ticker := time.NewTicker(*pollInterval)
 	defer ticker.Stop()
-	nudger := nft.NewUnseenNudger()
 
 	// DNS-pinned connections (internal #134): the reader runs for the process's
 	// lifetime; whether anything is queued to it is the dashboard's mode,
 	// applied every cycle by applyPinning.
-	learner := &dnspin.Learner{QueueNum: nft.PinQueueNum, Pin: mgr.PinAddresses}
+	learner := dnspin.NewLearner(nft.PinQueueNum, mgr.PinAddresses)
 	go learner.Run(ctx)
-	var lastPinSnapshot time.Time
+
+	cycle := &reconciler{
+		mgr:     mgr,
+		dbPath:  *dbPath,
+		nudger:  nft.NewUnseenNudger(),
+		learner: learner,
+	}
 
 	for {
 		select {
@@ -123,54 +124,141 @@ func main() {
 			}
 			return
 		case <-ticker.C:
-			// First, so a table something else wiped is rebuilt before the
-			// set diff and SNAT below run against it (internal #48). A failure
-			// here surfaces through reconcileOnce's own error below.
-			if repaired, err := mgr.RepairBaseline(ctx); err != nil {
-				log.Printf("baseline repair failed (will retry next cycle): %v", err)
-			} else if repaired {
-				log.Print("baseline table/sets/chains/rules were missing or incomplete -- re-created them")
-			}
-			// Independent of the policy sets: a dashboard toggle flip is
-			// applied within one poll interval, and a failure here must
-			// not stop the policy reconcile below (or vice versa).
-			snatErr := reconcileSNAT(ctx, mgr, *dbPath)
-			if snatErr != nil {
-				log.Printf("snat reconcile failed (will retry next cycle): %v", snatErr)
-			}
-			nudgeUnseen(ctx, mgr, nudger)
-			applyPinning(ctx, mgr, *dbPath, learner, &lastPinSnapshot)
-			if err := reconcileOnce(ctx, mgr, *dbPath); err != nil {
-				// dbsource.ErrNoDesiredPolicy means the controller hasn't
-				// computed a policy yet (or the row/column has gone
-				// missing) -- NOT the same as a real, controller-computed
-				// empty policy. Reported as healthy ("running"), not
-				// fail_open: this process itself isn't broken, it's
-				// correctly holding whatever the kernel already has
-				// rather than wiping every set based on data that was
-				// never actually there.
-				if errors.Is(err, dbsource.ErrNoDesiredPolicy) {
-					log.Print("no desired policy yet from the DB (interception_runtime row/column missing) -- " +
-						"holding current kernel state, applying nothing this cycle")
-					writeCycleHealth(*dbPath, snatErr)
-					continue
-				}
-				log.Printf("reconcile cycle failed (will retry next cycle against fresh actual state): %v", err)
-				if werr := dbsource.WriteHealth(*dbPath, "fail_open", err); werr != nil {
-					log.Printf("also failed to write fail_open health: %v", werr)
-				}
-				continue
-			}
-			writeCycleHealth(*dbPath, snatErr)
+			cycle.run(ctx)
 		}
 	}
+}
+
+// reconciler runs the poll cycles, each on one fresh connection to the
+// shared database (dbsource.Store).
+type reconciler struct {
+	mgr             *nft.Manager
+	dbPath          string
+	nudger          *nft.UnseenNudger
+	learner         *dnspin.Learner
+	lastPinSnapshot time.Time
+	off             standDown
+}
+
+// run is one poll cycle.
+func (r *reconciler) run(ctx context.Context) {
+	store, err := dbsource.Open(r.dbPath)
+	if err != nil {
+		log.Printf("%v (will retry next cycle)", err)
+		return
+	}
+	defer store.Close()
+
+	// Read once: the off flag and the sets come from the same JSON.
+	desired, readErr := store.ReadPolicy()
+
+	// Before anything that rebuilds or fills the table: while
+	// interception is turned off from the dashboard (internal #142) this
+	// process removes the table and does nothing else. Turning it
+	// back on falls through to RepairBaseline, which rebuilds it. No
+	// policy yet means on.
+	offReadErr := readErr
+	if errors.Is(readErr, dbsource.ErrNoDesiredPolicy) {
+		offReadErr = nil
+	}
+	if standingDown, err := r.off.step(ctx, r.mgr.Teardown, desired.InterceptionOff, offReadErr); standingDown {
+		mode := "stopped"
+		if err != nil {
+			log.Printf("%v (will retry next cycle)", err)
+			mode = "fail_open"
+		}
+		if werr := store.WriteHealth(mode, err); werr != nil {
+			log.Printf("failed to write %s status: %v", mode, werr)
+		}
+		return
+	}
+
+	// First, so a table something else wiped is rebuilt before the
+	// set diff and SNAT below run against it (internal #48). A failure
+	// here surfaces through reconcileOnce's own error below.
+	if repaired, err := r.mgr.RepairBaseline(ctx); err != nil {
+		log.Printf("baseline repair failed (will retry next cycle): %v", err)
+	} else if repaired {
+		log.Print("baseline table/sets/chains/rules were missing or incomplete -- re-created them")
+	}
+
+	// Independent of the policy sets: a dashboard toggle flip is
+	// applied within one poll interval, and a failure here must
+	// not stop the policy reconcile below (or vice versa).
+	snatErr := reconcileSNAT(ctx, r.mgr, store)
+	if snatErr != nil {
+		log.Printf("snat reconcile failed (will retry next cycle): %v", snatErr)
+	}
+	nudgeUnseen(ctx, r.mgr, r.nudger)
+	applyPinning(ctx, r.mgr, store, r.learner, &r.lastPinSnapshot)
+
+	err = readErr
+	if err == nil {
+		err = reconcileOnce(ctx, r.mgr, desired.Sets)
+	}
+	if err != nil {
+		// dbsource.ErrNoDesiredPolicy means the controller hasn't
+		// computed a policy yet (or the row/column has gone
+		// missing) -- NOT the same as a real, controller-computed
+		// empty policy. Reported as healthy ("running"), not
+		// fail_open: this process itself isn't broken, it's
+		// correctly holding whatever the kernel already has
+		// rather than wiping every set based on data that was
+		// never actually there.
+		if errors.Is(err, dbsource.ErrNoDesiredPolicy) {
+			log.Print("no desired policy yet from the DB (interception_runtime row/column missing) -- " +
+				"holding current kernel state, applying nothing this cycle")
+			writeCycleHealth(store, snatErr)
+			return
+		}
+		log.Printf("reconcile cycle failed (will retry next cycle against fresh actual state): %v", err)
+		if werr := store.WriteHealth("fail_open", err); werr != nil {
+			log.Printf("also failed to write fail_open health: %v", werr)
+		}
+		return
+	}
+	writeCycleHealth(store, snatErr)
+}
+
+// standDown tracks whether this process removed its table because
+// interception was turned off from the dashboard (internal #142).
+type standDown struct {
+	removed bool
+}
+
+// step applies one cycle's reading of the off flag and reports whether
+// the cycle should stop there. While off, the table is removed once (the
+// same Teardown a SIGTERM runs, so devices still forwarded through the box
+// get no redirects) and nothing else runs. A flag that could not be read
+// keeps the current state: a read error never flips interception either
+// way. err is a failed Teardown, retried next cycle.
+func (s *standDown) step(ctx context.Context, teardown func(context.Context) error, off bool, readErr error) (bool, error) {
+	if readErr != nil {
+		log.Printf("reading whether interception is turned off failed, keeping the current state: %v", readErr)
+		off = s.removed
+	}
+	if !off {
+		if s.removed {
+			log.Print("interception turned back on from the dashboard: rebuilding the optigate table")
+			s.removed = false
+		}
+		return false, nil
+	}
+	if !s.removed {
+		if err := teardown(ctx); err != nil {
+			return true, fmt.Errorf("interception is turned off but removing the optigate table failed: %w", err)
+		}
+		s.removed = true
+		log.Print("interception turned off from the dashboard: removed the optigate table")
+	}
+	return true, nil
 }
 
 // writeCycleHealth reports the end of a cycle whose policy reconcile
 // succeeded (or was legitimately skipped): healthy unless the SNAT
 // reconcile failed, which is surfaced as fail_open so it's visible on the
 // Health page instead of only in the log.
-func writeCycleHealth(dbPath string, snatErr error) {
+func writeCycleHealth(store *dbsource.Store, snatErr error) {
 	// An SNAT-only failure no longer marks the whole component fail_open
 	// (internal #91): the Health page then said the policy sets weren't being
 	// kept in sync, which was false. The error is still recorded, with an
@@ -180,7 +268,7 @@ func writeCycleHealth(dbPath string, snatErr error) {
 	if snatErr != nil {
 		reason = fmt.Errorf("snat: %w", snatErr)
 	}
-	if werr := dbsource.WriteHealth(dbPath, "running", reason); werr != nil {
+	if werr := store.WriteHealth("running", reason); werr != nil {
 		log.Printf("failed to write running status: %v", werr)
 	}
 }
@@ -213,8 +301,8 @@ func logConflictsOnChange(conflicts []policy.Conflict) {
 // (*nft.Manager).ApplySNAT). The same local_network value also keeps the
 // unseen-sender detection's LAN set current (internal #131); a failure there is
 // logged, not returned, since it isn't an SNAT problem.
-func reconcileSNAT(ctx context.Context, mgr *nft.Manager, dbPath string) error {
-	s, err := dbsource.ReadSNATSettings(dbPath)
+func reconcileSNAT(ctx context.Context, mgr *nft.Manager, store *dbsource.Store) error {
+	s, err := store.ReadSNATSettings()
 	if err != nil {
 		return err
 	}
@@ -245,8 +333,8 @@ const pinSnapshotInterval = time.Minute
 // once a minute, copies what the check recorded to the database. Best
 // effort throughout: a failure here never affects the policy reconcile,
 // and an unreadable mode counts as "off" (nothing is checked).
-func applyPinning(ctx context.Context, mgr *nft.Manager, dbPath string, learner *dnspin.Learner, lastSnapshot *time.Time) {
-	mode, err := dbsource.ReadPinningMode(dbPath)
+func applyPinning(ctx context.Context, mgr *nft.Manager, store *dbsource.Store, learner *dnspin.Learner, lastSnapshot *time.Time) {
+	mode, err := store.ReadPinningMode()
 	if err != nil {
 		log.Printf("dns pinning: reading the mode failed, treating it as off: %v", err)
 	}
@@ -275,26 +363,22 @@ func applyPinning(ctx context.Context, mgr *nft.Manager, dbPath string, learner 
 			})
 		}
 	}
-	if err := dbsource.WritePinningReport(dbPath, rows, status); err != nil {
+	if err := store.WritePinningReport(rows, status); err != nil {
 		log.Printf("dns pinning: writing the report failed: %v", err)
 	}
 }
 
-// reconcileOnce is one full read-resolve-diff-apply cycle. Every step
-// re-reads its own fresh state (desired from the DB, actual from the
-// kernel) rather than trusting anything cached from a previous cycle
+// reconcileOnce is one full resolve-diff-apply cycle for this cycle's
+// desired policy. Every cycle reads its own fresh state (desired from the
+// DB, actual from the kernel) rather than trusting anything cached from a
+// previous cycle
 // -- if this process crashed or errored mid-cycle last time, the next
 // call to reconcileOnce recovers on its own with no special-cased
 // resume logic: knftables' Run() is atomic (all-or-nothing) so the
 // kernel itself can't be left half-updated, and this loop's own
 // read-fresh-every-time structure means a mid-cycle process failure
 // just gets corrected on the very next tick.
-func reconcileOnce(ctx context.Context, mgr *nft.Manager, dbPath string) error {
-	desired, err := dbsource.ReadDesiredPolicy(dbPath)
-	if err != nil {
-		return err
-	}
-
+func reconcileOnce(ctx context.Context, mgr *nft.Manager, desired policy.DesiredPolicy) error {
 	resolved, conflicts := policy.ResolveConflicts(desired)
 	logConflictsOnChange(conflicts)
 
@@ -326,14 +410,12 @@ func reconcileOnce(ctx context.Context, mgr *nft.Manager, dbPath string) error {
 	return nil
 }
 
-func watchdogLoop() {
-	interval, err := daemon.SdWatchdogEnabled(false)
-	if err != nil || interval == 0 {
-		return // WatchdogSec not set in the unit file -- nothing to do
+// selfIP is the box's own LAN address from DASHBOARD_URL, or "" when it
+// doesn't name one (no self-IP exception is installed then).
+func selfIP(dashboardURL string) string {
+	addr, ok := boxaddr.FromDashboardURL(dashboardURL)
+	if !ok {
+		return ""
 	}
-	ticker := time.NewTicker(interval / 3) // notify at ~3x the required rate, standard sd_notify practice
-	defer ticker.Stop()
-	for range ticker.C {
-		_, _ = daemon.SdNotify(false, daemon.SdNotifyWatchdog)
-	}
+	return addr.String()
 }

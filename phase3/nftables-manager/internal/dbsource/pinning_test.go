@@ -26,12 +26,12 @@ func setupPinningDB(t *testing.T, settings map[string]string) string {
 
 func TestReadPinningMode(t *testing.T) {
 	for value, want := range map[string]string{"report": "report", " report ": "report", "off": "off", "enforce": "off", "": "off"} {
-		got, err := ReadPinningMode(setupPinningDB(t, map[string]string{PinningModeSetting: value}))
+		got, err := openStore(t, setupPinningDB(t, map[string]string{PinningModeSetting: value})).ReadPinningMode()
 		if err != nil || got != want {
 			t.Errorf("%q: got %q, %v; want %q", value, got, err, want)
 		}
 	}
-	if got, err := ReadPinningMode(setupPinningDB(t, nil)); err != nil || got != "off" {
+	if got, err := openStore(t, setupPinningDB(t, nil)).ReadPinningMode(); err != nil || got != "off" {
 		t.Errorf("no setting: got %q, %v", got, err)
 	}
 }
@@ -68,14 +68,14 @@ func readUnpinned(t *testing.T, path string) (rows [][2]string, status PinningSt
 func TestWritePinningReport_ReplacesTheSnapshot(t *testing.T) {
 	path := setupPinningDB(t, nil)
 	first := []UnpinnedRow{{Device: "192.168.1.30", Destination: "1.1.1.1", Proto: "tcp", Port: 443, Attempts: 3}}
-	if err := WritePinningReport(path, first, PinningStatus{Mode: "report", LearnerAlive: true, Replies: 10}); err != nil {
+	if err := openStore(t, path).WritePinningReport(first, PinningStatus{Mode: "report", LearnerAlive: true, Replies: 10}); err != nil {
 		t.Fatalf("WritePinningReport: %v", err)
 	}
 	second := []UnpinnedRow{
 		{Device: "192.168.1.31", Destination: "8.8.8.8", Proto: "udp", Port: 443, Attempts: 9},
 		{Device: "192.168.1.30", Destination: "9.9.9.9", Proto: "tcp", Port: 80, Attempts: 1},
 	}
-	if err := WritePinningReport(path, second, PinningStatus{Mode: "report", LearnerAlive: true, Replies: 20}); err != nil {
+	if err := openStore(t, path).WritePinningReport(second, PinningStatus{Mode: "report", LearnerAlive: true, Replies: 20}); err != nil {
 		t.Fatalf("WritePinningReport: %v", err)
 	}
 	rows, status := readUnpinned(t, path)
@@ -90,10 +90,10 @@ func TestWritePinningReport_ReplacesTheSnapshot(t *testing.T) {
 func TestWritePinningReport_AFailedReadKeepsTheLastSnapshot(t *testing.T) {
 	path := setupPinningDB(t, nil)
 	rows := []UnpinnedRow{{Device: "192.168.1.30", Destination: "1.1.1.1", Proto: "tcp", Port: 443, Attempts: 3}}
-	if err := WritePinningReport(path, rows, PinningStatus{Mode: "report"}); err != nil {
+	if err := openStore(t, path).WritePinningReport(rows, PinningStatus{Mode: "report"}); err != nil {
 		t.Fatalf("WritePinningReport: %v", err)
 	}
-	if err := WritePinningReport(path, nil, PinningStatus{Mode: "report", SnapshotError: "nft failed"}); err != nil {
+	if err := openStore(t, path).WritePinningReport(nil, PinningStatus{Mode: "report", SnapshotError: "nft failed"}); err != nil {
 		t.Fatalf("WritePinningReport: %v", err)
 	}
 	got, status := readUnpinned(t, path)
@@ -105,10 +105,10 @@ func TestWritePinningReport_AFailedReadKeepsTheLastSnapshot(t *testing.T) {
 func TestWritePinningReport_AnEmptySnapshotClearsTheTable(t *testing.T) {
 	path := setupPinningDB(t, nil)
 	rows := []UnpinnedRow{{Device: "192.168.1.30", Destination: "1.1.1.1", Proto: "tcp", Port: 443, Attempts: 3}}
-	if err := WritePinningReport(path, rows, PinningStatus{}); err != nil {
+	if err := openStore(t, path).WritePinningReport(rows, PinningStatus{}); err != nil {
 		t.Fatalf("WritePinningReport: %v", err)
 	}
-	if err := WritePinningReport(path, []UnpinnedRow{}, PinningStatus{}); err != nil {
+	if err := openStore(t, path).WritePinningReport([]UnpinnedRow{}, PinningStatus{}); err != nil {
 		t.Fatalf("WritePinningReport: %v", err)
 	}
 	if got, _ := readUnpinned(t, path); len(got) != 0 {

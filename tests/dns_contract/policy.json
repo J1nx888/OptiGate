@@ -1,0 +1,594 @@
+{
+  "backup_resolver": [
+    "https://cloudflare-dns.com/dns-query (1.1.1.1)",
+    "https://cloudflare-dns.com/dns-query (1.0.0.1)",
+    "https://dns.google/dns-query (8.8.8.8)",
+    "https://dns.google/dns-query (8.8.4.4)"
+  ],
+  "block_page_ip": "192.168.1.200",
+  "categories": [
+    {
+      "answer": "block",
+      "block_page": true,
+      "clients": [
+        "192.168.1.10",
+        "192.168.1.20"
+      ],
+      "except": [
+        {
+          "clients": [
+            "192.168.1.10",
+            "192.168.1.20"
+          ],
+          "key": "app-measurement.com"
+        }
+      ],
+      "id": 1,
+      "name": "Social",
+      "regex": [
+        "(?i)(?:^|\\.)(?:[a-z0-9_-]*mqtt[a-z0-9_-]*\\.facebook\\.com)$"
+      ],
+      "version": 5000000001,
+      "yields_to_bypass": false
+    },
+    {
+      "answer": "block",
+      "block_page": false,
+      "clients": null,
+      "except": [],
+      "id": 2,
+      "name": "Big",
+      "regex": [],
+      "version": 5000000002,
+      "yields_to_bypass": true
+    },
+    {
+      "answer": "nxdomain",
+      "block_page": false,
+      "clients": null,
+      "except": [],
+      "id": 3,
+      "name": "Relay",
+      "regex": [],
+      "version": 5000000003,
+      "yields_to_bypass": false
+    }
+  ],
+  "client_refs": {
+    "device:1": [
+      "192.168.1.10"
+    ],
+    "device:2": [
+      "192.168.1.20"
+    ],
+    "device:3": [
+      "192.168.1.30"
+    ],
+    "device:4": [
+      "192.168.1.40"
+    ],
+    "device:5": [
+      "192.168.1.50"
+    ],
+    "group:1": [
+      "192.168.1.40"
+    ],
+    "person:1": [
+      "192.168.1.10",
+      "192.168.1.20"
+    ],
+    "person:2": [
+      "192.168.1.30"
+    ],
+    "person:3": [
+      "192.168.1.50"
+    ]
+  },
+  "devices": [
+    "192.168.1.10",
+    "192.168.1.20",
+    "192.168.1.30",
+    "192.168.1.40",
+    "192.168.1.50"
+  ],
+  "filter_lists": [
+    {
+      "id": 1,
+      "name": "Household ads",
+      "own": true,
+      "version": 6000000002
+    },
+    {
+      "id": 2,
+      "name": "Shared list",
+      "own": false,
+      "version": 6000000003
+    }
+  ],
+  "generated_at": "2026-10-07T12:00:00Z",
+  "local_names": [
+    {
+      "a": "192.168.1.200",
+      "name": "optigate.home"
+    },
+    {
+      "cname": "nas.home",
+      "name": "*.lab.home"
+    },
+    {
+      "a": "192.168.1.70",
+      "name": "files.example.com"
+    },
+    {
+      "a": "192.168.1.60",
+      "name": "nas.home"
+    },
+    {
+      "a": "192.168.1.50",
+      "name": "printer.home"
+    }
+  ],
+  "protections": {
+    "aaaa_filter": true,
+    "rebinding": true,
+    "rebinding_allowed": []
+  },
+  "rewrite_scope": "own",
+  "rules": [
+    {
+      "action": "deny",
+      "block_page": true,
+      "clients": [
+        "192.168.1.50"
+      ],
+      "match": {
+        "regex": "(?i)^.*$"
+      },
+      "report": null
+    },
+    {
+      "action": "deny",
+      "block_page": true,
+      "clients": [
+        "192.168.1.10",
+        "192.168.1.30",
+        "192.168.1.40",
+        "192.168.1.50"
+      ],
+      "match": {
+        "suffix": "crunchyroll.com"
+      },
+      "report": "dns_hard_deny"
+    },
+    {
+      "action": "deny",
+      "block_page": true,
+      "clients": [
+        "192.168.1.30",
+        "192.168.1.40",
+        "192.168.1.50"
+      ],
+      "match": {
+        "suffix": "example.com"
+      },
+      "report": "dns_hard_deny"
+    },
+    {
+      "action": "deny",
+      "block_page": true,
+      "clients": [
+        "192.168.1.20"
+      ],
+      "match": {
+        "exact": [
+          "m.youtube.com",
+          "music.youtube.com",
+          "www.youtube.com",
+          "www.youtubeeducation.com",
+          "youtube.com",
+          "youtube.googleapis.com"
+        ]
+      },
+      "report": null
+    },
+    {
+      "action": "deny",
+      "block_page": true,
+      "clients": [
+        "192.168.1.10"
+      ],
+      "match": {
+        "exact": [
+          "m.youtube.com",
+          "music.youtube.com",
+          "www.youtube-nocookie.com",
+          "www.youtube.com",
+          "www.youtubeeducation.com",
+          "youtube.com",
+          "youtube.googleapis.com"
+        ]
+      },
+      "report": null
+    },
+    {
+      "action": "bypass",
+      "clients": [
+        "192.168.1.20"
+      ],
+      "match": {
+        "exact": [
+          "www.youtube-nocookie.com"
+        ]
+      },
+      "qtypes": [
+        "A",
+        "AAAA"
+      ]
+    },
+    {
+      "action": "nxdomain",
+      "clients": null,
+      "match": {
+        "exact": [
+          "use-application-dns.net"
+        ]
+      }
+    },
+    {
+      "action": "deny",
+      "block_page": false,
+      "clients": null,
+      "match": {
+        "suffix": "cloudflare-dns.com"
+      },
+      "report": null
+    },
+    {
+      "action": "deny",
+      "block_page": false,
+      "clients": null,
+      "match": {
+        "suffix": "mozilla.cloudflare-dns.com"
+      },
+      "report": null
+    },
+    {
+      "action": "deny",
+      "block_page": false,
+      "clients": null,
+      "match": {
+        "suffix": "dns.google"
+      },
+      "report": null
+    },
+    {
+      "action": "deny",
+      "block_page": false,
+      "clients": null,
+      "match": {
+        "suffix": "dns.quad9.net"
+      },
+      "report": null
+    },
+    {
+      "action": "deny",
+      "block_page": false,
+      "clients": null,
+      "match": {
+        "suffix": "doh.opendns.com"
+      },
+      "report": null
+    },
+    {
+      "action": "deny",
+      "block_page": false,
+      "clients": null,
+      "match": {
+        "suffix": "dns.nextdns.io"
+      },
+      "report": null
+    },
+    {
+      "action": "deny",
+      "block_page": false,
+      "clients": null,
+      "match": {
+        "suffix": "doh.cleanbrowsing.org"
+      },
+      "report": null
+    },
+    {
+      "action": "strip_https",
+      "clients": [
+        "192.168.1.20"
+      ],
+      "match": {
+        "regex": "(?i)^.*$"
+      }
+    },
+    {
+      "action": "bypass",
+      "clients": null,
+      "match": {
+        "suffix": "ads.example.net"
+      },
+      "qtypes": null
+    },
+    {
+      "action": "bypass",
+      "clients": [
+        "192.168.1.30"
+      ],
+      "match": {
+        "regex": "(?i)(?:^|\\.)(?:[a-z0-9_-]*\\.cdn\\.example\\.org)$"
+      },
+      "qtypes": null
+    },
+    {
+      "action": "bypass",
+      "clients": [
+        "192.168.1.10",
+        "192.168.1.20"
+      ],
+      "match": {
+        "suffix": "app-measurement.com"
+      },
+      "qtypes": null
+    },
+    {
+      "action": "bypass",
+      "clients": [
+        "192.168.1.10",
+        "192.168.1.20"
+      ],
+      "match": {
+        "suffix": "ok.bigsite.example"
+      },
+      "qtypes": null
+    },
+    {
+      "action": "bypass",
+      "clients": [
+        "192.168.1.10",
+        "192.168.1.20"
+      ],
+      "match": {
+        "suffix": "cdn.ads.example"
+      },
+      "qtypes": null
+    }
+  ],
+  "safesearch": {
+    "default": false,
+    "off": [],
+    "on": [
+      "192.168.1.10",
+      "192.168.1.20"
+    ],
+    "rewrites": [
+      {
+        "cname": "forcesafesearch.google.com",
+        "engine": "google",
+        "hosts": [
+          "www.google.ad",
+          "www.google.ae",
+          "www.google.al",
+          "www.google.am",
+          "www.google.as",
+          "www.google.at",
+          "www.google.az",
+          "www.google.ba",
+          "www.google.be",
+          "www.google.bf",
+          "www.google.bg",
+          "www.google.bi",
+          "www.google.bj",
+          "www.google.bs",
+          "www.google.bt",
+          "www.google.by",
+          "www.google.ca",
+          "www.google.cat",
+          "www.google.cd",
+          "www.google.cf",
+          "www.google.cg",
+          "www.google.ch",
+          "www.google.ci",
+          "www.google.cl",
+          "www.google.cm",
+          "www.google.cn",
+          "www.google.co.ao",
+          "www.google.co.bw",
+          "www.google.co.ck",
+          "www.google.co.cr",
+          "www.google.co.id",
+          "www.google.co.il",
+          "www.google.co.in",
+          "www.google.co.jp",
+          "www.google.co.ke",
+          "www.google.co.kr",
+          "www.google.co.ls",
+          "www.google.co.ma",
+          "www.google.co.mz",
+          "www.google.co.nz",
+          "www.google.co.th",
+          "www.google.co.tz",
+          "www.google.co.ug",
+          "www.google.co.uk",
+          "www.google.co.uz",
+          "www.google.co.ve",
+          "www.google.co.vi",
+          "www.google.co.za",
+          "www.google.co.zm",
+          "www.google.co.zw",
+          "www.google.com",
+          "www.google.com.af",
+          "www.google.com.ag",
+          "www.google.com.ar",
+          "www.google.com.au",
+          "www.google.com.bd",
+          "www.google.com.bh",
+          "www.google.com.bn",
+          "www.google.com.bo",
+          "www.google.com.br",
+          "www.google.com.bz",
+          "www.google.com.co",
+          "www.google.com.cu",
+          "www.google.com.cy",
+          "www.google.com.do",
+          "www.google.com.ec",
+          "www.google.com.eg",
+          "www.google.com.et",
+          "www.google.com.fj",
+          "www.google.com.gh",
+          "www.google.com.gi",
+          "www.google.com.gt",
+          "www.google.com.hk",
+          "www.google.com.jm",
+          "www.google.com.kh",
+          "www.google.com.kw",
+          "www.google.com.lb",
+          "www.google.com.ly",
+          "www.google.com.mm",
+          "www.google.com.mt",
+          "www.google.com.mx",
+          "www.google.com.my",
+          "www.google.com.na",
+          "www.google.com.ng",
+          "www.google.com.ni",
+          "www.google.com.np",
+          "www.google.com.om",
+          "www.google.com.pa",
+          "www.google.com.pe",
+          "www.google.com.pg",
+          "www.google.com.ph",
+          "www.google.com.pk",
+          "www.google.com.pr",
+          "www.google.com.py",
+          "www.google.com.qa",
+          "www.google.com.sa",
+          "www.google.com.sb",
+          "www.google.com.sg",
+          "www.google.com.sl",
+          "www.google.com.sv",
+          "www.google.com.tj",
+          "www.google.com.tr",
+          "www.google.com.tw",
+          "www.google.com.ua",
+          "www.google.com.uy",
+          "www.google.com.vc",
+          "www.google.com.vn",
+          "www.google.cv",
+          "www.google.cz",
+          "www.google.de",
+          "www.google.dj",
+          "www.google.dk",
+          "www.google.dm",
+          "www.google.dz",
+          "www.google.ee",
+          "www.google.es",
+          "www.google.fi",
+          "www.google.fm",
+          "www.google.fr",
+          "www.google.ga",
+          "www.google.ge",
+          "www.google.gg",
+          "www.google.gl",
+          "www.google.gm",
+          "www.google.gr",
+          "www.google.gy",
+          "www.google.hn",
+          "www.google.hr",
+          "www.google.ht",
+          "www.google.hu",
+          "www.google.ie",
+          "www.google.im",
+          "www.google.iq",
+          "www.google.is",
+          "www.google.it",
+          "www.google.je",
+          "www.google.jo",
+          "www.google.kg",
+          "www.google.ki",
+          "www.google.kz",
+          "www.google.la",
+          "www.google.li",
+          "www.google.lk",
+          "www.google.lt",
+          "www.google.lu",
+          "www.google.lv",
+          "www.google.md",
+          "www.google.me",
+          "www.google.mg",
+          "www.google.mk",
+          "www.google.ml",
+          "www.google.mn",
+          "www.google.mu",
+          "www.google.mv",
+          "www.google.mw",
+          "www.google.ne",
+          "www.google.nl",
+          "www.google.no",
+          "www.google.nr",
+          "www.google.nu",
+          "www.google.pl",
+          "www.google.pn",
+          "www.google.ps",
+          "www.google.pt",
+          "www.google.ro",
+          "www.google.rs",
+          "www.google.ru",
+          "www.google.rw",
+          "www.google.sc",
+          "www.google.se",
+          "www.google.sh",
+          "www.google.si",
+          "www.google.sk",
+          "www.google.sm",
+          "www.google.sn",
+          "www.google.so",
+          "www.google.sr",
+          "www.google.st",
+          "www.google.td",
+          "www.google.tg",
+          "www.google.tl",
+          "www.google.tm",
+          "www.google.tn",
+          "www.google.to",
+          "www.google.tt",
+          "www.google.vu",
+          "www.google.ws"
+        ]
+      },
+      {
+        "cname": "restrictmoderate.youtube.com",
+        "engine": "youtube",
+        "hosts": [
+          "m.youtube.com",
+          "www.youtube-nocookie.com",
+          "www.youtube.com",
+          "youtube.googleapis.com",
+          "youtubei.googleapis.com"
+        ]
+      },
+      {
+        "cname": "strict.bing.com",
+        "engine": "bing",
+        "hosts": [
+          "edgeservices.bing.com",
+          "www.bing.com"
+        ]
+      },
+      {
+        "cname": "safe.duckduckgo.com",
+        "engine": "duckduckgo",
+        "hosts": [
+          "duckduckgo.com",
+          "start.duckduckgo.com",
+          "www.duckduckgo.com"
+        ]
+      }
+    ]
+  },
+  "schema": 1,
+  "version": "a6e58f553031ddf2351a78a72c3556c38a7176f77e1232b18e3cc7cd21656b02"
+}

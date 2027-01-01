@@ -9,8 +9,7 @@ import { AppLink } from '@/components/AppLink';
 import { Hint } from '@/components/SectionCard';
 import { useActionMutation } from '@/hooks/useActionMutation';
 
-/** The write-only API key field, with the link to the instructions page.
- *  Used on the setup card and in the settings card. */
+/** The write-only Google key field, with the link to the instructions page. */
 export function KeyForm({ keySet }: { keySet: boolean }) {
   const { t } = useTranslation('integrations');
   const [key, setKey] = useState('');

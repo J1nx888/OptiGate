@@ -20,6 +20,14 @@ GATEWAY = Target(ip="192.168.1.1", mac="aa:bb:cc:dd:ee:00")
 T0 = datetime(2026, 9, 27, 12, 0, 0, tzinfo=timezone.utc)
 
 
+class SilentProbe:
+    def confirmed_now(self, ip, mac):
+        return False
+
+    def answers_echo(self, ip):
+        return False
+
+
 def _iso(dt):
     return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -63,24 +71,24 @@ def test_an_ordinary_devices_move_is_applied_immediately(conn):
     assert conn.execute("SELECT COUNT(*) FROM binding_move_checks").fetchone()[0] == 0
 
 
-def test_verifier_waits_then_nudges_the_old_address(conn):
+def test_verifier_waits_then_nudges_both_addresses(conn):
     _privileged_device(conn)
     _bind(conn, MAC, NEW_IP, T0)
     nudged = []
 
-    move_verifier.check_once(conn, now=T0 + timedelta(seconds=30), nudge=nudged.append)
+    move_verifier.check_once(conn, now=T0 + timedelta(seconds=30), nudge=nudged.append, probe=SilentProbe())
     assert nudged == []  # the old entry may still look REACHABLE this soon
-    move_verifier.check_once(conn, now=T0 + timedelta(seconds=61), nudge=nudged.append)
-    assert nudged == [OLD_IP]
+    move_verifier.check_once(conn, now=T0 + timedelta(seconds=61), nudge=nudged.append, probe=SilentProbe())
+    assert nudged == [OLD_IP, NEW_IP]
 
 
 def test_old_address_answering_after_the_nudge_quarantines_the_new_one(conn):
     _privileged_device(conn)
     _bind(conn, MAC, NEW_IP, T0)
-    move_verifier.check_once(conn, now=T0 + timedelta(seconds=61), nudge=lambda ip: None)
+    move_verifier.check_once(conn, now=T0 + timedelta(seconds=61), nudge=lambda ip: None, probe=SilentProbe())
     _bind(conn, MAC, OLD_IP, T0 + timedelta(seconds=63))  # the real device answers
 
-    move_verifier.check_once(conn, now=T0 + timedelta(seconds=75), nudge=lambda ip: None)
+    move_verifier.check_once(conn, now=T0 + timedelta(seconds=75), nudge=lambda ip: None, probe=SilentProbe())
 
     assert _active_ips(conn) == [OLD_IP]
     q = conn.execute("SELECT * FROM spoof_quarantine").fetchone()
@@ -94,14 +102,31 @@ def test_old_address_answering_after_the_nudge_quarantines_the_new_one(conn):
     assert Target(ip=NEW_IP, mac=MAC) in targets
 
 
+def test_an_old_address_confirmed_when_nudged_counts_though_the_entry_expires_before_the_answer(conn):
+    """The nudge sends no ARP for a REACHABLE entry, and nothing else confirms it in time. The copy
+    used to pass as a genuine move."""
+    class ConfirmedProbe(SilentProbe):
+        def confirmed_now(self, ip, mac):
+            return ip == OLD_IP
+
+    _privileged_device(conn)
+    _bind(conn, MAC, NEW_IP, T0)
+    move_verifier.check_once(conn, now=T0 + timedelta(seconds=61), nudge=lambda ip: None, probe=ConfirmedProbe())
+
+    move_verifier.check_once(conn, now=T0 + timedelta(seconds=75), nudge=lambda ip: None, probe=SilentProbe())
+
+    assert _active_ips(conn) == [OLD_IP]
+    assert conn.execute("SELECT ipv4_address FROM spoof_quarantine").fetchone()[0] == NEW_IP
+
+
 def test_an_old_address_that_stays_silent_means_a_genuine_move(conn):
     _privileged_device(conn)
     _bind(conn, MAC, NEW_IP, T0)
-    move_verifier.check_once(conn, now=T0 + timedelta(seconds=61), nudge=lambda ip: None)
+    move_verifier.check_once(conn, now=T0 + timedelta(seconds=61), nudge=lambda ip: None, probe=SilentProbe())
     # A STALE (unconfirmed) sighting of the old entry doesn't count as live.
     _bind(conn, MAC, OLD_IP, T0 + timedelta(seconds=63), confirmed=False)
 
-    move_verifier.check_once(conn, now=T0 + timedelta(seconds=75), nudge=lambda ip: None)
+    move_verifier.check_once(conn, now=T0 + timedelta(seconds=75), nudge=lambda ip: None, probe=SilentProbe())
 
     assert _active_ips(conn) == [NEW_IP]
     assert conn.execute("SELECT COUNT(*) FROM spoof_quarantine").fetchone()[0] == 0

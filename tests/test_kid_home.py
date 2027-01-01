@@ -3,6 +3,7 @@ what one device may know about itself. The Kids Dashboard's Home screen
 and the Troubleshooting Page both read it."""
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -11,12 +12,13 @@ import db
 import identity
 import schedule_eval
 from kids_front import KidsFront
-from services import kid_home
+from services import dns_explain, kid_home
 from services import report
 from services.kid_home import (
     KidDevice, KidHome, KidRequests, KidsDashboardLink, NowAndNext, ServiceTiles, SiteAddress, SiteCheck,
 )
 from services.result import ServiceError
+from test_integration_registry import _with_example_site
 
 MAC = "aa:bb:cc:dd:ee:20"
 IP = "127.0.0.1"
@@ -149,6 +151,7 @@ def test_an_active_schedule_says_what_it_blocks_when_it_ends_and_what_follows(co
 
     assert _rules(conn) == {
         "now": {"kind": "schedules", "schedules": [{"name": "School", "blocks": ["Games", "Video"]}]},
+        "holiday": None,
         "shifted": False,
         # 3:00 PM in New York.
         "until": "2026-10-09T19:00:00Z",
@@ -170,7 +173,8 @@ def test_nothing_active_names_the_next_schedule_to_start(conn):
 def test_no_schedules_at_all_means_nothing_changes(conn):
     _device(conn, user_id=_person(conn))
 
-    assert _rules(conn) == {"now": {"kind": "none", "schedules": []}, "shifted": False, "until": None, "next": None}
+    assert _rules(conn) == {"now": {"kind": "none", "schedules": []}, "holiday": None, "shifted": False,
+                            "until": None, "next": None}
 
 
 def test_a_schedule_that_ends_with_nothing_after_it(conn):
@@ -264,11 +268,39 @@ def test_a_schedule_for_everyone_applies(conn):
     assert _rules(conn)["now"]["schedules"] == [{"name": "House rules", "blocks": []}]
 
 
+def test_on_a_holiday_the_device_names_it_and_its_weekend_hours_apply(conn):
+    """internal #276: a Snow Day (as Sunday) on a Friday turns School off, and
+    the Kids Dashboard is told which holiday it is."""
+    user_id = _person(conn)
+    _device(conn, user_id=user_id)
+    _schedule(conn, "School", [(WEEKDAYS, "08:00", "15:00")], user_id=user_id, blocks=("Games",))
+    holiday_id = conn.execute(
+        "INSERT INTO holidays (name, day_type, is_global, created_at) VALUES ('Snow Day', 'sun', 1, ?)",
+        (db.now_iso(),),
+    ).lastrowid
+    conn.execute(
+        "INSERT INTO holiday_dates (holiday_id, start_date, end_date, yearly, created_at) "
+        "VALUES (?, '2026-10-09', '2026-10-09', 0, ?)", (holiday_id, db.now_iso()),
+    )
+    conn.commit()
+    rules = _rules(conn)
+
+    assert rules["holiday"] == {"id": holiday_id, "name": "Snow Day", "day_type": "sun"}
+    assert rules["now"] == {"kind": "none", "schedules": []}
+
+
+def test_no_holiday_today_is_none(conn):
+    _device(conn, user_id=_person(conn))
+
+    assert _rules(conn)["holiday"] is None
+
+
 def test_a_paused_device_has_no_end_time_and_an_ignored_one_no_schedule(conn):
     user_id = _person(conn)
     device_id = _device(conn, user_id=user_id, quarantined_at="2026-10-09T10:00:00Z")
     _schedule(conn, "School", [(WEEKDAYS, "08:00", "15:00")], user_id=user_id)
-    assert _rules(conn) == {"now": {"kind": "paused", "schedules": []}, "shifted": False, "until": None, "next": None}
+    assert _rules(conn) == {"now": {"kind": "paused", "schedules": []}, "holiday": None, "shifted": False,
+                            "until": None, "next": None}
 
     conn.execute("UPDATE devices SET quarantined_at = NULL, ignored = 1 WHERE id = ?", (device_id,))
     assert _rules(conn)["now"] == {"kind": "not_filtered", "schedules": []}
@@ -309,6 +341,13 @@ def test_only_services_switched_on_for_this_person_get_a_tile(conn):
 
     conn.execute("UPDATE users SET youtube_stage = NULL")
     assert _tiles(conn) == [], "switched off for this person"
+
+
+def test_a_watch_page_tile_opens_its_own_tab():
+    # YouTube's is the page's first tab; any other opens its own (WatchApp
+    # reads the fragment).
+    assert ServiceTiles.watch_url("youtube") == "/watch"
+    assert ServiceTiles.watch_url("exampletv") == "/watch#exampletv"
 
 
 def test_a_service_on_for_someone_else_gives_no_tile(conn):
@@ -537,6 +576,23 @@ def test_youtube_points_to_the_watch_page_only_for_a_person_it_is_switched_on_fo
     assert _checked(conn, "notyoutube.com")["verdict"] == "allowed"
 
 
+def test_a_sites_denied_host_is_blocked_only_for_a_person_it_is_switched_on_for(conn, monkeypatch):
+    entry = _with_example_site(monkeypatch)
+    user_id = _person(conn)
+    _device(conn, user_id=user_id)
+    db.set_setting(conn, entry.enabled_setting, "1")
+    assert _checked(conn, "chat.example.net")["verdict"] == "allowed"
+
+    conn.execute("INSERT INTO integration_people (integration, user_id) VALUES (?, ?)", (entry.key, user_id))
+    conn.commit()
+    answer = _checked(conn, "https://chat.example.net/room")
+    assert (answer["verdict"], answer["cause"]["kind"]) == ("blocked", "safety_filter")
+    assert _checked(conn, "sub.chat.example.net")["verdict"] == "allowed"
+
+    db.set_setting(conn, entry.enabled_setting, "0")
+    assert _checked(conn, "chat.example.net")["verdict"] == "allowed"
+
+
 def test_a_block_on_youtube_itself_wins_over_the_watch_page_pointer(conn):
     user_id = _person(conn)
     _device(conn, user_id=user_id)
@@ -581,45 +637,39 @@ def test_the_answer_never_names_who_else_a_site_is_for_or_what_else_a_category_h
     assert "Sam" not in text and "secretlist" not in text
 
 
-# ---- AdGuard's own lists (internal #208) ----
+# ---- the household's lists, as the DNS App explains them (internal #208) ----
 
-ADULT_URL = "https://lists.example/adult.txt"
+ADULT_LIST = 77
+SAFETY_LIST = 1
 
 
 class FakeLists:
-    """AdGuard as the site check sees it: `blocked` maps a host to the
-    id of the list that blocks it (77 is the Adult category's list)."""
+    """The DNS App's explain query as the site check sees it: `blocked` maps a host to what blocks it,
+    ADULT_LIST (the Adult category) or SAFETY_LIST (a filter list)."""
 
     def __init__(self, conn, monkeypatch, blocked=None, down=False):
         self.blocked = blocked or {}
         self.down = down
         self.asked = []
-        db.set_setting(conn, "adguard_url", "http://127.0.0.1:3000")
-        kid_home.filter_lists.stored_secrets.set_secret(conn, "adguard_password", "not-a-real-password")
-        conn.execute(
+        self._adult = conn.execute(
             "INSERT INTO categories (name, subscription_url, created_at) VALUES ('Adult', ?, ?)",
-            (ADULT_URL, db.now_iso()),
-        )
+            ("https://lists.example/adult.txt", db.now_iso()),
+        ).lastrowid
         conn.commit()
-        client = kid_home.filter_lists.adguard_client
-        monkeypatch.setattr(client, "check_host", self._check_host)
-        monkeypatch.setattr(client, "get_filters_status", lambda *args, **kwargs: [
-            {"id": 1, "name": "AdGuard DNS filter", "url": "https://lists.example/adguard.txt"},
-            {"id": 77, "name": "Adult", "url": ADULT_URL},
-        ])
+        monkeypatch.setattr(dns_explain.ExplainLookup, "from_env", lambda timeout=None: self)
 
-    def _check_host(self, url, username, password, name, client=None, timeout=None):
-        self.asked.append((name, client))
+    def ask(self, request, client):
+        self.asked.append((request.name, client.address))
 
         if self.down:
-            raise kid_home.filter_lists.adguard_client.AdGuardError("could not reach AdGuard")
+            raise OSError("the DNS server didn't answer")
 
-        if name not in self.blocked:
-            return {"reason": "NotFilteredNotFound", "rules": [], "filter_id": 0}
-
-        filter_id = self.blocked[name]
-
-        return {"reason": "FilteredBlackList", "rules": [{"text": "||x^", "filter_list_id": filter_id}]}
+        head = [b"v=1", b"policy=none", b"name=" + request.name.encode(), b"qtype=A", b"client=127.0.0.1"]
+        if self.blocked.get(request.name) == ADULT_LIST:
+            return head + [b"kind=block", b"step=5", b"reason=dns_category_deny", b"category=%d" % self._adult]
+        if self.blocked.get(request.name) == SAFETY_LIST:
+            return head + [b"kind=block", b"step=11", b"reason=dns_native_filter_deny", b"list=1"]
+        return head + [b"kind=allow", b"step=13"]
 
 
 def _checked_with_lists(conn, site):
@@ -630,11 +680,11 @@ def _checked_with_lists(conn, site):
 
 def test_a_site_only_a_safety_filter_blocks_is_blocked_and_cannot_be_asked_for(conn, monkeypatch):
     _device(conn, user_id=_person(conn))
-    adguard = FakeLists(conn, monkeypatch, {"ads.example": 1})
+    app = FakeLists(conn, monkeypatch, {"ads.example": SAFETY_LIST})
     answer = _checked_with_lists(conn, "ads.example")
 
     assert (answer["verdict"], answer["cause"]["kind"], answer["lists_checked"]) == ("blocked", "safety_filter", True)
-    assert adguard.asked == [("ads.example", IP)]
+    assert app.asked == [("ads.example", IP)]
     assert _kid_requests(conn).ask_state(answer) is None
 
     with pytest.raises(ServiceError) as refused:
@@ -646,7 +696,7 @@ def test_a_site_only_a_safety_filter_blocks_is_blocked_and_cannot_be_asked_for(c
 def test_a_site_in_a_category_list_names_the_category_and_can_be_asked_for(conn, monkeypatch):
     user_id = _person(conn)
     device_id = _device(conn, user_id=user_id)
-    FakeLists(conn, monkeypatch, {"adult.example": 77})
+    FakeLists(conn, monkeypatch, {"adult.example": ADULT_LIST})
     answer = _checked_with_lists(conn, "adult.example")
 
     assert answer["verdict"] == "blocked"
@@ -662,14 +712,14 @@ def test_a_site_in_a_category_list_names_the_category_and_can_be_asked_for(conn,
 
 def test_a_site_nothing_blocks_is_allowed_after_the_lists_were_asked(conn, monkeypatch):
     _device(conn, user_id=_person(conn))
-    adguard = FakeLists(conn, monkeypatch)
+    app = FakeLists(conn, monkeypatch)
     answer = _checked_with_lists(conn, "fine.example")
 
     assert (answer["verdict"], answer["cause"], answer["lists_checked"]) == ("allowed", None, True)
-    assert adguard.asked == [("fine.example", IP)]
+    assert app.asked == [("fine.example", IP)]
 
 
-def test_when_adguard_does_not_answer_the_check_says_it_could_not_check(conn, monkeypatch):
+def test_when_the_dns_app_does_not_answer_the_check_says_it_could_not_check(conn, monkeypatch):
     _device(conn, user_id=_person(conn))
     FakeLists(conn, monkeypatch, down=True)
     answer = _checked_with_lists(conn, "fine.example")
@@ -681,20 +731,20 @@ def test_when_adguard_does_not_answer_the_check_says_it_could_not_check(conn, mo
         _kid_requests(conn).ask_for_site("fine.example")
 
 
-def test_the_households_own_rules_answer_without_asking_adguard(conn, monkeypatch):
+def test_the_households_own_rules_answer_without_asking_the_dns_app(conn, monkeypatch):
     user_id = _person(conn)
     _device(conn, user_id=user_id)
     _category(conn, "Games", r"games\.example", user_id=user_id)
-    adguard = FakeLists(conn, monkeypatch, down=True)
+    app = FakeLists(conn, monkeypatch, down=True)
     answer = _checked_with_lists(conn, "games.example")
 
     assert (answer["verdict"], answer["cause"]["name"]) == ("blocked", "Games")
-    assert adguard.asked == []
+    assert app.asked == []
 
 
-def test_a_device_that_is_not_filtered_or_is_paused_is_not_put_to_adguard(conn, monkeypatch):
+def test_a_device_that_is_not_filtered_or_is_paused_is_not_put_to_the_dns_app(conn, monkeypatch):
     device_id = _device(conn, user_id=_person(conn), ignored=1)
-    adguard = FakeLists(conn, monkeypatch, {"ads.example": 1})
+    app = FakeLists(conn, monkeypatch, {"ads.example": SAFETY_LIST})
 
     assert _checked_with_lists(conn, "ads.example")["verdict"] == "not_filtered"
 
@@ -702,13 +752,61 @@ def test_a_device_that_is_not_filtered_or_is_paused_is_not_put_to_adguard(conn, 
     conn.commit()
 
     assert _checked_with_lists(conn, "ads.example")["cause"]["kind"] == "paused"
-    assert adguard.asked == []
+    assert app.asked == []
 
 
-def test_recently_blocked_keeps_a_category_lists_block_while_adguard_still_blocks_it(conn, monkeypatch):
+def test_the_answer_a_child_is_sent_is_exactly_this_text(conn, monkeypatch):
+    """The admin's own check reads more from the same decision
+    (services/site_check.py); none of it may reach a child."""
+    entry = _with_example_site(monkeypatch)
     user_id = _person(conn)
     device_id = _device(conn, user_id=user_id)
-    FakeLists(conn, monkeypatch, {"adult.example": 77})
+    FakeLists(conn, monkeypatch, {"adult.example": ADULT_LIST, "ads.example": SAFETY_LIST})
+    _youtube_on(conn, user_id)
+    db.set_setting(conn, entry.enabled_setting, "1")
+    conn.execute("INSERT INTO integration_people (integration, user_id) VALUES (?, ?)", (entry.key, user_id))
+    _category(conn, "Games", r"games\.example", user_id=user_id)
+    school = _schedule(conn, "School", [(WEEKDAYS, "08:00", "15:00")], user_id=user_id)
+    _gate(conn, school, _category(conn, "Video", r"video\.example"))
+    conn.execute(
+        "INSERT INTO domains (pattern, mode, created_at) VALUES ('private\\.example', 'splice', ?)", (db.now_iso(),),
+    )
+    conn.commit()
+
+    def sent(site):
+        return json.dumps(_checked_with_lists(conn, site)).partition('"lists_checked": true, ')[2]
+
+    assert sent("fine.example") == '"verdict": "allowed", "cause": null, "until": null}'
+    assert sent("games.example") == (
+        '"verdict": "blocked", "cause": {"kind": "category", "name": "Games", "category": "Games"}, "until": null}')
+    assert sent("video.example") == (
+        '"verdict": "blocked_now", "cause": {"kind": "schedule", "name": "School", "category": "Video"}, '
+        '"until": "2026-10-09T19:00:00Z"}')
+    assert sent("private.example") == (
+        '"verdict": "blocked", "cause": {"kind": "domain", "name": "", "category": ""}, "until": null}')
+    assert sent("adult.example") == (
+        '"verdict": "blocked", "cause": {"kind": "category", "name": "Adult", "category": "Adult"}, "until": null}')
+    assert sent("ads.example") == (
+        '"verdict": "blocked", "cause": {"kind": "safety_filter", "name": "", "category": ""}, "until": null}')
+    assert sent("chat.example.net") == (
+        '"verdict": "blocked", "cause": {"kind": "safety_filter", "name": "", "category": ""}, "until": null}')
+    assert sent("youtube.com") == (
+        '"verdict": "watch_page", "cause": null, "until": null, "service": "YouTube", "url": "/watch"}')
+
+    _schedule(conn, "Quiet time", [(EVERY_DAY, "12:00", "14:00")], user_id=user_id, lockout=1)
+    assert sent("fine.example") == (
+        '"verdict": "blocked_now", "cause": {"kind": "lockout", "name": "Quiet time", "category": ""}, '
+        '"until": "2026-10-09T18:00:00Z"}')
+
+    conn.execute("UPDATE devices SET quarantined_at = ? WHERE id = ?", (db.now_iso(), device_id))
+    assert sent("fine.example") == (
+        '"verdict": "blocked", "cause": {"kind": "paused", "name": "", "category": ""}, "until": null}')
+
+
+def test_recently_blocked_keeps_a_category_lists_block_while_the_dns_app_still_blocks_it(conn, monkeypatch):
+    user_id = _person(conn)
+    device_id = _device(conn, user_id=user_id)
+    FakeLists(conn, monkeypatch, {"adult.example": ADULT_LIST})
     row_id = _denied(conn, device_id, "adult.example", user_id=user_id, source="Adult")
     _denied(conn, device_id, "allowed-since.example", user_id=user_id, source="Adult")
     _denied(conn, device_id, "ads.example", "dns_native_filter_deny", user_id=user_id, source="AdGuard DNS filter")
@@ -720,18 +818,18 @@ def test_recently_blocked_keeps_a_category_lists_block_while_adguard_still_block
     assert _kid_requests(conn).ask_for_recent(row_id) == {"site": "adult.example", "ask": "waiting"}
 
 
-def test_recently_blocked_leaves_list_blocks_out_when_adguard_does_not_answer(conn, monkeypatch):
+def test_recently_blocked_leaves_list_blocks_out_when_the_dns_app_does_not_answer(conn, monkeypatch):
     user_id = _person(conn)
     device_id = _device(conn, user_id=user_id)
     _category(conn, "Games", r"games\.example", user_id=user_id)
-    adguard = FakeLists(conn, monkeypatch, down=True)
+    app = FakeLists(conn, monkeypatch, down=True)
     _denied(conn, device_id, "adult.example", user_id=user_id, source="Adult")
     _denied(conn, device_id, "other.example", user_id=user_id, source="Adult", minutes_ago=6)
     games = _denied(conn, device_id, "games.example", user_id=user_id, source="Games", minutes_ago=7)
     recent = _kid_requests(conn).to_json()["recent"]
 
     assert [item["id"] for item in recent] == [games]
-    assert len(adguard.asked) == 1
+    assert len(app.asked) == 1
 
 
 # ---- the check endpoint ----
@@ -758,16 +856,18 @@ def test_check_answers_for_the_callers_own_device(api_client, conn):
     assert response.get_json()["cause"]["name"] == "Games"
 
 
-def test_check_takes_no_device_or_person_from_the_request(api_client, conn):
+def test_check_takes_no_device_or_person_from_the_request(api_client, conn, monkeypatch):
     alex = _person(conn)
     _device(conn, user_id=alex)
     sam = _person(conn, "Sam", "kid2")
     _device(conn, user_id=sam, mac="aa:bb:cc:dd:ee:21", ip="192.168.1.200")
     _category(conn, "Games", r"games\.example", user_id=sam)
+    app = FakeLists(conn, monkeypatch)
     body = {"site": "games.example", "user_id": sam, "ip": "192.168.1.200", "device_id": 2}
     response = api_client.post("/kids/api/v1/check?user_id=2", json=body, headers=MARKED)
 
     assert response.get_json()["verdict"] == "allowed"
+    assert app.asked == [("games.example", IP)]
 
 
 def test_check_refuses_a_request_another_site_could_send(api_client, conn):
@@ -820,16 +920,16 @@ def test_a_refused_address_spends_the_budget_too(api_client, conn):
     assert api_client.post("/kids/api/v1/check", json={"site": "games.example"}, headers=MARKED).status_code == 429
 
 
-def test_check_puts_the_site_to_adguards_lists_for_the_callers_address(api_client, conn, monkeypatch):
+def test_check_puts_the_site_to_the_dns_apps_lists_for_the_callers_address(api_client, conn, monkeypatch):
     _device(conn, user_id=_person(conn))
-    adguard = FakeLists(conn, monkeypatch, {"adult.example": 77})
+    app = FakeLists(conn, monkeypatch, {"adult.example": ADULT_LIST})
     response = api_client.post("/kids/api/v1/check", json={"site": "adult.example"}, headers=MARKED)
     answer = response.get_json()
 
     assert (answer["verdict"], answer["cause"]["name"], answer["ask"]) == ("blocked", "Adult", "can")
-    assert adguard.asked == [("adult.example", IP)]
+    assert app.asked == [("adult.example", IP)]
 
-    adguard.down = True
+    app.down = True
     unknown = api_client.post("/kids/api/v1/check", json={"site": "fine.example"}, headers=MARKED).get_json()
 
     assert (unknown["verdict"], unknown["ask"]) == ("unknown", None)
@@ -871,6 +971,23 @@ def test_the_link_opens_the_check_screen_and_names_only_a_real_site(conn, site, 
 def test_there_is_no_link_for_a_device_the_household_does_not_know(conn):
     assert KidsDashboardLink.for_client(conn, IP, "games.example.com") is None
     assert KidsDashboardLink.for_client(conn, None) is None
+
+
+def test_the_dashboards_access_log_reads_all_use_an_index(alex, conn):
+    """internal #463: every 60 s per device, so none of them reads the whole table."""
+    _denied(conn, alex["device_id"], "games.example", user_id=alex["user_id"], source="Games")
+    statements: list[str] = []
+    conn.set_trace_callback(statements.append)
+    try:
+        _kid_requests(conn).to_json()
+    finally:
+        conn.set_trace_callback(None)
+
+    reads = [s for s in statements if "FROM access_log" in s]
+    assert reads
+    for statement in reads:
+        plan = " | ".join(r["detail"] for r in conn.execute("EXPLAIN QUERY PLAN " + statement))
+        assert "SCAN access_log" not in plan, statement
 
 
 def test_the_link_uses_the_households_own_host_name(conn):
@@ -1035,9 +1152,9 @@ def test_asking_for_a_typed_site_writes_a_row_the_report_can_approve(alex, conn)
     assert (row["domain"], row["reason"], row["block_source"]) == ("play.games.example", "dns_category_deny", "Games")
     assert (row["user_id"], row["device_id"], row["ip_address"]) == (alex["user_id"], alex["device_id"], IP)
     assert row["asked_from_kids"] == 1 and row["allowed"] == 0 and row["path"] is None
-    shown = report.row_json(row, {}, report.RowOutcomes(conn))
+    shown = report.row_json(row, {}, report.BlockSources(conn))
     assert shown["asked_from_kids"] is True and shown["approvable"] is True
-    assert (shown["outcome"], shown["outcome_name"]) == ("blocked_category", "Games")
+    assert shown["blocked_by"] == {"kind": "category", "name": "Games"}
     # Asked about, never visited: it is not one of the device's own blocks.
     assert _kid_requests(conn).to_json()["recent"] == []
 
@@ -1130,7 +1247,7 @@ def test_a_request_the_report_refuses_is_not_shown_as_approved(alex, conn):
     row = _denied(conn, alex["device_id"], "games.example", user_id=alex["user_id"])
     _kid_requests(conn).ask_for_recent(row)
 
-    with pytest.raises(ServiceError):
+    with pytest.raises(ServiceError, match="Unknown approval scope"):
         report.approve(conn, row, "group")
 
     answered = conn.execute("SELECT approval_answer FROM access_log WHERE id = ?", (row,)).fetchone()[0]
@@ -1319,13 +1436,20 @@ class TestInstallManifest:
 
         assert all(address.startswith("/") and "//" not in address for address in addresses)
 
-    def test_the_page_registers_no_service_worker(self):
+    def test_the_page_registers_only_the_push_only_worker(self):
+        """internal #265: one worker, for alerts, which can never answer a request
+        (tests/test_kids_alerts.py checks the worker itself)."""
+        import re
         from pathlib import Path
 
         kids_source = Path(__file__).resolve().parent.parent / "spa" / "src" / "kids"
-        sources = [path.read_text(encoding="utf-8") for path in kids_source.rglob("*.ts*")]
+        sources = {path.name: path.read_text(encoding="utf-8") for path in kids_source.rglob("*.ts*")
+                   if ".test." not in path.name}
+        registering = {name for name, source in sources.items() if ".register(" in source}
 
-        assert sources and not any("serviceWorker" in source for source in sources)
+        assert registering == {"devicePush.ts"}
+        assert re.findall(r"\.register\(([^,)]+)", sources["devicePush.ts"]) == ["PUSH_WORKER"]
+        assert "export const PUSH_WORKER = '/kids/push-worker.js';" in sources["devicePush.ts"]
 
 
 class TestRecentlyBlockedIsWhatAPersonOpened:

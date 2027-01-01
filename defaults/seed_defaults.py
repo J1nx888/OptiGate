@@ -21,6 +21,7 @@ import category_catalog_sync
 import db
 import integration_switch
 from ai_sites_seed import AI_SITE_DOMAINS
+from filter_lists import CustomRulesList
 
 # Starter categories. URLs are from The Block List Project
 # (https://github.com/blocklistproject/Lists, MIT, actively maintained)
@@ -83,6 +84,21 @@ DEFAULT_CATEGORIES = [
     ("Weapons", None),
 ]
 
+# The household's built-in ad and tracker lists
+# (docs/features/filter-lists.md): the AdGuard DNS filter and the uBlock
+# Origin lists, with Unbreak, their exception list: the lists the household
+# had before the move from AdGuard. Fetched at run time by
+# controller/filter_lists_sync.py, never stored in this repository.
+_UASSETS = "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters"
+DEFAULT_FILTER_LISTS = (
+    ("AdGuard DNS filter", "https://adguardteam.github.io/HostlistsRegistry/assets/filter_1.txt"),
+    ("uBO - filters", f"{_UASSETS}/filters.txt"),
+    ("uBO - Badware", f"{_UASSETS}/badware.txt"),
+    ("uBO - Privacy", f"{_UASSETS}/privacy.txt"),
+    ("uBO - Resource abuse", f"{_UASSETS}/resource-abuse.txt"),
+    ("uBO - Unbreak (exceptions)", f"{_UASSETS}/unbreak.txt"),
+)
+
 
 def seed(conn) -> None:
     # Taken before anything below inserts: see _seed_new_items().
@@ -117,20 +133,39 @@ def seed(conn) -> None:
     # AI category starter domains: a one-time manual snapshot (see
     # ai_sites_seed.py's own docstring for provenance/exclusions), tagged
     # source='manual' -- the same tag an admin's own hand-added domain gets,
-    # and therefore never touched or duplicated by a re-seed. Not a
-    # subscription sync: there is no subscription_url on this category for
-    # common/category_fetch.py to fetch from.
+    # and therefore never touched or duplicated by a re-seed. They sit
+    # alongside the category's v2fly subscription (DEFAULT_CATEGORIES
+    # above), which common/category_fetch.py syncs. The INSERT OR IGNORE
+    # above leaves an existing row alone, so an install whose AI category
+    # predates that subscription has no subscription_url: these starter
+    # domains are all it has until an admin adds the address.
     ai_row = conn.execute("SELECT id FROM categories WHERE name = 'AI'").fetchone()
     if ai_row:
         now = db.now_iso()
-        conn.executemany(
-            "INSERT OR IGNORE INTO category_domains (category_id, pattern, source, created_at) "
-            "VALUES (?, ?, 'manual', ?)",
-            [
-                (ai_row["id"], re.escape(domain), now)
-                for domain in _seed_new_items(conn, "seeded_ai_site_domains", AI_SITE_DOMAINS, upgrading)
-            ],
-        )
+        with db.transaction(conn):
+            new_domains = _seed_new_items(conn, "seeded_ai_site_domains", AI_SITE_DOMAINS, upgrading)
+            if new_domains:
+                added = conn.executemany(
+                    "INSERT OR IGNORE INTO category_domains (category_id, pattern, source, created_at) "
+                    "VALUES (?, ?, 'manual', ?)",
+                    [(ai_row["id"], re.escape(domain), now) for domain in new_domains],
+                ).rowcount
+                if added:
+                    # The DNS plugin's copy of this list is re-exported (controller/dns_sets.py).
+                    db.bump_category_domains_version(conn, ai_row["id"])
+
+    # Built-in filter lists can be turned off but never deleted, so INSERT OR
+    # IGNORE never brings back a list an admin removed. All six in one
+    # transaction.
+    with db.transaction(conn):
+        for name, url in DEFAULT_FILTER_LISTS:
+            conn.execute(
+                "INSERT OR IGNORE INTO filter_lists (name, url, builtin, created_at) VALUES (?, ?, 1, ?)",
+                (name, url, db.now_iso()),
+            )
+        # The household's own rules (Settings -> Filtering -> Custom rules), a
+        # built-in list without an address: empty until the admin writes in it.
+        CustomRulesList(conn).ensure(db.now_iso())
 
 
 def _seed_new_items(conn, setting_key: str, items, upgrading: bool) -> list[str]:

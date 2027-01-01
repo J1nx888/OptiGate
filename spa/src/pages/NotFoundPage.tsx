@@ -13,7 +13,7 @@ export function NotFoundPage() {
         {t('not_found.title')}
       </Typography>
       <Typography>{t('not_found.body')}</Typography>
-      <Link component={RouterLink} to="/report">
+      <Link component={RouterLink} to="/home">
         {t('not_found.home')}
       </Link>
     </Stack>

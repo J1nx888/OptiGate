@@ -4,8 +4,8 @@ a new device."
 
 Distinct from every other controller/*discovery*.py module in this
 codebase: those all passively observe something else's traffic
-(discovery.py reads the kernel's own `ip neigh show` state,
-adguard_discovery.py reads AdGuard's query log). This module is the
+(discovery.py reads the kernel's own `ip neigh show` state, and
+dashboard/dns_report_sync.py refreshes bindings from DNS lookups). This module is the
 only one that deliberately *provokes* fresh traffic -- nudging the
 kernel's own neighbor-resolution state machine for a specific,
 already-known-but-stale IP -- rather than just reading in a signal
@@ -32,17 +32,13 @@ still on the LAN) is picked up by controller/discovery.py's own
 already-running `ip neigh show` snapshot loop on its next tick,
 recorded with source='snapshot' exactly like any other passively
 observed entry -- deliberately not duplicated here. This mirrors
-adguard_discovery.py's own narrow-scope precedent (one module, one
+discovery.py's own narrow-scope precedent (one module, one
 job, never re-implementing another module's write path); see that
 module's docstring for the same reasoning applied to a different
 source.
 
-"Onboarding a new device" (the other half of the design doc's phrase)
-isn't handled by this module at all: there is no IP to nudge for a
-device this table has no binding row for yet -- discovering a
-brand-new device is inherently something only a passive/link-layer
-source (rtnetlink, the snapshot loop, or the device itself sending
-unprompted traffic) can ever do. This module's whole job is refreshing
+"Onboarding a new device" is newcomers.py's: there is no binding here to
+refresh for a device not seen yet. This module's whole job is refreshing
 bindings that already exist but have gone quiet.
 """
 from __future__ import annotations
@@ -61,32 +57,6 @@ log = logging.getLogger("controller.active_scan")
 # unprivileged (>1024) and vanishingly unlikely to have a real service
 # bound to it on a home LAN device.
 _NUDGE_PORT = 39999
-
-
-def select_stale_bindings(
-    conn: sqlite3.Connection, stale_after_seconds: float, limit: int
-) -> list[str]:
-    """Returns up to `limit` IPv4 addresses from the active
-    device_bindings rows whose last_seen_at is older than
-    stale_after_seconds ago, oldest-first -- the rate-limiting half of
-    "only when stale or onboarding a new device." Deliberately a
-    distinct concept from dashboard.py's own HEALTH_STALE_AFTER_SECONDS,
-    which is about interception-runtime health, not device freshness --
-    they just happen to share the word "stale."
-
-    Ordering oldest-first (rather than e.g. arbitrary DB order) means a
-    LAN with more stale devices than `limit` allows still makes
-    progress across cycles instead of always nudging the same subset
-    while a different subset is permanently starved.
-    """
-    threshold = db.iso_secs_ago(stale_after_seconds)
-    rows = conn.execute(
-        "SELECT ipv4_address FROM device_bindings "
-        "WHERE active = 1 AND last_seen_at < ? "
-        "ORDER BY last_seen_at ASC LIMIT ?",
-        (threshold, limit),
-    ).fetchall()
-    return [row["ipv4_address"] for row in rows]
 
 
 def nudge(ipv4_address: str) -> None:
@@ -108,17 +78,40 @@ def nudge(ipv4_address: str) -> None:
         sock.close()
 
 
-def scan_once(conn: sqlite3.Connection, stale_after_seconds: float, limit: int) -> int:
-    """One rate-limited scan cycle: nudges at most `limit` stale
-    bindings. Returns how many were nudged (0 is a normal, healthy
-    result -- every active binding is still fresh, not a failure).
-    Any actual resolution is left for controller/discovery.py's own
-    snapshot loop to observe and record -- see this module's docstring.
-    """
-    targets = select_stale_bindings(conn, stale_after_seconds, limit)
-    for ip in targets:
-        nudge(ip)
-    return len(targets)
+class StaleScan:
+    """Nudges the active bindings not seen for `stale_after_seconds`, at
+    most `limit` per pass, and remembers which: the ones nudged longest ago
+    go first. By age alone, `limit` devices that are switched off would
+    take every pass and no other stale address would ever be checked."""
+
+    def __init__(self, stale_after_seconds: float, limit: int) -> None:
+        self._stale_after_seconds = stale_after_seconds
+        self._limit = limit
+        self._passes = 0
+        self._nudged_in: dict[str, int] = {}
+
+    def run(self, conn: sqlite3.Connection) -> int:
+        """One pass. Returns how many were nudged (0 when every binding is
+        fresh)."""
+        stale = self._stale(conn)
+        self._nudged_in = {ip: nudged for ip, nudged in self._nudged_in.items() if ip in stale}
+        self._passes += 1
+
+        targets = sorted(stale, key=lambda ip: self._nudged_in.get(ip, 0))[:self._limit]
+        for ip in targets:
+            nudge(ip)
+            self._nudged_in[ip] = self._passes
+
+        return len(targets)
+
+    def _stale(self, conn: sqlite3.Connection) -> list[str]:
+        """Oldest first."""
+        rows = conn.execute(
+            "SELECT ipv4_address FROM device_bindings "
+            "WHERE active = 1 AND last_seen_at < ? ORDER BY last_seen_at ASC",
+            (db.iso_secs_ago(self._stale_after_seconds),),
+        ).fetchall()
+        return [row["ipv4_address"] for row in rows]
 
 
 def run_loop(
@@ -128,7 +121,7 @@ def run_loop(
     on_error=None,
     on_success=None,
 ) -> PeriodicTask:
-    """Starts `scan_once()` running on a fixed interval, on its own
+    """Starts `StaleScan` running on a fixed interval, on its own
     background thread, until the returned `PeriodicTask.stop()` is
     called -- same shape as every other controller/*discovery*.py
     run_loop in this codebase, including opening its own DB connection
@@ -143,16 +136,7 @@ def run_loop(
     a stale binding stays stale a bit longer until the next cycle
     succeeds.
     """
-    state: dict[str, sqlite3.Connection] = {}
-
-    def task() -> None:
-        conn = state.get("conn")
-        if conn is None:
-            conn = db.get_conn()
-            db.init_db_once(conn)
-            state["conn"] = conn
-        scan_once(conn, stale_after_seconds, limit)
-
-    pt = PeriodicTask(interval, task, on_error=on_error, on_success=on_success, thread_name="active-scan")
-    pt.start()
-    return pt
+    return PeriodicTask.with_connection(
+        interval, StaleScan(stale_after_seconds, limit).run, thread_name="active-scan",
+        on_error=on_error, on_success=on_success,
+    )

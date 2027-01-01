@@ -335,7 +335,7 @@ def test_every_code_path_that_grants_an_approval_writes_news():
             body = ast.get_source_segment(source, node) or ""
             match = _APPROVAL_INSERT.search(body)
 
-            if match is None or (match.group(1) is None and "SCOPE_TABLES" not in body):
+            if match is None or (match.group(1) is None and ".tables(" not in body):
                 continue
 
             checked += 1
@@ -378,4 +378,27 @@ def test_the_kids_page_allows_pictures_from_the_integrations_hosts_only():
 
     img = next(part for part in kids_page.KIDS_CSP.split("; ") if part.startswith("img-src"))
 
-    assert img == "img-src 'self' data: https://i.ytimg.com https://yt3.ggpht.com"
+    assert img == "img-src 'self' data: " + " ".join(f"https://{h}" for h in registry.image_hosts())
+    # The built-in ones, whatever integration folders add (internal #152).
+    assert {"https://i.ytimg.com", "https://yt3.ggpht.com"} <= set(img.split())
+
+
+# ---- a thing renamed later ----
+
+def test_a_rename_reaches_that_thing_only_for_everyone_and_stays_seen(conn):
+    alex, sam = _person(conn, "Alex"), _person(conn, "Sam")
+    _youtube_on(conn)
+    _crunchyroll_on(conn, alex)
+    IntegrationNews.record(conn, registry.YOUTUBE, [alex, sam], "channel", CH, "Old")
+    IntegrationNews.record(conn, registry.YOUTUBE, [alex], "channel", "UCother", "Other thing")
+    IntegrationNews.record(conn, registry.YOUTUBE, [alex], "video", CH, "Other kind")
+    IntegrationNews.record(conn, registry.CRUNCHYROLL, [alex], "channel", CH, "Other service")
+    IntegrationNews(conn, alex).mark_seen()
+
+    with db.transaction(conn):
+        IntegrationNews.retitle(conn, registry.YOUTUBE, "channel", CH, "N" * (IntegrationNews.MAX_TITLE + 1))
+
+    new = "N" * IntegrationNews.MAX_TITLE
+    assert sorted(item["title"] for item in _news(conn, alex)) == [new, "Other kind", "Other service", "Other thing"]
+    assert all(item["seen"] for item in _news(conn, alex))
+    assert [(item["title"], item["seen"]) for item in _news(conn, sam)] == [(new, False)]

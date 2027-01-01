@@ -5,14 +5,17 @@ import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useRouteError } from 'react-router';
 
-/** Shown when a page throws while rendering or its code chunk fails to
- *  load (typically right after a deploy: the old chunk names are gone, and
- *  a reload fetches the new index.html). Details go to the console only. */
+import { takeReload } from '@/pageFiles';
+
+/** Shown when a page throws while rendering or its files fail to load.
+ *  Missing files reload the tab by itself first, which gets the version the
+ *  dashboard was updated to. Details go to the console only. */
 export function RouteErrorPage() {
   const { t } = useTranslation();
   const error = useRouteError();
   useEffect(() => {
     console.error(error);
+    if (takeReload(error)) window.location.reload();
   }, [error]);
   return (
     <Stack spacing={2} sx={{ p: 3, maxWidth: 560 }}>

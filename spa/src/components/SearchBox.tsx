@@ -1,8 +1,9 @@
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
-import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+
+import { useStateWhile } from '@/hooks/useStateWhile';
 
 interface SearchBoxProps {
   initial: string;
@@ -11,10 +12,11 @@ interface SearchBoxProps {
 }
 
 /** Server-side search: submits on Enter / the Search button (like the
- *  legacy GET forms); onSearch usually calls params.update({ q }). */
+ *  legacy GET forms); onSearch usually calls params.update({ q }). It
+ *  follows `initial`, which the browser's Back changes. */
 export function SearchBox({ initial, placeholder, onSearch }: SearchBoxProps) {
   const { t } = useTranslation();
-  const [value, setValue] = useState(initial);
+  const [value, setValue] = useStateWhile(initial, initial);
   return (
     <Stack
       component="form"

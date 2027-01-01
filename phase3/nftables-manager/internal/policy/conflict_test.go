@@ -1,6 +1,9 @@
 package policy
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func namesEqual(t *testing.T, got, want []SetName) {
 	t.Helper()
@@ -157,5 +160,46 @@ func TestResolveConflicts_OutputIsSortedByIP(t *testing.T) {
 		if resolved.Authenticated[i] != ip {
 			t.Fatalf("resolved.Authenticated = %v, want sorted %v", resolved.Authenticated, want)
 		}
+	}
+}
+
+func TestResolveConflicts_PinEnforceKeepsOnlyAuthenticatedDevices(t *testing.T) {
+	resolved, conflicts := ResolveConflicts(DesiredPolicy{
+		Authenticated: []string{"192.168.1.2", "192.168.1.1"},
+		Quarantine:    []string{"192.168.1.9"},
+		PinEnforce:    []string{"192.168.1.2", "192.168.1.9", "192.168.1.1", "192.168.1.2"},
+		PinExpected:   []string{"45.57.0.0/17", "23.246.0.0/18", "45.57.0.0/17"},
+	})
+	if got := strings.Join(resolved.PinEnforce, ","); got != "192.168.1.1,192.168.1.2" {
+		t.Fatalf("PinEnforce = %s", got)
+	}
+	if got := strings.Join(resolved.PinExpected, ","); got != "23.246.0.0/18,45.57.0.0/17" {
+		t.Fatalf("PinExpected = %s", got)
+	}
+	if len(conflicts) != 1 || conflicts[0].IP != "192.168.1.9" || conflicts[0].Sets[0] != SetPinEnforce {
+		t.Fatalf("conflicts = %+v", conflicts)
+	}
+}
+
+func TestResolveConflicts_TunnelAddressesAreCheckedAndMayEnforce(t *testing.T) {
+	resolved, conflicts := ResolveConflicts(DesiredPolicy{
+		Authenticated: []string{"192.168.1.2"},
+		TunnelPin:     []string{"10.214.0.3", "10.214.0.2", "10.214.0.3", "192.168.1.2"},
+		PinEnforce:    []string{"10.214.0.3", "10.214.0.9"},
+	})
+	if got := strings.Join(resolved.TunnelPin, ","); got != "10.214.0.2,10.214.0.3" {
+		t.Fatalf("TunnelPin = %s", got)
+	}
+	if got := strings.Join(resolved.PinEnforce, ","); got != "10.214.0.3" {
+		t.Fatalf("PinEnforce = %s", got)
+	}
+	if len(conflicts) != 2 {
+		t.Fatalf("conflicts = %+v", conflicts)
+	}
+	if c := conflicts[0]; c.IP != "192.168.1.2" || c.Sets[0] != SetTunnelPin || c.Resolved != SetAuthenticated {
+		t.Fatalf("a LAN address must stay with its LAN set: %+v", c)
+	}
+	if c := conflicts[1]; c.IP != "10.214.0.9" || c.Sets[0] != SetPinEnforce {
+		t.Fatalf("an unknown tunnel address must not enforce: %+v", c)
 	}
 }

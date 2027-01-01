@@ -1,9 +1,11 @@
-"""Health → Overview's per-part status (services/health.health_summary) and
+"""System → Health's per-part status (services/health.health_summary) and
 the sidebar's "!" count (owner request 2026-10-02)."""
 from __future__ import annotations
 
 import copy
 from datetime import datetime, timedelta, timezone
+
+import pytest
 
 from services.health import health_summary
 
@@ -21,19 +23,24 @@ def _sub(**over):
 
 HEALTHY = {
     "interception": {
-        "controller": {**_sub(), "fail_open_reason": None},
+        "controller": {**_sub(), "fail_open_reason": None, "still_intercepting": None},
         "nftables": _sub(),
         "sni_router": _sub(),
     },
-    "dns_pinning": {"mode": "report", "stale": False, "total": 0},
+    "dns": {"state": "running", "tone": "ok", "skipped_regex_count": 0, "events_dropped": 0, "policy_error": None,
+            "alert": None},
+    "dns_pinning": {"mode": "report", "stale": False, "total": 0,
+                    "counts": {"recorded": 0, "blocked": 0, "expected": 0}},
     "arp_stalls": {"detector_enabled": True, "incidents": []},
     "report_log": {"dropped": 0, "last_dropped_at": None},
+    "category_lists": {"subscriptions": 18, "empty": [], "download_requested_at": None},
     "nic": {"available": True, "interface": "enp1s0", "rx_missed_errors_since_baseline": 0,
             "rx_dropped_since_baseline": 0},
     "diagnostic_poller": {"state": "running"},
     "device_performance": {"state": "ok", "warnings": []},
     "ipv6": {"state": "clear"},
     "host_tuning": {"state": "ok", "checks": [], "bad_count": 0},
+    "safety_checker": {"state": "running", "phones": ["Ava's phone"]},
 }
 
 
@@ -57,15 +64,48 @@ def test_all_healthy():
     summary = health_summary(_view(), NOW)
     assert {a["tone"] for a in summary} == {"ok"}
     assert [a["area"] for a in summary] == [
-        "filtering", "dns_pinning", "arp_stalls", "report_log", "nic", "poller", "device", "ipv6", "tuning"]
+        "filtering", "dns", "dns_pinning", "arp_stalls", "report_log", "category_lists", "nic", "poller", "device", "ipv6", "tuning",
+        "safety_checker"]
     assert all(a["anchor"] and a["page"] in ("interception", "host") for a in summary)
 
 
-def test_fail_open_names_the_part_and_the_reason():
+def _filtering_with_failed(*parts, still_intercepting=None):
     view = _view()
-    view["interception"]["controller"].update(mode="fail_open", fail_open_reason="nft apply failed")
+    for part in parts:
+        view["interception"][part]["mode"] = "fail_open"
+    if "controller" in parts:
+        view["interception"]["controller"]["fail_open_reason"] = "worker connection lost"
+        view["interception"]["controller"]["still_intercepting"] = still_intercepting
     area = _by_area(view)["filtering"]
-    assert (area["tone"], area["state"], area["items"]) == ("bad", "fail_open", ["controller", "nft apply failed"])
+    return area["tone"], area["state"], area["items"]
+
+
+@pytest.mark.parametrize("still_intercepting, state", [
+    (False, "nothing_filtered"), (True, "fail_open"), (None, "maybe_unfiltered")])
+def test_a_failed_controller_says_what_it_knows_whatever_else_has_failed(still_intercepting, state):
+    assert _filtering_with_failed("controller", still_intercepting=still_intercepting) == (
+        "bad", state, ["controller", "worker connection lost"])
+    assert _filtering_with_failed("controller", "nftables", still_intercepting=still_intercepting) == (
+        "bad", state, ["controller", "nftables-manager", "worker connection lost"])
+
+
+def test_a_router_with_another_address_says_so_whatever_else_is_known():
+    view = _view()
+    view["interception"]["controller"].update(
+        mode="fail_open", still_intercepting=None,
+        fail_open_reason="worker fault: reason='gateway_changed' action='generation_rejected'")
+    area = _by_area(view)["filtering"]
+    assert (area["tone"], area["state"], area["items"][0]) == ("bad", "router_changed", "controller")
+
+
+def test_the_other_parts_failing_leaves_the_last_rules_in_force():
+    assert _filtering_with_failed("nftables") == ("bad", "fail_open", ["nftables-manager"])
+    assert _filtering_with_failed("sni_router") == ("bad", "fail_open", ["sni-router"])
+    assert _filtering_with_failed("nftables", "sni_router") == (
+        "bad", "fail_open", ["nftables-manager", "sni-router"])
+
+
+def test_a_part_that_stopped_reporting_and_one_that_is_not_running():
     view = _view()
     view["interception"]["sni_router"]["stale"] = True
     area = _by_area(view)["filtering"]
@@ -107,20 +147,48 @@ def test_tuning_names_the_drifted_settings_and_critical_is_red():
 
 def test_other_parts():
     area = _by_area(_view(
-        dns_pinning={"mode": "report", "stale": False, "total": 3},
+        dns_pinning={"mode": "report", "stale": False, "total": 5,
+                     "counts": {"recorded": 3, "blocked": 1, "expected": 1}},
         nic=_nic(rx_dropped_since_baseline=4, rx_packets_since_baseline=50),
         diagnostic_poller={"state": "stale"},
         device_performance={"state": "warning", "warnings": [{"message": "Disk 95% full", "critical": True}]},
         ipv6={"state": "exposed"},
     ))
     assert {k: (v["tone"], v["state"]) for k, v in area.items()} == {
-        "filtering": ("ok", "running"), "dns_pinning": ("warn", "devices_found"), "arp_stalls": ("ok", "none"),
-        "report_log": ("ok", "complete"),
+        "filtering": ("ok", "running"), "dns": ("ok", "running"),
+        "dns_pinning": ("warn", "devices_found"), "arp_stalls": ("ok", "none"),
+        "report_log": ("ok", "complete"), "category_lists": ("ok", "full"),
         "nic": ("ok", "minor_loss"), "poller": ("bad", "stale"), "device": ("warn", "warning"),
         "ipv6": ("bad", "exposed"), "tuning": ("ok", "ok"),
+        "safety_checker": ("ok", "running"),
     }
     assert area["device"]["items"] == ["Disk 95% full"]
     assert area["dns_pinning"]["count"] == 3
+
+
+def _lists(**over):
+    return _by_area(_view(category_lists={**HEALTHY["category_lists"], **over}))["category_lists"]
+
+
+def test_category_lists_say_they_are_downloading_after_a_restore_then_name_the_empty_ones():
+    """internal #356: a restore empties every downloaded list and asks for them
+    again. While that download is new, the empty lists are downloading;
+    once it has had 15 minutes, or nothing asked, they are empty."""
+    downloading = _lists(empty=["Adult", "Gambling"], download_requested_at=_iso(minutes=2))
+    assert (downloading["tone"], downloading["state"], downloading["count"], downloading["items"]) == (
+        "warn", "downloading", 2, ["Adult", "Gambling"])
+    assert (downloading["page"], downloading["anchor"]) == ("interception", "category-lists")
+    late = _lists(empty=["Adult"], download_requested_at=_iso(minutes=16))
+    assert (late["tone"], late["state"], late["items"]) == ("warn", "empty", ["Adult"])
+    unasked = _lists(empty=["Adult"])
+    assert (unasked["tone"], unasked["state"]) == ("warn", "empty")
+
+
+def test_category_lists_are_full_once_every_list_holds_domains_and_off_without_any():
+    full = _lists(download_requested_at=_iso(minutes=1))
+    assert (full["tone"], full["state"], full["count"]) == ("ok", "full", 18)
+    none = _lists(subscriptions=0)
+    assert (none["tone"], none["state"]) == ("off", "none")
 
 
 def test_meta_and_health_carry_the_counts(signed_in):
@@ -223,3 +291,81 @@ def test_the_health_api_reports_dropped_report_rows(signed_in):
     body = signed_in.get("/api/v1/health").get_json()
     assert body["report_log"]["dropped"] == 5 and body["report_log"]["last_dropped_at"]
     assert [a["state"] for a in body["summary"] if a["area"] == "report_log"] == ["dropping"]
+
+
+def test_the_dns_area_follows_the_dns_server_card():
+    from services.dns_health import TONES
+
+    def dns(state, **over):
+        card = {"state": state, "tone": TONES[state], "skipped_regex_count": 0, "events_dropped": 0,
+                "policy_error": None, "alert": None, **over}
+        return _by_area(_view(dns=card))["dns"]
+
+    for state, tone in TONES.items():
+        area = dns(state, policy_error="rules[2]: bad regex" if state == "policy_error" else None)
+        assert (area["tone"], area["state"], area["page"], area["anchor"]) == (tone, state, "interception", "dns")
+    assert dns("skipped_regex", skipped_regex_count=4)["count"] == 4
+    assert dns("events_dropped", events_dropped=9)["count"] == 9
+    assert dns("policy_error", policy_error="rules[2]: bad regex")["items"] == ["rules[2]: bad regex"]
+    assert (dns("not_running")["tone"], dns("unreachable")["tone"]) == ("off", "bad")
+
+
+def test_the_technitium_trouble_alert_is_the_dns_areas_problem_in_its_own_words():
+    alert = {"problem": "unreachable", "message": "Technitium isn't working properly: x.",
+             "since": _iso(minutes=3)}
+    for state in ("running", "unreachable"):
+        card = {**HEALTHY["dns"], "state": state, "alert": alert}
+        area = _by_area(_view(dns=card))["dns"]
+        assert (area["tone"], area["state"], area["params"], area["items"]) == (
+            "bad", "technitium_trouble", {"message": alert["message"]}, [])
+    assert _by_area(_view())["dns"]["params"] == {}
+
+
+def test_the_alert_keeps_the_cards_affected_items():
+    alert = {"problem": "policy_error", "message": "m", "since": _iso(minutes=3)}
+    card = {**HEALTHY["dns"], "state": "policy_error", "tone": "bad", "policy_error": "rules[2]: bad regex",
+            "alert": alert}
+    area = _by_area(_view(dns=card))["dns"]
+    assert (area["state"], area["items"]) == ("technitium_trouble", ["rules[2]: bad regex"])
+
+
+def test_a_stored_alert_is_not_shown_while_the_controller_that_clears_it_is_down():
+    alert = {"problem": "unreachable", "message": "m", "since": _iso(minutes=3)}
+    card = {**HEALTHY["dns"], "state": "not_running", "tone": "off", "alert": alert}
+    area = _by_area(_view(dns=card))["dns"]
+    assert (area["tone"], area["state"]) == ("off", "not_running")
+
+
+@pytest.mark.parametrize("state, phones, expected", [
+    ("running", ["Ava's phone"], ("ok", "running", [])),
+    ("stopped", ["Ava's phone"], ("warn", "stopped", ["Ava's phone"])),
+    ("left_out", ["Ava's phone", "Ben's phone"], ("warn", "left_out", ["Ava's phone", "Ben's phone"])),
+    ("left_out", [], ("off", "not_needed", [])),
+])
+def test_the_safety_checker_is_worth_a_look_only_while_a_phone_is_scanned(state, phones, expected):
+    area = _by_area(_view(safety_checker={"state": state, "phones": phones}))["safety_checker"]
+    assert (area["tone"], area["state"], area["items"]) == expected
+
+
+def test_the_health_api_names_empty_category_lists_and_a_pending_download(signed_in):
+    import category_fetch
+    import db as common_db
+
+    conn = common_db.get_conn()
+    for name, url in (("Adult", "https://example.invalid/a.txt"), ("Gambling", "https://example.invalid/g.txt"),
+                      ("Mine", None)):
+        conn.execute("INSERT INTO categories (name, subscription_url, is_global, created_at) VALUES (?, ?, 0, ?)",
+                     (name, url, common_db.now_iso()))
+    gambling = conn.execute("SELECT id FROM categories WHERE name = 'Gambling'").fetchone()["id"]
+    conn.execute("INSERT INTO category_domains (category_id, pattern, source, created_at) "
+                 "VALUES (?, 'bet\\.example', 'subscription', ?)", (gambling, common_db.now_iso()))
+    category_fetch.request_sync(conn)
+    conn.commit()
+    conn.close()
+    view = signed_in.get("/api/v1/health").get_json()
+    lists = view["category_lists"]
+    assert lists["empty"] == ["Adult"]
+    assert lists["subscriptions"] >= 2
+    assert lists["download_requested_at"] is not None
+    area = next(a for a in view["summary"] if a["area"] == "category_lists")
+    assert (area["state"], area["items"]) == ("downloading", ["Adult"])

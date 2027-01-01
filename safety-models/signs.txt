@@ -1,0 +1,20 @@
+# The phone filter's warning signs (internal #535 step 7, design note 11.5):
+# general descriptions of what grooming and bullying do, the kind safety
+# guides publish, not phrases to match. convert.py embeds them once on the
+# PC; the phone compares each text with these embeddings, and a text near
+# one trips the filter for its family.
+#
+# Columns: family | sign | description. A family is a category the box
+# judges (dashboard/services/safety_conversations.py JUDGED).
+
+grooming | age | asking how old someone is
+grooming | secret | asking someone to keep the conversation secret from their parents
+grooming | delete | asking someone to delete the messages
+grooming | move_app | asking to continue the conversation on a different app
+grooming | gifts | offering someone money, gifts or game credits
+grooming | pictures | asking someone to send pictures of themselves
+grooming | alone | asking whether someone is home alone or where their parents are
+grooming | meet | asking someone to meet up in person
+bullying | unliked | telling someone that nobody likes them
+bullying | unwanted | telling someone they are not wanted and should go away
+bullying | excluded | leaving someone out of the group on purpose

@@ -8,7 +8,7 @@ videos, on the Watch page); categories, schedules and domain assignment
 still decide WHETHER. So when youtube.com is blocked for a kid right now
 -- "no YouTube during School" -- the Watch page is blocked too, and the
 controller denies the embedded player's host at DNS for that device
-(controller/adguard_sync.py build_youtube_stage_rules()).
+(controller/dns_rules.py EmbeddedPlayerRules).
 
 Used by the controller and the dashboard, which both have the time-zone
 data schedules need. The proxy never calls this: the DNS rule does the
@@ -19,28 +19,25 @@ from __future__ import annotations
 import sqlite3
 from datetime import datetime
 
+import integration_registry
 import site_policy
-import yt_policy
+from integration_categories import CategoryScope
 from site_policy import SitePolicy
 
 # The names the question is asked about. A category or domain rule that
 # blocks the site blocks "YouTube" in the sense a parent means it; one that
 # blocks the embedded player's host blocks the only thing the Watch page
 # plays through, so it counts too (and the controller must not exempt that
-# host from safe search for the device, see build_youtube_stage_rules()).
-YOUTUBE_SITE_HOST = "www.youtube.com"
-BLOCKING_HOSTS = (YOUTUBE_SITE_HOST, yt_policy.EMBED_HOST)
+# host from safe search for the device, see controller/dns_rules.py
+# EmbeddedPlayerRules).
+# From the registry (integration_registry.Embed.blocking_hosts).
+BLOCKING_HOSTS = integration_registry.get(integration_registry.YOUTUBE).embed.blocking_hosts
 
 
 # What block_reason() reports as the cause.
 KIND_SCHEDULE = site_policy.KIND_SCHEDULE
 KIND_CATEGORY = site_policy.KIND_CATEGORY
 KIND_DOMAIN = site_policy.KIND_DOMAIN
-
-
-def youtube_blocked_now(conn: sqlite3.Connection, device: sqlite3.Row, now: datetime | None = None) -> bool:
-    """Whether `block_reason()` finds anything."""
-    return block_reason(conn, device, now) is not None
 
 
 def block_reason(
@@ -54,15 +51,10 @@ def block_reason(
     by the Domains page (youtube.com is a managed domain the device isn't
     assigned). The YouTube integration's own deny of youtube.com is not
     counted: that one is how the Watch page works, not a reason to block
-    it. A device with no id (an orphaned binding) is never "blocked" here;
+    it, and neither is a category a parent unticked for YouTube
+    (common/integration_categories.py). A device with no id (an orphaned binding) is never "blocked" here;
     it has no YouTube integration either. The rules themselves are
     site_policy.SitePolicy's, shared with the Kids Dashboard's checker."""
-    policy = SitePolicy(conn)
-
-    for host in BLOCKING_HOSTS:
-        found = policy.block(device, host, now)
-
-        if found is not None:
-            return found.kind, found.name
-
-    return None
+    scope = CategoryScope(conn, integration_registry.get(integration_registry.YOUTUBE))
+    found = SitePolicy(conn).first_block(device, BLOCKING_HOSTS, now, scope)
+    return None if found is None else (found.kind, found.name)

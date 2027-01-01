@@ -5,6 +5,7 @@ at optigate.home, the same over http and https. TLS itself is kids-tls's
 from __future__ import annotations
 
 import http.client
+import sqlite3
 
 import pytest
 
@@ -232,3 +233,14 @@ def port80_server():
         srv.shutdown()
         srv.server_close()
 
+
+
+def test_behind_the_kids_front_an_unreadable_database_still_gives_a_page(front_server, monkeypatch):
+    """internal #463: the household address was read outside any guard."""
+    def locked():
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(block_page_server.db, "get_conn", locked)
+    status, body, _ = _get(front_server, forwarded_for="127.0.0.1")
+
+    assert status == 200 and "optigate.home" in body

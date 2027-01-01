@@ -1,4 +1,4 @@
-"""controller/periodic.py: the generic background-interval-task
+"""common/periodic.py: the generic background-interval-task
 primitive shared by lease.HeartbeatPacer and discovery.run_loop.
 lease.HeartbeatPacer's own tests (test_controller_lease.py) already
 cover the thread-lifecycle behavior this class provides -- it's now a
@@ -349,3 +349,91 @@ def test_throttle_refuses_a_non_positive_interval():
 
     with pytest.raises(ValueError):
         Throttle(0)
+
+
+def _counting_connections(monkeypatch):
+    import db
+    import periodic
+
+    opened = []
+
+    def get_conn():
+        opened.append(threading.current_thread().name)
+        return f"conn{len(opened)}"
+
+    monkeypatch.setattr(periodic.db, "get_conn", get_conn)
+    monkeypatch.setattr(periodic.db, "init_db_once", lambda conn: None)
+    assert periodic.db is db
+    return opened
+
+
+def test_a_loop_opens_its_connection_once_on_its_own_thread(monkeypatch, wait_until):
+    opened = _counting_connections(monkeypatch)
+    seen = []
+
+    pt = PeriodicTask.with_connection(0.01, seen.append, thread_name="conn-loop")
+    wait_until(lambda: len(seen) >= 3)
+    pt.stop()
+
+    assert opened == ["conn-loop"]
+    assert set(seen) == {"conn1"}
+
+
+def test_built_objects_are_made_once_and_a_failed_build_is_retried_on_the_same_connection(monkeypatch):
+    import periodic
+
+    opened = _counting_connections(monkeypatch)
+    builds, steps = [], []
+
+    def build(conn):
+        builds.append(conn)
+        if len(builds) == 1:
+            raise RuntimeError("GitHub is slow")
+        return {"conn": conn}
+
+    loop = periodic._BuiltOnce(build, steps.append)
+    try:
+        loop()
+    except RuntimeError:
+        pass
+    loop()
+    loop()
+
+    assert builds == ["conn1", "conn1"]
+    assert len(opened) == 1
+    assert steps == [{"conn": "conn1"}, {"conn": "conn1"}]
+    assert steps[0] is steps[1]
+
+
+def test_a_background_loop_runs_its_first_round_even_when_already_stopped(monkeypatch):
+    """The dashboard's loops promise a round at start; their tests set
+    the stop first to get exactly that one round."""
+    _counting_connections(monkeypatch)
+    stop = threading.Event()
+    stop.set()
+    seen = []
+
+    PeriodicTask.in_background(3600, seen.append, thread_name="one-round", failure="round failed",
+                               stop_event=stop).join(timeout=5)
+
+    assert seen == ["conn1"]
+
+
+def test_a_background_loop_logs_a_failed_round_and_keeps_going(monkeypatch, caplog, wait_until):
+    _counting_connections(monkeypatch)
+    stop = threading.Event()
+    rounds = []
+
+    def step(conn):
+        rounds.append(conn)
+        if len(rounds) == 1:
+            raise RuntimeError("database is locked")
+
+    thread = PeriodicTask.in_background(0.01, step, thread_name="logged-loop", failure="round failed",
+                                        stop_event=stop)
+    wait_until(lambda: len(rounds) >= 2)
+    stop.set()
+    thread.join(timeout=5)
+
+    assert "logged-loop: round failed" in caplog.text
+    assert "database is locked" in caplog.text

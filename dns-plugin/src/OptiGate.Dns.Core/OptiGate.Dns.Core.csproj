@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The policy reader and decision engine. No Technitium reference: it builds and tests anywhere. -->
+  <PropertyGroup>
+    <AssemblyName>OptiGate.Dns.Core</AssemblyName>
+    <RootNamespace>OptiGate.Dns.Core</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="OptiGate.Dns.Core.Tests" />
+    <InternalsVisibleTo Include="OptiGate.Dns.App.Tests" />
+  </ItemGroup>
+
+</Project>

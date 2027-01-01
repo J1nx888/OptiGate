@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The #534 spike, debug builds only (the internal design notes section 12). -->
+<resources>
+    <string name="spike_title">OptiGate spike</string>
+    <string name="spike_listener">OptiGate spike: notification contents</string>
+    <string name="spike_accessibility">OptiGate spike: measures what chat apps show to an accessibility service. Debug builds only.</string>
+</resources>

@@ -7,10 +7,10 @@ from datetime import datetime, timezone
 
 import pytest
 
-import adguard_sync
 import db
 import matching
-from services.schedule_reach import NOTE_EMPTY, NOTE_TOO_LARGE, Target, blocking, ends, schedules_with_category
+from compiled_policy import CompiledPolicy
+from services.schedule_reach import NOTE_EMPTY, Target, TargetNow, blocking, ends, schedules_with_category
 
 # A Monday, 10:00 UTC.
 MONDAY_10AM = datetime(2026, 10, 12, 10, 0, tzinfo=timezone.utc)
@@ -162,7 +162,7 @@ def test_a_device_names_its_person_its_group_or_itself(conn):
     assert tv_rows[0]["via"] == [{"kind": "group", "group_name": "TVs"}]
 
 
-def test_an_empty_or_too_large_category_is_flagged_not_claimed(conn, monkeypatch):
+def test_an_empty_category_is_flagged_and_a_large_one_is_claimed_for_anyone(conn, monkeypatch):
     monkeypatch.setattr(matching, "MAX_SCOPED_CATEGORY_DOMAINS", 2)
     alex = _user(conn)
     empty = _category(conn, "Empty", domains=0)
@@ -176,8 +176,8 @@ def test_an_empty_or_too_large_category_is_flagged_not_claimed(conn, monkeypatch
     names = {s["id"]: s["name"] for s in blocking(conn, Target.person(conn, alex), MONDAY_10AM)["schedules"]}
     assert [((r["category"] or {})["name"], names.get(r["schedule_id"]), r["note"]) for r in rows] == [
         ("Empty", None, NOTE_EMPTY),
-        ("Huge", "House", None),  # set for Everyone: enforced
-        ("Huge", "Mine", NOTE_TOO_LARGE),  # not for Everyone: AdGuard can't scope it
+        ("Huge", "House", None),
+        ("Huge", "Mine", None),  # any size is blocked per person (16b)
     ]
 
 
@@ -228,6 +228,46 @@ def test_a_shift_turns_one_schedule_on_and_the_rest_off_until_it_ends(conn):
     # The device's own view agrees with the person's.
     device_view = blocking(conn, Target.device(conn, _device_row(conn, ipad)), MONDAY_10AM)
     assert [s["on_now"] for s in device_view["schedules"] if s["id"] == school] == [False]
+
+
+def test_a_group_schedule_lasts_past_its_window_only_on_the_device_someone_chose_it_for(conn):
+    group = _group(conn)
+    bedroom = _device(conn, "Bedroom TV", group_id=group)
+    _device(conn, "Living room TV", group_id=group)
+    quiet = _schedule(conn, "Quiet evening", windows=((EVERY_DAY, "09:00", "12:00"),), groups=[group])
+    target = Target.group(conn, group)
+
+    def now():
+        return [(row["until"], row["shifted"], row["device"] and row["device"]["name"])
+                for row in TargetNow(conn, target, MONDAY_10AM).all()]
+
+    def listed():
+        [row] = blocking(conn, target, MONDAY_10AM)["schedules"]
+        return row["until"], row["shifted"], row["on_devices"]
+
+    assert now() == [("2026-10-12T12:00:00Z", False, None)]
+    assert listed() == ("2026-10-12T12:00:00Z", False, [])
+
+    # Chosen for one of its devices until later than the window.
+    _override(conn, quiet, device_id=bedroom, expires_at="2026-10-12T13:00:00Z")
+    assert now() == [("2026-10-12T12:00:00Z", False, None), ("2026-10-12T13:00:00Z", True, "Bedroom TV")]
+    assert listed() == ("2026-10-12T12:00:00Z", False, [])
+
+
+def test_a_childs_list_names_the_devices_a_schedule_is_on_for_alone(conn):
+    alex = _user(conn)
+    ipad = _device(conn, "iPad", user_id=alex)
+    _device(conn, "Phone", user_id=alex)
+    bedtime = _schedule(conn, "Bedtime", users=[alex], lockout_all=True, windows=((EVERY_DAY, "21:00", "06:00"),))
+
+    def listed():
+        [row] = blocking(conn, Target.person(conn, alex), MONDAY_10AM)["schedules"]
+        return row["on_now"], row["on_devices"], row["until"]
+
+    assert listed() == (False, [], None)
+
+    _override(conn, bedtime, device_id=ipad, expires_at="2026-10-12T12:00:00Z")
+    assert listed() == (True, ["iPad"], "2026-10-12T12:00:00Z")
 
 
 def test_a_fallback_ends_when_a_regular_schedule_starts(conn):
@@ -290,20 +330,17 @@ def test_a_schedule_shifted_off_for_one_person_stays_on_for_the_rest(conn):
 
 # ---- agreement with enforcement ----
 
-def _blocked_by_the_controller(conn, device_id, categories: dict[str, int]) -> set[str]:
-    """The categories build_category_deny_rules() denies for one device."""
+def _blocked_by_the_controller(conn, tmp_path, device_id, categories: dict[str, int]) -> set[str]:
+    """The categories the compiled DNS policy blocks for one device: each category's one entry is a
+    name no other category holds."""
     ip = conn.execute("SELECT ipv4_address FROM device_bindings WHERE device_id = ?", (device_id,)).fetchone()[0]
-    rules = adguard_sync.build_category_deny_rules(conn, now=MONDAY_10AM)
+    policy = CompiledPolicy(conn, tmp_path, MONDAY_10AM)
     blocked = set()
     for name, category_id in categories.items():
         pattern = conn.execute("SELECT pattern FROM category_domains WHERE category_id = ?",
                                (category_id,)).fetchone()[0]
-        body = matching.domain_suffix_regex_body(pattern)
-        for rule in rules:
-            if rule.startswith("@@") or body not in rule:
-                continue
-            if "$client=" not in rule or ip in rule.split("$client=")[1].split(",")[0].split("|"):
-                blocked.add(name)
+        if policy.blocks(ip, pattern.replace("\\", "")):
+            blocked.add(name)
     return blocked
 
 
@@ -312,7 +349,7 @@ def _blocked_now_on_the_page(answer) -> set[str]:
 
 
 @pytest.mark.parametrize("shifted", [False, True])
-def test_the_device_view_lists_the_categories_the_controller_blocks(conn, shifted):
+def test_the_device_view_lists_the_categories_the_controller_blocks(conn, tmp_path, shifted):
     alex, sam = _user(conn, "Alex"), _user(conn, "Sam")
     tvs = _group(conn)
     ipad = _device(conn, "iPad", user_id=alex)
@@ -333,7 +370,7 @@ def test_the_device_view_lists_the_categories_the_controller_blocks(conn, shifte
 
     for device_id in (ipad, tv):
         answer = blocking(conn, Target.device(conn, _device_row(conn, device_id)), MONDAY_10AM)
-        assert _blocked_now_on_the_page(answer) == _blocked_by_the_controller(conn, device_id, cats), device_id
+        assert _blocked_now_on_the_page(answer) == _blocked_by_the_controller(conn, tmp_path, device_id, cats), device_id
     ipad_view = blocking(conn, Target.device(conn, _device_row(conn, ipad)), MONDAY_10AM)
     assert ("School" in _blocked_now_on_the_page(ipad_view)) is not shifted
     assert school in {s["id"] for s in ipad_view["schedules"]}

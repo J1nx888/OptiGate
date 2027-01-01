@@ -28,7 +28,7 @@ def test_fresh_database_has_the_youtube_user_and_device_columns_with_their_defau
     assert users["yt_include_shorts"]["dflt_value"] == "0"
     assert users["yt_search_enabled"]["dflt_value"] == "0"
     assert users["yt_search_daily_limit"]["dflt_value"] == "10"
-    assert "youtube_stage" in _columns(conn, "devices")
+    assert "youtube_stage" not in _columns(conn, "devices"), "retired: only the person's stage counts (internal #360)"
 
 
 def test_migrate_adds_the_youtube_columns_to_an_older_database_without_losing_rows(conn):
@@ -39,7 +39,6 @@ def test_migrate_adds_the_youtube_columns_to_an_older_database_without_losing_ro
     conn.commit()
     for column in ("youtube_stage", "yt_include_shorts", "yt_search_enabled", "yt_search_daily_limit"):
         conn.execute(f"ALTER TABLE users DROP COLUMN {column}")
-    conn.execute("ALTER TABLE devices DROP COLUMN youtube_stage")
     conn.commit()
 
     db._migrate(conn)
@@ -47,7 +46,6 @@ def test_migrate_adds_the_youtube_columns_to_an_older_database_without_losing_ro
     row = conn.execute("SELECT * FROM users WHERE username = 'kid'").fetchone()
     assert row["youtube_stage"] is None
     assert (row["yt_include_shorts"], row["yt_search_enabled"], row["yt_search_daily_limit"]) == (0, 0, 10)
-    assert "youtube_stage" in _columns(conn, "devices")
 
 
 def test_migrate_is_idempotent_for_the_youtube_columns(conn):

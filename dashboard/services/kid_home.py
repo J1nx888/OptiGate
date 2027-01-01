@@ -12,24 +12,30 @@ from __future__ import annotations
 import ipaddress
 import re
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
-import adguard_report_sync
 import db
 import device_identity
+import dns_report_sync
 from household_origins import HouseholdOrigins
+from integration_categories import CategoryScope
 from integration_news import IntegrationNews
+import integration_folders
 import integration_registry
 import matching
 import schedule_eval
 import site_policy
 import yt_block
-import yt_policy
 from policy_class import PolicyClass, bump_eligible, classify_device
-from services import filter_lists, health, schedule_reach, timefmt
-from services.filter_lists import FilterLists, FilterListsUnavailable
-from services.report import ANSWER_APPROVED, ANSWER_DISMISSED, UNAPPROVABLE_REASONS, resolve_series_names
+from services import dns_list_check, health, schedule_reach, timefmt, watch_viewer
+from services.dns_list_check import FilterLists, FilterListsUnavailable
+from services.holidays import holiday_today_json, household_today
+from services.kids_alerts import KidAlertsOffer
+from services.pauses import Pause, Pauses
+from services.report import (
+    ANSWER_APPROVED, ANSWER_DISMISSED, FOLDER_APPROVERS, FOLDER_REASONS, UNAPPROVABLE_REASONS, resolve_series_names,
+)
 from services.result import ServiceError
 from site_policy import SitePolicy
 
@@ -118,7 +124,7 @@ class KidDevice:
         if policy == PolicyClass.BYPASS:
             return STATUS_NOT_FILTERED
 
-        if policy == PolicyClass.QUARANTINE or self._paused_with_its_person_or_the_house():
+        if self.pause is not None:
             return STATUS_PAUSED
 
         if policy == PolicyClass.PREAUTH:
@@ -126,15 +132,10 @@ class KidDevice:
 
         return STATUS_FILTERED
 
-    def _paused_with_its_person_or_the_house(self) -> bool:
-        # The overlays controller/policy_state.py applies on top of the
-        # device's own pause.
-        if self._user is not None and self._user["paused_at"]:
-            return True
-
-        exempt = db.get_setting(self._conn, db.HOUSEHOLD_PAUSE_EXEMPT_SETTING, "")
-
-        return db.household_paused(self._conn) and str(self._device["id"]) != exempt
+    @property
+    def pause(self) -> Pause | None:
+        """The pause that holds it: its own, its person's or the house's."""
+        return Pauses(self._conn).of_device(self._device, self._group_ignored)
 
 
 @dataclass(frozen=True)
@@ -143,6 +144,8 @@ class RulesInEffect:
 
     kind: str
     schedules: tuple[dict, ...] = ()
+    # The schedules' ids: for the admin pages, never sent to a child.
+    schedule_ids: tuple[int, ...] = field(default=(), compare=False)
 
     @property
     def internet_off(self) -> bool:
@@ -185,6 +188,7 @@ class NowAndNext:
         current = self.now()
         body = {
             "now": current.to_json(),
+            "holiday": holiday_today_json(self._conn, household_today(self._conn, self._now), **self._device.targets),
             "shifted": self._override() is not None,
             "until": None,
             "next": None,
@@ -238,9 +242,13 @@ class NowAndNext:
         lockouts = [row for row in active if row["lockout_all"]]
 
         if lockouts:
-            return RulesInEffect(RulesInEffect.KIND_LOCKOUT, tuple(self._schedule_json(row) for row in lockouts))
+            return self._scheduled(RulesInEffect.KIND_LOCKOUT, lockouts)
 
-        return RulesInEffect(RulesInEffect.KIND_SCHEDULES, tuple(self._schedule_json(row) for row in active))
+        return self._scheduled(RulesInEffect.KIND_SCHEDULES, active)
+
+    def _scheduled(self, kind: str, schedules: list[sqlite3.Row]) -> RulesInEffect:
+        return RulesInEffect(kind, tuple(self._schedule_json(row) for row in schedules),
+                             tuple(row["id"] for row in schedules))
 
     def _schedule_json(self, schedule: sqlite3.Row) -> dict:
         blocks = [
@@ -254,14 +262,27 @@ class NowAndNext:
         return {"name": schedule["name"], "blocks": blocks}
 
 
+# Each integration folder's own tile count (its kid_tile.py):
+# count(conn, user_id) -> int.
+FOLDER_TILES = dict(integration_folders.FOLDERS.modules("kid_tile"))
+
+
 class ServiceTiles:
     """The services switched on for a device's person, from the
-    integration registry (internal #172)."""
+    integration registry (internal #172). An integration folder's kid_tile.py
+    adds a count to its tile, worded by the folder's text."""
 
     WATCH_PATH = "/watch"
     # A tile's `blocked` kind while the whole internet is off for the
     # device: the service is still the person's, it just leads nowhere.
     BLOCKED_OFF = "off"
+
+    @classmethod
+    def watch_url(cls, key: str) -> str:
+        """The Watch page opened on `key`'s tab (WatchApp reads the
+        fragment, which never reaches the server). YouTube's is the first
+        tab, so its link stays the bare page."""
+        return cls.WATCH_PATH if key == integration_registry.YOUTUBE else f"{cls.WATCH_PATH}#{key}"
 
     def __init__(self, conn: sqlite3.Connection, device: KidDevice, rules: RulesInEffect | None = None) -> None:
         self._conn = conn
@@ -284,12 +305,17 @@ class ServiceTiles:
             "key": tile["key"],
             "name": tile["name"],
             "content_type": tile["content_type"],
-            "url": self.WATCH_PATH if on_the_watch_page else tile["site_url"],
+            "url": self.watch_url(tile["key"]) if on_the_watch_page else tile["site_url"],
             "external": not on_the_watch_page,
             "blocked": self._blocked_now(tile["key"]),
             # Unseen "New for you" entries (internal #224).
             "new": new,
+            **self._folder_count(tile["key"]),
         }
+
+    def _folder_count(self, key: str) -> dict:
+        folder = FOLDER_TILES.get(key)
+        return {} if folder is None else {"count": folder.count(self._conn, self._device.user_id)}
 
     def _blocked_now(self, key: str) -> dict | None:
         if self._internet_off:
@@ -401,18 +427,50 @@ class KidsDashboardLink:
             return None
 
 
+@dataclass(frozen=True)
+class SiteDecision:
+    """SiteCheck's answer for one device. to_json() is all a child is
+    sent; the ids say which rule decided it, for the admin's own check
+    (services/site_check.py)."""
+
+    verdict: str
+    kind: str | None = None
+    name: str = ""
+    category: str = ""
+    until: str | None = None
+    schedule_id: int | None = None
+    category_id: int | None = None
+    # Whose Watch page or settings decided it.
+    integration: integration_registry.Integration | None = None
+
+    def cause_json(self) -> dict | None:
+        if self.kind is None:
+            return None
+
+        return {"kind": self.kind, "name": self.name, "category": self.category}
+
+    def to_json(self) -> dict:
+        body = {"verdict": self.verdict, "cause": self.cause_json(), "until": self.until}
+
+        if self.verdict == SiteCheck.WATCH_PAGE and self.integration is not None:
+            body["service"] = self.integration.name
+            body["url"] = ServiceTiles.watch_url(self.integration.key)
+
+        return body
+
+
 class SiteCheck:
     """Whether a site is blocked for a device right now, in a child's
     terms (the internal design notes, "The site check"). The rules
     are site_policy.SitePolicy's, the ones the DNS rules are built from;
-    what those allow is then put to AdGuard's own lists (internal #208)."""
+    what those allow is then put to the household's filter lists (internal #208)."""
 
     ALLOWED = "allowed"
     BLOCKED = "blocked"
     BLOCKED_NOW = "blocked_now"
     WATCH_PAGE = "watch_page"
     NOT_FILTERED = "not_filtered"
-    # AdGuard did not answer, so nothing can be said about its lists.
+    # The DNS App did not answer, so nothing can be said about the lists.
     UNKNOWN = "unknown"
 
     CAUSE_PAUSED = "paused"
@@ -436,72 +494,95 @@ class SiteCheck:
             # The DNS rules are only written while interception runs.
             "enforced": health.interception_controller_is_up(self._conn),
             "lists_checked": self._lists is not None and self._lists.consulted,
-            **self._answer(host),
+            **self.decide(host).to_json(),
         }
 
-    def _answer(self, host: str) -> dict:
+    def decide(self, host: str) -> SiteDecision:
         status = self._device.status
 
         if status == STATUS_NOT_FILTERED:
-            return self._verdict(self.NOT_FILTERED)
+            return SiteDecision(self.NOT_FILTERED)
 
         if status == STATUS_PAUSED:
-            return self._verdict(self.BLOCKED, kind=self.CAUSE_PAUSED)
+            return SiteDecision(self.BLOCKED, self.CAUSE_PAUSED)
 
-        rules = NowAndNext(self._conn, self._device, self._now).to_json()
+        rules = NowAndNext(self._conn, self._device, self._now)
+        current = rules.now()
 
-        if rules["now"]["kind"] == RulesInEffect.KIND_LOCKOUT:
-            name = rules["now"]["schedules"][0]["name"]
-            return self._verdict(self.BLOCKED_NOW, kind=self.CAUSE_LOCKOUT, name=name, until=rules["until"])
+        if current.kind == RulesInEffect.KIND_LOCKOUT:
+            return SiteDecision(
+                self.BLOCKED_NOW, self.CAUSE_LOCKOUT, current.schedules[0]["name"],
+                until=rules.to_json()["until"], schedule_id=current.schedule_ids[0],
+            )
 
-        block = SitePolicy(self._conn).block(self._device.row, host, self._now)
+        block = SitePolicy(self._conn).block(self._device.row, host, self._now, self._category_scope(host))
 
         if block is not None and block.kind == site_policy.KIND_SCHEDULE:
-            return self._verdict(
-                self.BLOCKED_NOW, kind=block.kind, name=block.name, category=block.category,
-                until=self._schedule_ends(block.schedule_id),
+            return SiteDecision(
+                self.BLOCKED_NOW, block.kind, block.name, block.category,
+                self._schedule_ends(block.schedule_id), block.schedule_id, block.category_id,
             )
 
         if block is not None:
-            return self._verdict(self.BLOCKED, kind=block.kind, name=block.name, category=block.category)
+            return SiteDecision(self.BLOCKED, block.kind, block.name, block.category, category_id=block.category_id)
 
-        if self._watched_on_the_watch_page(host):
-            return {**self._verdict(self.WATCH_PAGE), "service": "YouTube", "url": ServiceTiles.WATCH_PATH}
+        watched = self._watched_on_the_watch_page(host)
+
+        if watched is not None:
+            return SiteDecision(self.WATCH_PAGE, integration=watched)
+
+        denied = self._denied_for_a_site(host)
+
+        if denied is not None:
+            return SiteDecision(self.BLOCKED, dns_list_check.KIND_SAFETY_FILTER, integration=denied)
 
         if self._needs_the_certificate(host):
-            return self._verdict(self.BLOCKED, kind=self.CAUSE_NEEDS_CERTIFICATE)
+            return SiteDecision(self.BLOCKED, self.CAUSE_NEEDS_CERTIFICATE)
 
         return self._by_the_lists(host)
 
-    def _by_the_lists(self, host: str) -> dict:
+    def _by_the_lists(self, host: str) -> SiteDecision:
         if self._lists is None:
-            return self._verdict(self.ALLOWED)
+            return SiteDecision(self.ALLOWED)
 
         try:
             listed = self._lists.block(host)
         except FilterListsUnavailable:
-            return self._verdict(self.UNKNOWN)
+            return SiteDecision(self.UNKNOWN)
 
         if listed is None:
-            return self._verdict(self.ALLOWED)
+            return SiteDecision(self.ALLOWED)
 
-        return self._verdict(self.BLOCKED, kind=listed.kind, name=listed.name, category=listed.name)
+        return SiteDecision(self.BLOCKED, listed.kind, listed.name, listed.name, category_id=listed.category_id)
 
-    @staticmethod
-    def _verdict(verdict: str, *, kind: str | None = None, name: str = "", category: str = "",
-                 until: str | None = None) -> dict:
-        cause = {"kind": kind, "name": name, "category": category} if kind is not None else None
+    def _watched_on_the_watch_page(self, host: str) -> integration_registry.Integration | None:
+        """The integration this person watches on the Watch page instead
+        of on `host`, its own site, or None."""
+        return next((
+            entry for entry in integration_registry.embedded()
+            if host in entry.embed.site_hosts
+            and integration_registry.enabled_for_user(self._conn, entry.key, self._device.user_id)
+        ), None)
 
-        return {"verdict": verdict, "cause": cause, "until": until}
+    def _denied_for_a_site(self, host: str) -> integration_registry.Integration | None:
+        # dns_rules.SiteRules. Nothing to ask for: approving the host would not lift the deny.
+        return next((
+            entry for entry in integration_registry.with_site()
+            if host in entry.site.denied_hosts
+            and integration_registry.enabled_for_user(self._conn, entry.key, self._device.user_id)
+        ), None)
 
-    def _watched_on_the_watch_page(self, host: str) -> bool:
-        on = integration_registry.enabled_for_user(self._conn, integration_registry.YOUTUBE, self._device.user_id)
+    def _category_scope(self, host: str) -> CategoryScope | None:
+        """The categories a parent unticked for the service watched on the
+        Watch page instead of `host`, which then don't block it here
+        either (common/integration_categories.py)."""
+        watched = self._watched_on_the_watch_page(host)
 
-        return on and host in yt_policy.SITE_HOSTS
+        return CategoryScope(self._conn, watched) if watched is not None else None
 
     def _needs_the_certificate(self, host: str) -> bool:
         # A domain with show or path rules resolves only on a device
-        # whose traffic the proxy can check (adguard_sync.build_rules()).
+        # whose traffic the proxy can check (dns_rules.DomainDenyRules).
         domain = matching.find_domain(self._conn, host)
 
         return domain is not None and domain["mode"] == "bump" and not self._device.decrypts
@@ -548,6 +629,71 @@ class FrontDoor:
         return extra == 0 or (extra == 1 and self._labels[0] in self.ENTRANCES)
 
 
+class AskLimits:
+    """What one person, or one device with no person, may ask a parent for
+    now (internal #174): nothing the same thing already waits for, nothing for a
+    week after a parent said no, and no more than MAX_WAITING requests at
+    once. The Kids Dashboard and the block page's button both keep to them
+    (internal #463)."""
+
+    RETRY_AFTER = timedelta(days=7)
+    MAX_WAITING = 10
+
+    CAN = "can"
+    WAITING = "waiting"
+    DECLINED = "declined"
+
+    def __init__(self, conn: sqlite3.Connection, owner: tuple[str, tuple], now: datetime) -> None:
+        self._conn = conn
+        self._owner_sql, self._owner_params = owner
+        self._now = now
+
+    @classmethod
+    def of(cls, conn: sqlite3.Connection, user_id: int | None, device_id: int | None,
+           now: datetime | None = None) -> "AskLimits":
+        if user_id is not None:
+            owner = ("user_id = ?", (user_id,))
+        else:
+            owner = ("user_id IS NULL AND device_id = ?", (device_id,))
+
+        return cls(conn, owner, now or datetime.now(timezone.utc))
+
+    @property
+    def owner(self) -> tuple[str, tuple]:
+        return self._owner_sql, self._owner_params
+
+    def state(self, site: str, series_id: str | None) -> str:
+        same = f"{self._owner_sql} AND lower(domain) = ? AND series_id IS ?"
+        key = (*self._owner_params, site.lower(), series_id)
+
+        if self._conn.execute(
+            f"SELECT 1 FROM access_log WHERE {same} AND approval_requested_at IS NOT NULL LIMIT 1", key
+        ).fetchone():
+            return self.WAITING
+
+        declined_since = timefmt.iso_utc_dt(self._now - self.RETRY_AFTER)
+
+        if self._conn.execute(
+            f"SELECT 1 FROM access_log WHERE {same} AND approval_answer = ? AND approval_answered_at >= ? LIMIT 1",
+            (*key, ANSWER_DISMISSED, declined_since),
+        ).fetchone():
+            return self.DECLINED
+
+        return self.CAN
+
+    def refuse_over_the_limit(self) -> None:
+        waiting = self._conn.execute(
+            f"SELECT COUNT(*) FROM access_log WHERE {self._owner_sql} AND approval_requested_at IS NOT NULL",
+            self._owner_params,
+        ).fetchone()[0]
+
+        if waiting >= self.MAX_WAITING:
+            raise ServiceError(
+                "kids.ask.limit", "You have {count} requests waiting. Wait for a parent to answer some first.",
+                params={"count": waiting}, status=409,
+            )
+
+
 class KidRequests:
     """What a child may ask a parent for, and what became of it (internal #174,
     the internal design notes "Ask a parent").
@@ -563,14 +709,13 @@ class KidRequests:
     RECENT = timedelta(hours=24)
     RECENT_LIMIT = 20
     ANSWERED_FOR = timedelta(days=30)
-    RETRY_AFTER = timedelta(days=7)
-    MAX_WAITING = 10
+    MAX_WAITING = AskLimits.MAX_WAITING
 
-    ASK_CAN = "can"
-    ASK_WAITING = "waiting"
-    ASK_DECLINED = "declined"
+    ASK_CAN = AskLimits.CAN
+    ASK_WAITING = AskLimits.WAITING
+    ASK_DECLINED = AskLimits.DECLINED
 
-    # AdGuard's own lists are not the household's choice to ask around.
+    # The filter lists are not the household's choice to ask around.
     _NEVER_ASKED = frozenset(UNAPPROVABLE_REASONS) | {"dns_native_filter_deny"}
 
     def __init__(self, conn: sqlite3.Connection, device: KidDevice, client_ip: str,
@@ -580,15 +725,24 @@ class KidRequests:
         self._client_ip = client_ip
         self._now = now or datetime.now(timezone.utc)
         self._lists = FilterLists(conn, client_ip)
+        self._limits = AskLimits.of(conn, device.user_id, device.row["id"], self._now)
 
     # ---- reading ----
 
     def to_json(self) -> dict:
-        return {
+        found = {
             "recent": self._recent(),
             "requests": self._requests(),
             "youtube_waiting": self._youtube_waiting(),
         }
+        # Only when another section is switched on for the device, so a
+        # YouTube-only answer is unchanged (tests/golden/youtube).
+        waiting = self._integration_waiting()
+
+        if waiting:
+            found["integration_waiting"] = waiting
+
+        return found
 
     def ask_state(self, answer: dict) -> str | None:
         """Whether the site of a check answer can be asked for."""
@@ -605,31 +759,13 @@ class KidRequests:
         return answer.get("verdict") == SiteCheck.BLOCKED and cause.get("kind") in kinds
 
     def _owner(self) -> tuple[str, tuple]:
-        if self._device.user_id is not None:
-            return "user_id = ?", (self._device.user_id,)
-
-        return "user_id IS NULL AND device_id = ?", (self._device.row["id"],)
+        return self._limits.owner
 
     def _since(self, span: timedelta) -> str:
         return timefmt.iso_utc_dt(self._now - span)
 
     def _state(self, site: str, series_id: str | None) -> str:
-        owner, params = self._owner()
-        same = f"{owner} AND lower(domain) = ? AND series_id IS ?"
-        key = (*params, site.lower(), series_id)
-
-        if self._conn.execute(
-            f"SELECT 1 FROM access_log WHERE {same} AND approval_requested_at IS NOT NULL LIMIT 1", key
-        ).fetchone():
-            return self.ASK_WAITING
-
-        if self._conn.execute(
-            f"SELECT 1 FROM access_log WHERE {same} AND approval_answer = ? AND approval_answered_at >= ? LIMIT 1",
-            (*key, ANSWER_DISMISSED, self._since(self.RETRY_AFTER)),
-        ).fetchone():
-            return self.ASK_DECLINED
-
-        return self.ASK_CAN
+        return self._limits.state(site, series_id)
 
     def _recent(self) -> list[dict]:
         rows = self._conn.execute(
@@ -696,7 +832,12 @@ class KidRequests:
 
     def _still_blocked(self, row: sqlite3.Row) -> dict | None:
         """Why what the row was denied is still blocked now, or None when
-        it no longer is (approved since, or its schedule ended)."""
+        it no longer is (approved since, or its schedule ended). An
+        integration folder's own refusal is the folder's to say."""
+        folder = FOLDER_APPROVERS.get(row["reason"])
+        if folder is not None:
+            return folder.kid_block(self._conn, row, self._device.user_id)
+
         if row["series_id"]:
             user_id = self._device.user_id
             approved = user_id is not None and matching.user_has_show(self._conn, user_id, row["series_id"])
@@ -714,9 +855,10 @@ class KidRequests:
         return self._blocked_by_a_category_list(row)
 
     def _blocked_by_a_category_list(self, row: sqlite3.Row) -> dict | None:
-        """A category too large for rules is a list in AdGuard, which is
-        asked whether it still blocks the site. No answer, no entry."""
-        if row["reason"] != adguard_report_sync.CATEGORY_REASON:
+        """A category too large for rules is applied by the DNS App from its
+        set file; the App is asked whether it still blocks the site. No
+        answer, no entry."""
+        if row["reason"] != dns_report_sync.REASON_CATEGORY:
             return None
 
         try:
@@ -724,18 +866,21 @@ class KidRequests:
         except FilterListsUnavailable:
             return None
 
-        if listed is None or listed.kind != filter_lists.KIND_CATEGORY:
+        if listed is None or listed.kind != dns_list_check.KIND_CATEGORY:
             return None
 
         return {"kind": site_policy.KIND_CATEGORY, "name": listed.name}
 
     def _requests(self) -> list[dict]:
         owner, params = self._owner()
+        # Two halves, not one OR: each half reads its own partial index
+        # (waiting, answered), where the OR read the whole table (internal #463).
         rows = self._conn.execute(
-            f"SELECT * FROM access_log WHERE {owner} AND (approval_requested_at IS NOT NULL "
-            "OR (approval_answer IS NOT NULL AND approval_answered_at >= ?)) "
+            f"SELECT * FROM (SELECT * FROM access_log WHERE {owner} AND approval_requested_at IS NOT NULL "
+            f"UNION SELECT * FROM access_log WHERE {owner} AND approval_answer IS NOT NULL "
+            "AND approval_answered_at >= ?) "
             "ORDER BY COALESCE(approval_requested_at, approval_answered_at) DESC, id DESC LIMIT 50",
-            (*params, self._since(self.ANSWERED_FOR)),
+            (*params, *params, self._since(self.ANSWERED_FOR)),
         ).fetchall()
 
         titles = self._titles(rows)
@@ -751,11 +896,17 @@ class KidRequests:
         else:
             state = KidRequests.ASK_DECLINED
 
-        return {
+        found = {
             "id": row["id"], "site": row["domain"], "show": show, "state": state,
             "asked_at": timefmt.iso_utc(row["approval_requested_at"]),
             "answered_at": timefmt.iso_utc(row["approval_answered_at"]),
         }
+        # An integration folder's own request: the Kids Dashboard words it
+        # from that folder's text. Absent otherwise (tests/golden).
+        integration = FOLDER_REASONS.get(row["reason"] or "")
+        if integration is not None:
+            found["integration"] = integration
+        return found
 
     def _youtube_waiting(self) -> int:
         owner, params = self._owner()
@@ -763,6 +914,23 @@ class KidRequests:
         return self._conn.execute(
             f"SELECT COUNT(*) FROM yt_requests WHERE {owner} AND status = 'pending'", params
         ).fetchone()[0]
+
+    def _integration_waiting(self) -> dict[str, int]:
+        """Requests waiting on the Watch page for each other section the
+        device's person has it switched on for, by key; the page says how
+        many and opens that section's tab."""
+        owner, params = self._owner()
+        waiting = {}
+
+        for section in watch_viewer.sections():
+            if section.request_table is None or not section.switched_on(self._conn, self._device.row):
+                continue
+
+            waiting[section.key] = self._conn.execute(
+                f"SELECT COUNT(*) FROM {section.request_table} WHERE {owner} AND status = 'pending'", params
+            ).fetchone()[0]
+
+        return waiting
 
     # ---- asking ----
 
@@ -794,7 +962,7 @@ class KidRequests:
                                status=409)
 
         if state == self.ASK_CAN:
-            self._refuse_over_the_limit()
+            self._limits.refuse_over_the_limit()
             self._conn.execute(
                 "UPDATE access_log SET approval_requested_at = ?, approval_answer = NULL, "
                 "approval_answered_at = NULL WHERE id = ?",
@@ -803,18 +971,6 @@ class KidRequests:
             self._conn.commit()
 
         return {"site": site, "ask": self.ASK_WAITING}
-
-    def _refuse_over_the_limit(self) -> None:
-        owner, params = self._owner()
-        waiting = self._conn.execute(
-            f"SELECT COUNT(*) FROM access_log WHERE {owner} AND approval_requested_at IS NOT NULL", params
-        ).fetchone()[0]
-
-        if waiting >= self.MAX_WAITING:
-            raise ServiceError(
-                "kids.ask.limit", "You have {count} requests waiting. Wait for a parent to answer some first.",
-                params={"count": waiting}, status=409,
-            )
 
     def _row_for_site(self, answer: dict) -> int:
         """The device's own recent denial of this site, or a new row
@@ -865,4 +1021,5 @@ class KidHome:
             "rules": rules.to_json(),
             "tiles": ServiceTiles(self._conn, self._device, rules.now()).to_json(),
             "news_unseen": sum(IntegrationNews(self._conn, self._device.user_id).unseen_counts().values()),
+            "alerts": KidAlertsOffer(self._conn, self._device.row["id"], self._device.user_id).to_json(),
         }

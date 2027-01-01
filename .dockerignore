@@ -1,7 +1,7 @@
 # Build context hygiene (the internal planning notes). Every
 # root-context Dockerfile copies explicit paths; none needs these.
-# Security: .env (dashboard and AdGuard passwords) never reaches the
-# build daemon.
+# Security: .env (the dashboard password, Technitium's password and API
+# token) never reaches the build daemon.
 .git
 .github
 .claude
@@ -12,6 +12,10 @@
 .scratch_*
 docs
 tests
+# An integration folder's own tests and docs (common/integration_folders.py).
+integrations/*/tests
+integrations/*/docs
+integrations/conftest.py
 
 # SPA: dependencies and outputs are rebuilt inside the image.
 **/node_modules
@@ -23,3 +27,10 @@ spa/blob-report
 spa/e2e/.auth
 spa/.yarn/cache
 spa/.yarn/install-state.gz
+
+# dns-plugin: host build outputs and the reference DLLs never enter the
+# context; the image's plugin-build stage restores and builds from source.
+dns-plugin/**/bin
+dns-plugin/**/obj
+dns-plugin/**/TestResults
+dns-plugin/refs

@@ -48,7 +48,7 @@ describe('AccessSelector', () => {
     );
     const onChange = vi.fn<(v: AccessSelection) => void>();
     renderPage(<Harness onChange={onChange} />);
-    await userEvent.type(screen.getByLabelText('Users'), 'Al');
+    await userEvent.type(screen.getByLabelText('Children'), 'Al');
     await userEvent.click(await screen.findByRole('option', { name: 'Alex' }));
     expect(onChange).toHaveBeenLastCalledWith({ ...EMPTY_ACCESS, user_ids: [3] });
     expect(screen.getByRole('button', { name: 'Alex' })).toBeInTheDocument(); // the chip
@@ -64,6 +64,6 @@ describe('AccessSelector', () => {
   it('everyoneOnly hides the pickers', () => {
     renderPage(<Harness onChange={vi.fn()} everyoneOnly />);
     expect(screen.getByRole('checkbox', { name: 'Everyone' })).toBeInTheDocument();
-    expect(screen.queryByLabelText('Users')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Children')).not.toBeInTheDocument();
   });
 });

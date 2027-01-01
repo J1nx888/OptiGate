@@ -1,5 +1,5 @@
 """controller/sni_router_sync.py: the sni-router (HAProxy) domain-list
-sync, the ECH-strip divergence check, backend-stats capture, and the
+sync, backend-stats capture, and the
 periodic sync loop.
 
 HAProxy's runtime admin socket is faked with a REAL AF_UNIX socket
@@ -7,9 +7,7 @@ HAProxy's runtime admin socket is faked with a REAL AF_UNIX socket
 one-command-per-connection protocol) driven manually from a background
 thread -- same "real socket, fake peer" testing style
 test_controller_ipc_client.py already uses for WorkerClient, not a
-mock of the socket layer itself. AdGuard access always goes through
-adguard_client/adguard_sync, which every test here fakes -- consistent
-with test_controller_adguard_sync.py's own conventions.
+mock of the socket layer itself.
 """
 from __future__ import annotations
 
@@ -21,7 +19,6 @@ import time
 
 import pytest
 
-import adguard_sync
 import db
 import sni_router_sync
 from haproxy_admin_client import HAProxyAdminConnectionError
@@ -181,7 +178,17 @@ def test_sync_once_wraps_patterns_in_suffix_anchor_and_case_insensitive_flag(con
     # (common/matching.py's domain_suffix_regex_body()), case-insensitive
     # for HAProxy's PCRE2 matching against req.ssl_sni,lower -- and the
     # backslashes must survive HAProxy's CLI unescaping intact (internal #50).
-    assert _live(server, config_dir, "bump_splice_domains.lst") == [r"(?i)(?:^|\.)(?:crunchyroll\.com)$"]
+    assert _live(server, config_dir, "bump_splice_domains.lst") == [r"(?i)(?:^|\.)(?:crunchyroll\.com)\.*$"]
+
+
+@pytest.mark.parametrize("name, goes_to_squid", [
+    ("youtube.com", True), ("www.youtube.com", True), ("youtube.com.", True), ("www.youtube.com..", True),
+    ("notyoutube.com", False), ("youtube.com.evil.net", False), ("youtube.comx", False),
+])
+def test_a_names_trailing_dots_do_not_take_it_past_squid(name, goes_to_squid):
+    """internal #823: HAProxy 2.6 relayed `youtube.com.` straight out."""
+    (pattern,) = sni_router_sync._acl_patterns_for_domains([r"youtube\.com"])
+    assert bool(re.search(pattern, name)) is goes_to_squid
 
 
 def test_sync_once_writes_atomic_file_with_the_same_patterns(conn, tmp_path, fake_admin):
@@ -192,7 +199,7 @@ def test_sync_once_writes_atomic_file_with_the_same_patterns(conn, tmp_path, fak
     sni_router_sync.sync_once(conn, socket_path, config_dir)
 
     on_disk = (tmp_path / "sni_router_config" / "bump_splice_domains.lst").read_text().splitlines()
-    assert on_disk == [r"(?i)(?:^|\.)(?:crunchyroll\.com)$"]
+    assert on_disk == [r"(?i)(?:^|\.)(?:crunchyroll\.com)\.*$"]
     # No leftover .tmp file -- os.replace() must have moved it into place.
     assert not (tmp_path / "sni_router_config" / "bump_splice_domains.lst.tmp").exists()
 
@@ -214,7 +221,7 @@ def test_sync_once_replaces_the_live_acl_in_one_versioned_commit_never_a_clear(c
 
     domain_commands = [c.split(" ", 1)[0] for c in server.received if "bump_splice_domains.lst" in c]
     assert domain_commands == ["show", "prepare", "add", "commit"]
-    assert _live(server, config_dir, "bump_splice_domains.lst") == [r"(?i)(?:^|\.)(?:crunchyroll\.com)$"]
+    assert _live(server, config_dir, "bump_splice_domains.lst") == [r"(?i)(?:^|\.)(?:crunchyroll\.com)\.*$"]
 
 
 def test_sync_once_pushes_nothing_when_the_live_acl_already_matches(conn, tmp_path, fake_admin):
@@ -236,11 +243,11 @@ def test_sync_once_repairs_a_live_acl_that_drifted(conn, tmp_path, fake_admin):
     config_dir = _config_dir(tmp_path)
     _insert_domain(conn, "crunchyroll\\.com", mode="bump")
     sni_router_sync.sync_once(conn, socket_path, config_dir)
-    server.acls[f"{config_dir}/bump_splice_domains.lst"] = ["(?i)(?:^|.)(?:crunchyroll.com)$"]
+    server.acls[f"{config_dir}/bump_splice_domains.lst"] = ["(?i)(?:^|.)(?:crunchyroll.com).*$"]
 
     sni_router_sync.sync_once(conn, socket_path, config_dir)
 
-    assert _live(server, config_dir, "bump_splice_domains.lst") == [r"(?i)(?:^|\.)(?:crunchyroll\.com)$"]
+    assert _live(server, config_dir, "bump_splice_domains.lst") == [r"(?i)(?:^|\.)(?:crunchyroll\.com)\.*$"]
 
 
 def test_sync_once_raises_when_haproxy_rejects_a_pattern(conn, tmp_path, fake_admin):
@@ -274,70 +281,6 @@ def test_sync_once_raises_on_unreachable_admin_socket(conn, tmp_path):
 
     with pytest.raises(HAProxyAdminConnectionError):
         sni_router_sync.sync_once(conn, nonexistent_socket, config_dir)
-
-
-def test_sync_once_skips_ech_divergence_check_without_adguard_credentials(conn, tmp_path, fake_admin, monkeypatch):
-    socket_path, server = fake_admin
-    config_dir = _config_dir(tmp_path)
-    calls = []
-    monkeypatch.setattr(sni_router_sync.adguard_sync, "build_ech_strip_rules", lambda *a, **k: calls.append(1) or [])
-
-    sni_router_sync.sync_once(conn, socket_path, config_dir)  # no adguard_url/username/password
-
-    assert calls == [], "the ECH divergence check must not run at all without AdGuard credentials"
-
-
-def test_ech_divergence_check_logs_system_event_when_rule_missing(conn, tmp_path, fake_admin, monkeypatch):
-    socket_path, server = fake_admin
-    config_dir = _config_dir(tmp_path)
-    expected_rule = "/(?i)(?:^|\\.)(?:crunchyroll\\.com)$/$client=192.168.1.10,dnstype=HTTPS"
-    monkeypatch.setattr(sni_router_sync.adguard_sync, "build_ech_strip_rules", lambda *a, **k: [expected_rule])
-    monkeypatch.setattr(sni_router_sync.adguard_client, "get_custom_rules", lambda *a, **k: [])  # rule missing
-
-    sni_router_sync.sync_once(
-        conn, socket_path, config_dir,
-        adguard_url="http://x", adguard_username="a", adguard_password="b",
-    )
-
-    events = conn.execute("SELECT * FROM system_events WHERE source = 'sni_router_ech_check'").fetchall()
-    assert len(events) == 1
-    assert events[0]["severity"] == "error"
-    assert "1 expected ECH-strip rule" in events[0]["message"]
-
-
-def test_ech_divergence_check_silent_when_rule_present(conn, tmp_path, fake_admin, monkeypatch):
-    socket_path, server = fake_admin
-    config_dir = _config_dir(tmp_path)
-    expected_rule = "/(?i)(?:^|\\.)(?:crunchyroll\\.com)$/$client=192.168.1.10,dnstype=HTTPS"
-    monkeypatch.setattr(sni_router_sync.adguard_sync, "build_ech_strip_rules", lambda *a, **k: [expected_rule])
-    monkeypatch.setattr(sni_router_sync.adguard_client, "get_custom_rules", lambda *a, **k: [expected_rule])
-
-    sni_router_sync.sync_once(
-        conn, socket_path, config_dir,
-        adguard_url="http://x", adguard_username="a", adguard_password="b",
-    )
-
-    events = conn.execute("SELECT * FROM system_events WHERE source = 'sni_router_ech_check'").fetchall()
-    assert events == []
-
-
-def test_ech_divergence_check_is_best_effort_on_adguard_error(conn, tmp_path, fake_admin, monkeypatch):
-    """An AdGuard-side failure here must not fail the rest of the sync
-    cycle -- the domain-list sync is this module's real job."""
-    socket_path, server = fake_admin
-    config_dir = _config_dir(tmp_path)
-    monkeypatch.setattr(sni_router_sync.adguard_sync, "build_ech_strip_rules", lambda *a, **k: ["/some/rule/"])
-
-    def _boom(*a, **k):
-        raise sni_router_sync.adguard_client.AdGuardError("adguard unreachable")
-
-    monkeypatch.setattr(sni_router_sync.adguard_client, "get_custom_rules", _boom)
-
-    count = sni_router_sync.sync_once(
-        conn, socket_path, config_dir,
-        adguard_url="http://x", adguard_username="a", adguard_password="b",
-    )
-    assert count == 0  # completed without raising
 
 
 _SAMPLE_SHOW_STAT_CSV = (
@@ -491,3 +434,31 @@ def test_a_relay_problem_is_its_own_status_not_a_failed_domain_sync(conn, tmp_pa
         task.stop()
 
     assert "route_localnet" in db.get_setting(conn, sni_router_sync.RELAY_PROBLEM_SETTING)
+
+
+@pytest.mark.parametrize("unusable", [r"(?a:site)\.example", "bad\n\\.example", "tab\t\\.example"])
+def test_a_rule_haproxy_cannot_read_is_left_out_and_reported_once(conn, tmp_path, fake_admin, unusable):
+    """internal #463, #823: over one such rule HAProxy refused the whole list, every cycle and at its next start."""
+    socket_path, server = fake_admin
+    config_dir = _config_dir(tmp_path)
+    _insert_domain(conn, r"good\.example", mode="bump")
+    _insert_domain(conn, unusable, mode="splice")
+
+    assert sni_router_sync.sync_once(conn, socket_path, config_dir) == 1
+    sni_router_sync.sync_once(conn, socket_path, config_dir)
+
+    assert _live(server, config_dir, "bump_splice_domains.lst") == [r"(?i)(?:^|\.)(?:good\.example)\.*$"]
+    assert repr(unusable) in db.get_setting(conn, sni_router_sync.LEFT_OUT_SETTING)
+    assert _rule_events(conn) == ["error"]
+
+    conn.execute("DELETE FROM domains WHERE pattern = ?", (unusable,))
+    sni_router_sync.sync_once(conn, socket_path, config_dir)
+
+    assert db.get_setting(conn, sni_router_sync.LEFT_OUT_SETTING) is None
+    assert _rule_events(conn) == ["error", "recovery"]
+
+
+def _rule_events(conn):
+    return [row["severity"] for row in conn.execute(
+        "SELECT severity FROM system_events WHERE source = 'sni_router_rules' ORDER BY id")]
+

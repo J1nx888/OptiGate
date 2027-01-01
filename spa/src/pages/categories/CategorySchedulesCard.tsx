@@ -8,15 +8,15 @@ import { Trans, useTranslation } from 'react-i18next';
 import { categoriesApi, type CategoryDetail, type OtherSchedule } from '@/api/endpoints/categories';
 import type { ScheduleRow } from '@/api/endpoints/users';
 import { AppLink } from '@/components/AppLink';
-import { StatusChip } from '@/components/badges';
 import { type Column, DataTable } from '@/components/DataTable';
 import { Hint, SectionCard } from '@/components/SectionCard';
 import { useActionMutation } from '@/hooks/useActionMutation';
+import { rulesPath } from '@/pages/rules/sections';
 import { useScheduleColumns } from '@/schedules/scheduleColumns';
 
-import { CATEGORY_SCHEDULE_INVALIDATE } from './shared';
+import { CATEGORY_INVALIDATE } from './shared';
 
-const SCHEDULES_LINK = { a: <AppLink to="/schedules" /> };
+const SCHEDULES_LINK = { a: <AppLink to={rulesPath('schedules')} /> };
 
 /** The schedules a category is blocked during (internal #256): who each is set
  *  for, its windows and flags, whether it is on now; add it to another
@@ -29,28 +29,11 @@ export function CategorySchedulesCard({ data }: { data: CategoryDetail }) {
   const shared = useScheduleColumns<ScheduleRow>(from);
   const remove = useActionMutation({
     mutationFn: categoriesApi.removeFromSchedule,
-    invalidate: CATEGORY_SCHEDULE_INVALIDATE,
+    invalidate: CATEGORY_INVALIDATE,
   });
-  // A list this size reaches AdGuard only as one household-wide switch, so
-  // it is enforced only on a schedule set for Everyone.
-  const notEnforced = (s: { is_global: boolean }) => data.over_threshold && !s.is_global;
 
   const columns: Column<ScheduleRow>[] = [
-    {
-      ...shared.name,
-      cell: (s) => (
-        <Stack spacing={0.5} sx={{ alignItems: 'flex-start' }}>
-          {shared.name.cell(s)}
-          {notEnforced(s) && (
-            <StatusChip
-              tone="pending"
-              label={t('detail.schedules_not_enforced')}
-              title={t('detail.schedules_not_enforced_title', { max: data.max_scoped })}
-            />
-          )}
-        </Stack>
-      ),
-    },
+    shared.name,
     shared.when,
     shared.appliesTo,
     shared.now,
@@ -99,7 +82,6 @@ export function CategorySchedulesCard({ data }: { data: CategoryDetail }) {
               key={data.other_schedules.map((s) => s.id).join(',')}
               id={id}
               options={data.other_schedules}
-              notEnforced={notEnforced}
             />
           ) : (
             <Hint>{t('detail.schedules_in_all')}</Hint>
@@ -110,20 +92,12 @@ export function CategorySchedulesCard({ data }: { data: CategoryDetail }) {
   );
 }
 
-function AddToScheduleForm({
-  id,
-  options,
-  notEnforced,
-}: {
-  id: number;
-  options: OtherSchedule[];
-  notEnforced: (s: OtherSchedule) => boolean;
-}) {
+function AddToScheduleForm({ id, options }: { id: number; options: OtherSchedule[] }) {
   const { t } = useTranslation(['categories', 'schedules']);
   const [picked, setPicked] = useState<number | ''>('');
   const add = useActionMutation({
     mutationFn: categoriesApi.addToSchedule,
-    invalidate: CATEGORY_SCHEDULE_INVALIDATE,
+    invalidate: CATEGORY_INVALIDATE,
     onSuccess: () => {
       setPicked('');
     },
@@ -133,7 +107,6 @@ function AddToScheduleForm({
       s.is_global && t('schedules:row.everyone'),
       s.lockout_all && t('schedules:full_lockout'),
       s.is_fallback && t('schedules:fallback'),
-      notEnforced(s) && t('detail.schedules_everyone_only'),
     ].filter(Boolean);
   const chosen = options.find((s) => s.id === picked);
   return (
@@ -163,7 +136,7 @@ function AddToScheduleForm({
         {options.map((s) => {
           const f = flags(s);
           return (
-            <MenuItem key={s.id} value={s.id} disabled={notEnforced(s)}>
+            <MenuItem key={s.id} value={s.id}>
               {f.length
                 ? t('detail.schedules_option', { name: s.name, flags: f.join(', ') })
                 : s.name}

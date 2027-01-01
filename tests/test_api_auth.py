@@ -61,6 +61,44 @@ def test_sixth_attempt_within_a_minute_is_rate_limited_even_with_the_right_passw
     assert resp.headers["Retry-After"] == "60"
 
 
+def _from(client, address):
+    client.environ_base["REMOTE_ADDR"] = address
+    return client
+
+
+def test_ten_wrong_admin_passwords_from_many_addresses_lock_the_account_for_fifteen_minutes_gh463(api_client):
+    for n in range(10):
+        assert _login(_from(api_client, f"192.168.1.{10 + n}"), password="nope").status_code == 401
+
+    resp = _login(_from(api_client, "192.168.1.200"))
+
+    assert resp.status_code == 429
+    assert resp.get_json()["error"]["code"] == "auth.account_rate_limited"
+    assert resp.headers["Retry-After"] == str(15 * 60)
+
+
+def test_guesses_that_name_another_account_never_lock_the_admin_out_gh463(api_client):
+    for n in range(20):
+        _from(api_client, f"192.168.1.{10 + n}").post(LOGIN, json={"username": "someone", "password": "nope"})
+
+    assert _login(_from(api_client, "192.168.1.200")).status_code == 200
+
+
+def test_a_refused_sign_in_is_answered_before_its_body_is_read_gh463(api_client):
+    for _ in range(5):
+        _login(api_client, password="nope")
+
+    resp = api_client.post(LOGIN, data="{not json", content_type="application/json")
+
+    assert resp.status_code == 429
+
+
+def test_a_sign_in_body_larger_than_a_login_needs_is_refused_gh463(api_client):
+    resp = api_client.post(LOGIN, json={"username": API_ADMIN_USER, "password": "x" * (32 * 1024)})
+
+    assert resp.status_code == 413
+
+
 def test_basic_auth_opens_nothing_even_with_the_right_password(api_client):
     """The classic interface's Basic auth is gone (the internal planning notes): a
     browser's remembered login, or a script's, is never a sign-in, and no

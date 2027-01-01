@@ -122,7 +122,7 @@ def test_adguard_allowlist_can_be_inserted_and_joined_through_all_three_scope_ta
 # category_overrides -> adguard_allowlist port (2026-09-18)
 # ============================================================
 # category_overrides is retired as an admin-facing mechanism -- see
-# controller/adguard_sync.py's build_category_deny_rules() docstring and
+# controller/dns_sets.py's CategoryEntries docstring and
 # dashboard.py's now-removed "Add exception" card. _migrate() ports any
 # pre-existing row into an equivalent global adguard_allowlist entry (the
 # only faithful equivalent, since category_overrides never had any

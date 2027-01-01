@@ -42,7 +42,7 @@ function Points({ children }: { children: ReactNode }) {
   );
 }
 
-/** Integrations → YouTube → "How to get an API key": the same steps as
+/** Integrations → YouTube → "How to get the key": the same steps as
  *  docs/features/youtube-api-key.md, where the admin needs them. Keep
  *  the two in step. */
 export function YouTubeKeyHelpPage() {

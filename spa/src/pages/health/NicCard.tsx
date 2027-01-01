@@ -3,7 +3,7 @@ import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { Trans, useTranslation } from 'react-i18next';
 
-import { healthKeys, type Nic, resetNicBaseline } from '@/api/endpoints/health';
+import { healthKeys, type Nic, type NicLive, resetNicBaseline } from '@/api/endpoints/health';
 import { StatusChip } from '@/components/badges';
 import { Hint, SectionCard } from '@/components/SectionCard';
 import { formatTimestamp } from '@/datetime/format';
@@ -11,6 +11,7 @@ import { useHouseholdZone } from '@/datetime/useHouseholdZone';
 import { useActionMutation } from '@/hooks/useActionMutation';
 
 import { CardTitle } from './CardTitle';
+import { NicLiveSection } from './NicLiveSection';
 import { RICH } from './richText';
 
 /** "0.02%", "1.2%": two significant figures, as the server words it
@@ -23,7 +24,15 @@ function formatRate(rate: number): string {
 
 /** NIC load balancing: RPS state, hardware drop counters, and the
  *  "since you reset them" baseline (software-only, never the real NIC). */
-export function NicCard({ nic }: { nic: Nic }) {
+export function NicCard({
+  nic,
+  live,
+  collectorRunning,
+}: {
+  nic: Nic;
+  live: NicLive;
+  collectorRunning: boolean;
+}) {
   const { t } = useTranslation('health');
   const zone = useHouseholdZone();
   const reset = useActionMutation({
@@ -125,6 +134,7 @@ export function NicCard({ nic }: { nic: Nic }) {
         </Button>
         <Hint sx={{ mt: 1 }}>{t('nic.reset_hint')}</Hint>
       </div>
+      <NicLiveSection live={live} collectorRunning={collectorRunning} />
     </SectionCard>
   );
 }

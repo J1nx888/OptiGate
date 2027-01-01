@@ -137,7 +137,7 @@ def _run_script(monkeypatch, capsys, args, passphrase=PASSPHRASE):
 
 @pytest.mark.parametrize("kdf", [secret_envelope.ARGON2ID, FAST])
 def test_the_stand_alone_script_opens_a_backup_the_dashboard_made(monkeypatch, capsys, tmp_path, kdf):
-    """The same zip layout services/settings.backup_zip() writes."""
+    """The same zip layout services/settings_backup.BackupExport.zip() writes."""
     path = tmp_path / "backup.zip"
     with zipfile.ZipFile(path, "w") as zf:
         zf.writestr("config.json", "{}")

@@ -17,6 +17,7 @@ import { useWatchServerText } from '@/watch/useWatchServerText';
 
 import { type AskState, type CheckAnswer, kidsActions, kidsKeys } from './api';
 import { AskControl, RecentBlocks } from './RequestsScreen';
+import { YouTubeAnswer } from './YouTubeAnswer';
 
 /** The server keeps the host name only; this is its own limit on what is typed. */
 const MAX_INPUT = 2048;
@@ -102,7 +103,8 @@ export function CheckScreen({ zone, arrivedFor = '' }: CheckScreenProps) {
           </Button>
         </Stack>
       </Box>
-      {check.data && (
+      {check.data?.youtube && <YouTubeAnswer answer={check.data.youtube} />}
+      {check.data && !check.data.youtube && (
         <Answer
           answer={check.data}
           zone={zone}

@@ -226,6 +226,7 @@ def test_events_when_a_gap_appears_and_when_it_is_closed(conn):
     state = schedule_coverage.check_once(conn, state, now_utc=MON + timedelta(days=1))
     assert len(_events(conn)) == 1
     assert _events(conn)[0][0] == "error" and "Alex has no schedule active Mon 20:00-20:30" in _events(conn)[0][1]
+    assert "in Rules > Schedules." in _events(conn)[0][1]
     _schedule(conn, "Default", [(EVERY_DAY, "00:00", "00:00")], user_id=uid, fallback=1)
     schedule_coverage.check_once(conn, state, now_utc=MON + timedelta(days=1))
     assert _events(conn)[1] == ("recovery", "Alex has a schedule active all week again")

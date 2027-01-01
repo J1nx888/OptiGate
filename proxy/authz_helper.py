@@ -6,12 +6,19 @@ every plain-HTTP request from a bump_v4 device, regardless of that
 domain's own mode, since plain HTTP has no SNI/TLS stage for
 sni_helper.py's own trusted/bump/splice checks to run against first.
 
-Protocol (format `%>a %DST %PATH %>la %>lp %{Referer}>h %DATA`): one line
-per request, seven percent-encoded fields, respond "OK" or "ERR".
+Protocol (format `%>a %DST %PATH %>la %>lp %{Referer}>h %METHOD %ssl::>sni %DATA`):
+one line per request, nine percent-encoded fields, respond "OK" or "ERR".
 `%>la`/`%>lp` are the address and port the device actually connected to
 (intercept mode recovers them from the kernel), used by the plain-HTTP
 destination check below. `%{Referer}>h` is the request's Referer ("-"
-when absent), used only by the YouTube Curated check below. The trailing
+when absent), used only by the YouTube Curated check below. `%METHOD` is
+the request method (GET, POST, ...; CONNECT for the tunnel itself),
+handed to every integration's check so it can tell a write from a read
+on the same path; nothing built in decides on it. `%ssl::>sni` is the
+name the device's TLS connection was opened to ("-" for plain HTTP):
+Squid sends a decrypted request down that connection, whatever its Host
+header says, so a Host that isn't that name is refused (see below).
+The trailing
 %DATA field is
 always "-" and otherwise unused -- it must still be declared and
 consumed, because Squid always appends %DATA to an external_acl_type FORMAT
@@ -28,6 +35,14 @@ allowed site while connecting to another one, and get the allowed
 site's verdict. A mismatch is denied as `address_mismatch`; when no
 resolver answers, `address_unverified` (fails closed).
 
+A decrypted HTTPS request must name the site its connection was opened
+to. Squid checks the server's certificate against the SNI, never against
+the Host header, so `Host: other.example` on a connection to a bump-mode
+site would be judged as other.example while that site answers it. A
+mismatch is denied as `address_mismatch`, like plain HTTP's. Browsers
+never send one: Squid speaks HTTP/1.1 to them, and they only share a
+connection between names over HTTP/2.
+
 For a plain-HTTP request, an unconfigured or 'trusted' domain is allowed
 outright and a 'splice' domain gets the same per-user/group/device check
 as sni_helper.py's handle_splice() -- mirroring what would happen over
@@ -38,8 +53,12 @@ HTTPS, since plain HTTP never reaches sni_helper.py's own checks. Only
   2. Domain must be globally allowed, or assigned to this device's user,
      its group, or the device itself directly -- see
      common/matching.py's device_domain_reason().
-  2b. If it's YouTube's embedded-player host (www.youtube-nocookie.com):
-     the YouTube Curated check, _decide_youtube() -- see its docstring.
+  2b. If it's an integration's decrypted host -- its embedded player's or
+     its own site's (SiteGrants.integration_at(); YouTube's
+     player is www.youtube-nocookie.com): that integration's check from
+     _HOST_DECISIONS, for YouTube _decide_youtube() -- see its docstring;
+     an integration folder's comes from its proxy.py
+     (common/integration_folders.py). None found: denied.
      Routed by hostname, not domains.kind (plan decision P1).
   3. If it's the Crunchyroll domain: resolve watch/playback requests to
      their parent show via the CMS API (cached) and check the user's show
@@ -52,6 +71,9 @@ HTTPS, since plain HTTP never reaches sni_helper.py's own checks. Only
      docstrings for which shapes fall in which bucket. Gated requests
      require a resolved user -- user_shows has no group/device
      equivalent, see decide()'s own "show_requires_user" case.
+     A path that could be read as another one (common/sent_path.py) is
+     refused first, here and in step 4: the checks read the decoded path,
+     the site is sent the path as Squid wrote it.
   4. Otherwise: the request's path must match one of the domain's
      configured allowed-paths. A domain with no path rules allows ONLY
      the bare root ("/") -- see `_path_allowed_or_bare_root()` -- so bump
@@ -72,14 +94,26 @@ sys.path.insert(0, "/opt/optigate")
 import cr_urls
 import destination_check
 import device_identity
+import integration_folders
 import integration_registry
 import matching
+import policy_snapshot
 import series_resolve
+import proxy_request
 import squid_helper
+import watch_origin
 import yt_api
 import yt_policy
+import yt_restricted
 import yt_urls
-from access_log_writer import AccessLogEntry, Decision
+from access_log_writer import Decision
+from own_rule import OwnRule
+from proxy_request import RequestLog
+from sent_path import SentPath
+from site_grants import SiteGrants
+
+# The helper's memory of every address seen for a name.
+_DESTINATIONS = destination_check.DestinationCheck(destination_check.SeenAddresses())
 
 
 def _split_host_port(dst: str) -> str:
@@ -105,24 +139,30 @@ def _series_name(conn, series_id: str | None) -> str | None:
     return row["series_name"] if row else None
 
 
+# Fields per line: the authz_check FORMAT's macros plus the trailing %DATA.
+FIELD_COUNT = 9
+# What Squid writes for a field it has no value for.
+_NOT_SENT = "-"
+
+
+def _comparable_name(name: str) -> str:
+    return name.lower().rstrip(".")
+
+
+def _names_connection_site(hostname: str, sni: str) -> bool:
+    """Whether a request names the site its TLS connection was opened to.
+    Plain HTTP has no SNI ("-"): nothing to compare."""
+    return sni == _NOT_SENT or _comparable_name(hostname) == _comparable_name(sni)
+
+
 def decide(conn, client_ip: str, dst: str, path: str, local_ip: str = "-", local_port: str = "-",
-           referer: str = "-", _data: str = "-") -> Decision:
+           referer: str = "-", method: str = "-", sni: str = "-", _data: str = "-") -> Decision:
     hostname = _split_host_port(dst)
     path = path or "/"
+    policy = policy_snapshot.SHARED.get(conn)
 
-    # Network-tier check first: a request whose source IP is not on the
-    # configured LAN is refused regardless of whether it maps to a known
-    # device. Deliberately before identity resolution: since
-    # common/identity.record_binding() rejects off-LAN IPs at discovery
-    # time, an off-LAN client has no device_bindings row to resolve, but
-    # must still be denied and logged as `outside_lan` -- so this check
-    # can't depend on a resolved identity.
-    if not matching.ip_in_configured_lan(conn, client_ip):
-        lan_uid, lan_uname, lan_did = device_identity.log_identity_fields(None, None)
-        return Decision(False, (AccessLogEntry(
-            user_id=lan_uid, username=lan_uname, domain=hostname,
-            path=path, allowed=False, reason="outside_lan", device_id=lan_did, ip_address=client_ip,
-        ),))
+    if not proxy_request.on_home_network(conn, policy, client_ip):
+        return RequestLog.of(None, None, hostname, path, client_ip).decision(False, proxy_request.OUTSIDE_LAN)
 
     # Resolve the DEVICE first, not the user -- a group- or device-only
     # assignment has no `users` row at all, but is still a real identity
@@ -134,29 +174,23 @@ def decide(conn, client_ip: str, dst: str, path: str, local_ip: str = "-", local
         return Decision.deny()
 
     user = device_identity.resolve_user_for_device(conn, device)
-    user_id, username, device_id = device_identity.log_identity_fields(device, user)
+    log = RequestLog.of(device, user, hostname, path, client_ip)
+
+    if not _names_connection_site(hostname, sni):
+        return log.decision(False, "address_mismatch")
 
     # Plain HTTP only: over HTTPS, Squid checks the server's certificate
     # against the name instead. "-" means Squid didn't say (not sent).
     if local_ip != "-" and local_port not in ("443", "-"):
-        verdict = destination_check.check(hostname, local_ip)
+        verdict = _DESTINATIONS.check(hostname, local_ip, destination_check.LOOKUPS)
         if verdict != destination_check.OK:
             reason = "address_mismatch" if verdict == destination_check.MISMATCH else "address_unverified"
-            return Decision(False, (AccessLogEntry(
-                user_id=user_id, username=username, domain=hostname,
-                path=path, allowed=False, reason=reason, device_id=device_id, ip_address=client_ip,
-            ),))
+            return log.decision(False, reason)
 
-    domain = matching.find_domain(conn, hostname)
+    domain = policy.find_domain(hostname)
 
     if domain is None:
-        # Unconfigured domains are default-allow at the DNS tier -- this
-        # plain-HTTP path must not re-deny one just because it isn't
-        # mode='bump'.
-        return Decision(True, (AccessLogEntry(
-            user_id=user_id, username=username, domain=hostname,
-            path=path, allowed=True, reason="unconfigured_domain", device_id=device_id, ip_address=client_ip,
-        ),))
+        return proxy_request.unconfigured(log)
 
     if domain["mode"] == "trusted":
         # Matches sni_helper.py's handle_trusted()/"trusted mode is
@@ -169,12 +203,7 @@ def decide(conn, client_ip: str, dst: str, path: str, local_ip: str = "-", local
         # the plain-HTTP version of the same per-user/group/device
         # authorization check, no path/show-level refinement (that's
         # bump-mode-only, below).
-        reason = matching.device_domain_reason(conn, device, domain)
-        allowed = reason is not None
-        return Decision(allowed, (AccessLogEntry(
-            user_id=user_id, username=username, domain=hostname,
-            path=path, allowed=allowed, reason=reason or "domain_not_assigned", device_id=device_id, ip_address=client_ip,
-        ),))
+        return proxy_request.splice_check(policy, device, domain, log)
 
     if domain["mode"] != "bump":
         # Unreachable in practice -- domains.mode's own CHECK constraint
@@ -182,15 +211,26 @@ def decide(conn, client_ip: str, dst: str, path: str, local_ip: str = "-", local
         # above. Defensive only.
         return Decision.deny()
 
-    reason = matching.device_domain_reason(conn, device, domain)
+    rules = SiteGrants(conn, policy)
+    reason = rules.reason(device, domain)
     if reason is None:
-        return Decision(False, (AccessLogEntry(
-            user_id=user_id, username=username, domain=hostname,
-            path=path, allowed=False, reason="domain_not_assigned", device_id=device_id, ip_address=client_ip,
-        ),))
+        return log.decision(False, proxy_request.NOT_ASSIGNED)
 
-    if hostname.lower() == yt_policy.EMBED_HOST:
-        return _decide_youtube(conn, device, user, hostname, path, referer, client_ip)
+    own = rules.own_rule(device, domain)
+    if own is not None:
+        # An integration uses this site, but not for this person: the
+        # parent's own rule decides (internal #823).
+        return _decide_by_own_rule(own, path, reason, log)
+
+    owner = rules.integration_at(hostname, domain)
+    if owner is not None:
+        check = _HOST_DECISIONS.get(owner.key)
+        if check is None:
+            # A registered player or site with no check is a broken
+            # install: the host is decrypted, so nothing of it may pass
+            # unchecked.
+            return Decision.deny()
+        return check(conn, device, user, hostname, path, referer, client_ip, local_ip, method=method)
 
     if domain["kind"] == "crunchyroll":
         if user is None:
@@ -199,10 +239,7 @@ def decide(conn, client_ip: str, dst: str, path: str, local_ip: str = "-", local
             # group/device-level show list to check against. Fails
             # closed rather than either silently allowing every show or
             # crashing on a None user_id below.
-            return Decision(False, (AccessLogEntry(
-                user_id=user_id, username=username, domain=hostname,
-                path=path, allowed=False, reason="show_requires_user", device_id=device_id, ip_address=client_ip,
-            ),))
+            return log.decision(False, "show_requires_user")
         if not integration_registry.enabled_for_user(conn, integration_registry.CRUNCHYROLL, user["id"]):
             # The integration is not switched on for this person (internal #172):
             # they are not managed by it, so no show check and no path
@@ -211,53 +248,58 @@ def decide(conn, client_ip: str, dst: str, path: str, local_ip: str = "-", local
             # Not logged: one row per request of a site nobody is
             # checking would bury the Report.
             return Decision.allow()
-        return _decide_crunchyroll(conn, user, hostname, path, domain, client_ip, device_id)
+        return _decide_crunchyroll(conn, policy, user, hostname, path, domain, log)
 
-    if not _path_allowed_or_bare_root(conn, domain["id"], path):
-        return Decision(False, (AccessLogEntry(
-            user_id=user_id, username=username, domain=hostname,
-            path=path, allowed=False, reason="path_not_allowed", device_id=device_id, ip_address=client_ip,
-        ),))
-
-    return Decision(True, (AccessLogEntry(
-        user_id=user_id, username=username, domain=hostname,
-        path=path, allowed=True, reason=reason, device_id=device_id, ip_address=client_ip,
-    ),))
+    return _decide_page(path, _path_allowed_or_bare_root(policy, domain["id"], path), reason, log)
 
 
-def _has_any_path_rules(conn, domain_id: int) -> bool:
-    row = conn.execute(
-        "SELECT 1 FROM domain_paths WHERE domain_id = ? LIMIT 1", (domain_id,)
-    ).fetchone()
-    return row is not None
+def _decide_by_own_rule(own: OwnRule, path: str, reason: str, log: RequestLog) -> Decision:
+    if own.mode != "bump":
+        return log.decision(True, reason)
+
+    allowed = policy_snapshot.PolicySnapshot.path_matches(own.paths, path) if own.paths else path == "/"
+    return _decide_page(path, allowed, reason, log)
 
 
-def _path_allowed_or_bare_root(conn, domain_id: int, path: str) -> bool:
+def _decide_page(path: str, allowed: bool, reason: str, log: RequestLog) -> Decision:
+    sent = SentPath.of(path)
+    if sent is None or sent.has_dot_segment():
+        return log.decision(False, "path_hidden")
+
+    if not allowed:
+        return log.decision(False, "path_not_allowed")
+
+    return log.decision(True, reason)
+
+
+def _path_allowed_or_bare_root(policy: policy_snapshot.PolicySnapshot, domain_id: int, path: str) -> bool:
     """Whether `path` is allowed for `domain_id`'s configured path rules,
     for both the generic bump-domain check above and Crunchyroll's own
     "OTHER request shape" fallback below. A domain with zero configured
     rows in `domain_paths` allows only the bare root ("/"),
     deny-by-default otherwise; a domain with at least one rule delegates
-    entirely to `matching.path_allowed()`."""
-    if _has_any_path_rules(conn, domain_id):
-        return matching.path_allowed(conn, domain_id, path)
+    entirely to the domain's own rules."""
+    if policy.has_path_rules(domain_id):
+        return policy.path_allowed(domain_id, path)
     return path == "/"
 
 
-def _decide_crunchyroll(conn, user, hostname: str, path: str, domain, client_ip: str | None = None,
-                        device_id: int | None = None) -> Decision:
-    username = user["username"]
+def _decide_crunchyroll(conn, policy: policy_snapshot.PolicySnapshot, user, hostname: str, path: str, domain,
+                        log: RequestLog) -> Decision:
+    """`log` names the person: a show check needs one."""
     url = f"https://{hostname}{path}"
     request = cr_urls.classify(url)
+    sent = SentPath.of(path)
+
+    if sent is None or sent.has_dot_segment() or (
+            request.kind is cr_urls.RequestKind.OTHER and sent.is_ambiguous()):
+        request = cr_urls.ClassifiedRequest(cr_urls.RequestKind.BLOCKED_SHAPE)
 
     if request.kind is cr_urls.RequestKind.CMS_OBJECTS:
         return Decision.allow()  # metadata only, matches v1 behavior
 
     if request.kind is cr_urls.RequestKind.BLOCKED_SHAPE:
-        return Decision(False, (AccessLogEntry(
-            user_id=user["id"], username=username, domain=hostname, ip_address=client_ip, device_id=device_id,
-            path=path, allowed=False, reason="blocked_shape",
-        ),))
+        return log.decision(False, "blocked_shape")
 
     if request.kind is cr_urls.RequestKind.OTHER:
         # Not a recognized watch/playback/series/CMS shape. Falls back
@@ -266,12 +308,9 @@ def _decide_crunchyroll(conn, user, hostname: str, path: str, domain, client_ip:
         # about isn't automatically open. defaults.py seeds this domain
         # with a real path list, so this fallback shouldn't normally be
         # reached.
-        if _path_allowed_or_bare_root(conn, domain["id"], path):
+        if _path_allowed_or_bare_root(policy, domain["id"], path):
             return Decision.allow()
-        return Decision(False, (AccessLogEntry(
-            user_id=user["id"], username=username, domain=hostname, ip_address=client_ip, device_id=device_id,
-            path=path, allowed=False, reason="path_not_allowed",
-        ),))
+        return log.decision(False, "path_not_allowed")
 
     if request.kind is cr_urls.RequestKind.SERIES_PAGE or request.kind is cr_urls.RequestKind.UP_NEXT:
         # Browsing/discovery, not watching -- owner policy from
@@ -291,26 +330,20 @@ def _decide_crunchyroll(conn, user, hostname: str, path: str, domain, client_ip:
     # WATCH_PAGE / PLAYBACK: resolve object/episode IDs to their parent series first.
     resolved = series_resolve.resolve_series_ids(conn, request.ids)
     if resolved is None:
-        return Decision(False, (AccessLogEntry(
-            user_id=user["id"], username=username, domain=hostname, ip_address=client_ip, device_id=device_id,
-            path=path, allowed=False, reason="resolution_failed",
-        ),))
+        return log.decision(False, "resolution_failed")
 
     entries = []
     for object_id in request.ids:
         series_id = resolved.get(object_id)
         show_ok = series_id is not None and matching.user_has_show(conn, user["id"], series_id)
-        entries.append(AccessLogEntry(
-            user_id=user["id"], username=username, domain=hostname, ip_address=client_ip, device_id=device_id,
-            path=path, allowed=show_ok,
-            reason="show_approved" if show_ok else "show_not_approved",
-            series_id=series_id, series_name=_series_name(conn, series_id),
-        ))
+        entries.append(log.entry(show_ok, "show_approved" if show_ok else "show_not_approved",
+                                 series_id, _series_name(conn, series_id)))
 
     return Decision(all(entry.allowed for entry in entries), tuple(entries))
 
 
-def _decide_youtube(conn, device, user, hostname: str, path: str, referer: str, client_ip: str) -> Decision:
+def _decide_youtube(conn, device, user, hostname: str, path: str, referer: str, client_ip: str,
+                    local_ip: str, method: str = "-") -> Decision:
     """YouTube's embedded-player host, decrypted only for the Curated stage
     (the internal design notes, common/yt_policy.py).
 
@@ -329,23 +362,29 @@ def _decide_youtube(conn, device, user, hostname: str, path: str, referer: str, 
           EMBED_PAGE -> the Referer must be a Watch-page origin
               (yt_bad_referer otherwise), then yt_policy.decide_video(),
               which may look an uncached video up (1 quota unit);
-          EMBED_OTHER, OTHER -> denied, yt_blocked_shape.
+          EMBED_OTHER, OTHER -> denied, yt_blocked_shape;
+          a path that could be read as another one (common/sent_path.py)
+              -> denied, yt_blocked_shape, whatever its class.
+
+    An EMBED_PAGE that passed the Referer gate and arrived at YouTube's
+    Restricted Mode address (`local_ip`, common/yt_restricted.py) gets a
+    second row, yt_restricted_mode, with the video's own verdict: the
+    verdict itself never changes (internal #336).
 
     Rows carry the video id and title in series_id/series_name (plan
     decision P7), so the Report shows which video it was."""
-    user_id, username, device_id = device_identity.log_identity_fields(device, user)
-
-    def row(allowed: bool, reason: str, video_id: str | None = None, title: str | None = None) -> AccessLogEntry:
-        return AccessLogEntry(
-            user_id=user_id, username=username, domain=hostname, path=path,
-            allowed=allowed, reason=reason, device_id=device_id, ip_address=client_ip,
-            series_id=video_id, series_name=title,
-        )
+    log = RequestLog.of(device, user, hostname, path, client_ip)
+    row = log.entry
+    device_id = log.device_id
 
     if yt_policy.effective_stage(conn, device) != yt_policy.STAGE_CURATED:
         return Decision.allow()
 
-    request = yt_urls.classify(path)
+    sent = SentPath.of(path)
+    if sent is None or sent.has_dot_segment():
+        return Decision.deny(row(False, "yt_blocked_shape"))
+
+    request = yt_urls.classify(path.raw)
     kind = request.kind
     if kind in (yt_urls.YtRequestKind.STATIC, yt_urls.YtRequestKind.PLAYER_API):
         return Decision.allow()
@@ -358,22 +397,45 @@ def _decide_youtube(conn, device, user, hostname: str, path: str, referer: str, 
         return Decision.allow(*unapproved)
     if kind is yt_urls.YtRequestKind.EMBED_PAGE:
         video_id = request.video_ids[0]
-        if yt_policy.referer_origin(referer) not in yt_policy.watch_origins(conn):
+        if watch_origin.referer_origin(referer) not in watch_origin.watch_origins(conn):
             # What the browser sent instead, origin only, so a refusal of
             # an approved video can be explained later (internal #266).
             print(
                 f"authz yt_bad_referer: device={device_id} video={video_id} "
-                f"referer={yt_policy.describe_referer(referer)}",
+                f"referer={watch_origin.describe_referer(referer)}",
                 file=sys.stderr, flush=True,
             )
             return Decision.deny(row(False, "yt_bad_referer", video_id))
         video = yt_policy.decide_video(conn, device, video_id, resolver=yt_api.resolve_video)
-        return Decision(video.allowed, (row(video.allowed, video.reason, video_id, video.title),))
+        rows = [row(video.allowed, video.reason, video_id, video.title)]
+        restricted_name = yt_restricted.ADDRESSES.name_for(local_ip)
+        if restricted_name is not None:
+            print(f"authz yt_restricted_mode: device={device_id} video={video_id} via={restricted_name}",
+                  file=sys.stderr, flush=True)
+            rows.append(row(video.allowed, yt_restricted.REASON, video_id, video.title, domain=restricted_name))
+        return Decision(video.allowed, tuple(rows))
     return Decision.deny(row(False, "yt_blocked_shape"))
 
 
+# Each decrypted host's check (an embedded player's or a site's), by
+# integration key: the built-in ones,
+# then each integration folder's proxy.decide(), which takes the same
+# arguments: (conn, device, user, hostname, path, referer, client_ip,
+# local_ip, method=...), local_ip being the address the device connected
+# to and method the request's (passed by keyword; "-" when unknown). Every
+# integration with an Embed or a Site in the registry has one
+# (tests/test_authz_youtube.py, tests/test_integration_folders.py).
+_HOST_DECISIONS = {
+    integration_registry.YOUTUBE: _decide_youtube,
+    **{name: module.decide for name, module in integration_folders.FOLDERS.modules("proxy")},
+}
+
+
 def main() -> int:
-    return squid_helper.run("authz_helper", 7, decide)
+    # Look the Restricted Mode addresses up now, so the first video this
+    # helper sees can already be checked.
+    yt_restricted.ADDRESSES.refresh_if_due()
+    return squid_helper.run("authz_helper", FIELD_COUNT, decide)
 
 
 if __name__ == "__main__":

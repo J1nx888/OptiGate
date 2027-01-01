@@ -3,13 +3,12 @@ import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
 import TableRow from '@mui/material/TableRow';
-import Typography from '@mui/material/Typography';
 import type { ReactNode } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 
 import type { ArpStallIncident, HealthView } from '@/api/endpoints/health';
 import { AppLink } from '@/components/AppLink';
-import { StatusChip, type StatusTone } from '@/components/badges';
+import { StatusChip } from '@/components/badges';
 import { type Column, DataTable } from '@/components/DataTable';
 import { Hint, SectionCard } from '@/components/SectionCard';
 import { Timestamp } from '@/components/Timestamp';
@@ -17,29 +16,13 @@ import { elapsedSeconds, formatTimestamp } from '@/datetime/format';
 import { useHouseholdZone } from '@/datetime/useHouseholdZone';
 import { looseT } from '@/i18n/looseT';
 import { translateDiagnostic, translateOffers } from '@/i18n/translateDiagnostic';
+import { settingPath } from '@/pages/system/sections';
 
 import { formatAge, formatDuration } from './age';
+import { BadgeLine } from './BadgeLine';
 import { CardTitle } from './CardTitle';
 import { CommandLine } from './CommandLine';
 import { RICH } from './richText';
-
-/** A badge followed by "— text" (the classic `<p><span class="badge">` line). */
-function BadgeLine({
-  tone,
-  label,
-  children,
-}: {
-  tone: StatusTone;
-  label: string;
-  children?: ReactNode;
-}) {
-  return (
-    <Stack direction="row" spacing={1} sx={{ alignItems: 'baseline', flexWrap: 'wrap' }}>
-      <StatusChip tone={tone} label={label} />
-      {children && <Typography component="span">— {children}</Typography>}
-    </Stack>
-  );
-}
 
 function Commands({ commands }: { commands: string[] }) {
   return (
@@ -125,7 +108,7 @@ export function ArpStallsCard({ arp }: { arp: HealthView['arp_stalls'] }) {
         <Trans
           t={t}
           i18nKey="arp_stalls.toggle_from"
-          components={{ settings: <AppLink to="/settings/network" /> }}
+          components={{ settings: <AppLink to={settingPath('interruptions')} /> }}
         />
       </BadgeLine>
       <Hint>

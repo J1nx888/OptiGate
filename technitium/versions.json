@@ -1,0 +1,7 @@
+{
+  "bundled": "15.6.0",
+  "floor": "15.6.0",
+  "releases": [
+    {"version": "15.6.0", "archive_sha256": "928f1fe28241395a6f527aa2f1921293b78fcb5b69e7e7c74f889aadd85055f3", "server_commit": "70495af5b3caddb1244c2608514987b1622b1594", "library_commit": "a3d0ad691707094b766269f2d122b257f160819f"}
+  ]
+}

@@ -121,3 +121,14 @@ def test_verify_admin_credentials_fails_closed_with_no_expected_hash():
 
 def test_verify_admin_credentials_fails_closed_with_an_empty_string_expected_hash():
     assert auth.verify_admin_credentials("admin", "correcthorse", "admin", "") is False
+
+
+@pytest.mark.parametrize("encoded", [
+    "pbkdf2_sha256$1000$not-hex$00",
+    "pbkdf2_sha256$0$00$00",
+    "pbkdf2_sha256$-5$00$00",
+    f"pbkdf2_sha256${auth.MAX_ITERATIONS + 1}$00$00",
+    "pbkdf2_sha256$1000$abc$00",
+], ids=["salt-not-hex", "zero-rounds", "negative-rounds", "too-many-rounds", "odd-length-salt"])
+def test_a_damaged_or_crafted_stored_hash_is_a_wrong_password_not_an_error_gh463(encoded):
+    assert auth.verify_password("anything", encoded) is False

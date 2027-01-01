@@ -8,7 +8,7 @@ import pytest
 import category_fetch
 import db
 import matching
-from api_factories import make_device, make_user
+from api_factories import make_device, make_schedule, make_user
 
 NOBODY = {"is_global": False, "user_ids": [], "group_ids": [], "device_ids": []}
 EVERYONE = {**NOBODY, "is_global": True}
@@ -60,7 +60,8 @@ def _sync_returns(monkeypatch, result):
 # ---- subscription URL guard (SSRF) ----
 
 @pytest.mark.parametrize("url", ["http://127.0.0.1/x", "http://10.0.0.5/list", "http://192.168.1.1/admin", "localhost/list",
-                                 "http://foo.localhost/list", "http://169.254.169.254/latest", "http://224.0.0.1/"])
+                                 "http://foo.localhost/list", "http://169.254.169.254/latest", "http://224.0.0.1/",
+                                 "http://127.1/x", "http://2130706433/x", "http://0x7f000001/x"])
 def test_private_subscription_urls_are_refused(signed_in, url):
     error = _err(_add(signed_in, "Cat", url))
     assert error["code"] == "categories.url.private" and error["field"] == "subscription_url"
@@ -129,6 +130,23 @@ def test_list_counts_flags_and_catalog(signed_in):
     assert len(signed_in.get("/api/v1/categories").get_json()["catalog"]) == 2
 
 
+def test_a_row_names_who_it_blocks_at_all_times_and_during_which_schedules(signed_in):
+    ava, ben = make_user("ava", "Ava"), make_user("ben", "Ben")
+    social = _cat(signed_in, "Social")
+    _cat(signed_in, "Unused")
+    _exec("INSERT INTO category_users (category_id, user_id) VALUES (?, ?)", (social, ben))
+    school = make_schedule("School", user_ids=[ava])
+    bedtime = make_schedule("Bedtime", is_global=1, lockout_all=1)  # blocks everything, whatever is ticked
+    for schedule in (school, bedtime):
+        _exec("INSERT INTO schedule_categories (schedule_id, category_id) VALUES (?, ?)", (schedule, social))
+
+    row, unused = signed_in.get("/api/v1/categories").get_json()["items"]
+    assert row["applies_to"] == {"is_global": False, "users": ["Ben"], "groups": [], "devices": []}
+    assert row["schedules"] == [{"id": school, "name": "School", "applies_to": {
+        "is_global": False, "users": ["Ava"], "groups": [], "devices": []}}]
+    assert unused["schedules"] == [] and unused["applies_to"]["users"] == []
+
+
 def test_lookup_names_matching_categories_and_overrides(signed_in):
     social = _cat(signed_in, "Social")
     other = _cat(signed_in, "Other")
@@ -144,13 +162,24 @@ def test_lookup_names_matching_categories_and_overrides(signed_in):
     assert _err(signed_in.get("/api/v1/categories/lookup?domain=%20"))["code"] == "validation.required"
 
 
+def test_lookup_takes_a_pasted_web_address_and_refuses_what_is_no_site(signed_in):
+    _domain(_cat(signed_in, "Social"), r"social\.example")
+    pasted = {"domain": "https://www.Social.example/a/page?ref=1"}
+
+    body = signed_in.get("/api/v1/categories/lookup", query_string=pasted).get_json()
+
+    assert body["domain"] == "www.social.example"
+    assert [match["category"]["name"] for match in body["results"]] == ["Social"]
+    assert _err(signed_in.get("/api/v1/categories/lookup?domain=social%20media"))["code"] == "kids.check.not_a_site"
+
+
 def test_csv(signed_in):
     cat = _cat(signed_in, "=Sneaky")
     _domain(cat, r"a\.example")
     resp = signed_in.get("/api/v1/categories/export.csv")
     assert resp.headers["Content-Disposition"] == "attachment; filename=categories.csv"
     lines = resp.get_data(as_text=True).splitlines()
-    assert lines == ["Name,Domain count,Blocked for,Subscription URL,Last synced", "'=Sneaky,1,Per-user/group/device,,"]
+    assert lines == ["Name,Domain count,Blocked for,Subscription URL,Last synced", "'=Sneaky,1,No one yet,,"]
 
 
 # ---- delete ----
@@ -160,6 +189,8 @@ def test_delete_and_bulk_delete_tombstone_the_names(signed_in):
     assert signed_in.delete(f"/api/v1/categories/{a}").get_json()["notice"]["code"] == "categories.delete.done"
     notice = signed_in.post("/api/v1/categories/bulk-delete", json={"ids": [b, c]}).get_json()["notice"]
     assert notice["code"] == "categories.bulk_delete.done" and notice["params"] == {"count": 2}
+    again = signed_in.post("/api/v1/categories/bulk-delete", json={"ids": [b, c]}).get_json()["notice"]
+    assert again["params"] == {"count": 0}  # deleted in another tab since the page was read
     assert _q("SELECT COUNT(*) FROM categories") == [(0,)]
     conn = db.get_conn()
     try:
@@ -192,43 +223,42 @@ def test_a_stale_selection_changes_nothing(signed_in):
     assert _q("SELECT is_global FROM categories") == [(0,)]
 
 
-def test_an_oversized_category_can_only_be_blocked_for_everyone(signed_in, monkeypatch):
-    monkeypatch.setattr(matching, "MAX_SCOPED_CATEGORY_DOMAINS", 1)
+def test_a_category_over_5000_domains_can_be_blocked_for_one_person(signed_in):
+    """The DNS App matches a category's hashed set per client, so any size
+    can be scoped; above the threshold it only yields to Always Allow and
+    shows no block page."""
     cat = _cat(signed_in)
-    _domain(cat, r"a\.example")
-    _domain(cat, r"b\.example")
+    conn = db.get_conn()
+    try:
+        conn.executemany(
+            "INSERT INTO category_domains (category_id, pattern, source, created_at) VALUES (?, ?, 'manual', ?)",
+            [(cat, f"site{i}\\.example", db.now_iso()) for i in range(matching.MAX_SCOPED_CATEGORY_DOMAINS + 1)],
+        )
+        conn.commit()
+    finally:
+        conn.close()
     alex = make_user("kid1")
     assert signed_in.get(f"/api/v1/categories/{cat}").get_json()["over_threshold"] is True
-    error = _err(signed_in.put(f"/api/v1/categories/{cat}/access", json={"access": {**NOBODY, "user_ids": [alex]}}))
-    assert error["code"] == "categories.access.too_large"
-    assert _q("SELECT COUNT(*) FROM category_users") == [(0,)]
-    assert signed_in.put(f"/api/v1/categories/{cat}/access", json={"access": EVERYONE}).status_code == 200
-    assert signed_in.put(f"/api/v1/categories/{cat}/access", json={"access": NOBODY}).status_code == 200
+
+    resp = signed_in.put(f"/api/v1/categories/{cat}/access", json={"access": {**NOBODY, "user_ids": [alex]}})
+
+    assert resp.status_code == 200
+    assert _q("SELECT category_id, user_id FROM category_users") == [(cat, alex)]
 
 
-def test_bulk_access_skips_and_names_oversized_ones(signed_in, monkeypatch):
+def test_bulk_access_scopes_categories_of_any_size(signed_in, monkeypatch):
     monkeypatch.setattr(matching, "MAX_SCOPED_CATEGORY_DOMAINS", 1)
     big, small = _cat(signed_in, "Big"), _cat(signed_in, "Small")
     _domain(big, r"a\.example")
     _domain(big, r"b\.example")
     alex = make_user("kid1")
-    scoped = {**NOBODY, "user_ids": [alex]}
-    notice = signed_in.post("/api/v1/categories/bulk-access", json={"ids": [big, small], "access": scoped}) \
-        .get_json()["notice"]
-    assert notice["code"] == "categories.bulk_access.done" and notice["params"] == {"count": 1}
-    assert notice["level"] == "success"
-    assert notice["followup"]["code"] == "categories.bulk_access.skipped_too_large"
-    assert notice["followup"]["params"] == {"names": "Big"}
-    assert _q("SELECT category_id FROM category_users") == [(small,)]
-    only_big = signed_in.post("/api/v1/categories/bulk-access", json={"ids": [big], "access": scoped}) \
-        .get_json()["notice"]
-    assert only_big["level"] == "error" and only_big["params"] == {"count": 0}
-    everyone = signed_in.post("/api/v1/categories/bulk-access", json={"ids": [big, small], "access": EVERYONE}) \
-        .get_json()["notice"]
-    assert everyone["params"] == {"count": 2} and "followup" not in everyone
-    for path in ("bulk-access", "bulk-sync"):
-        error = _err(signed_in.post(f"/api/v1/categories/{path}", json={"ids": [], "access": EVERYONE}))
-        assert error["code"] == "common.no_selection"
+
+    notice = signed_in.post("/api/v1/categories/bulk-access",
+                            json={"ids": [big, small], "access": {**NOBODY, "user_ids": [alex]}}).get_json()["notice"]
+
+    assert (notice["code"], notice["params"], notice["level"]) == ("categories.bulk_access.done", {"count": 2}, "success")
+    assert notice.get("followup") is None
+    assert sorted(_q("SELECT category_id FROM category_users")) == sorted([(big,), (small,)])
 
 
 # ---- sync ----
@@ -259,10 +289,34 @@ def test_bulk_sync_names_empty_failed_and_manual_only(signed_in, monkeypatch):
 
 
 def test_sync_all_flags_empty_results(signed_in, monkeypatch):
-    monkeypatch.setattr(category_fetch, "sync_all_categories", lambda conn, timeout=None: {"A": 5, "B": 0})
+    monkeypatch.setattr(category_fetch, "sync_categories",
+                        lambda conn, ids=None, timeout=None: category_fetch.SyncResult({"A": 5, "B": 0}))
     notice = signed_in.post("/api/v1/categories/sync-all", json={}).get_json()["notice"]
     assert notice["params"] == {"count": 2, "total": 5} and notice["level"] == "error"
     assert notice["followup"]["code"] == "categories.sync_all.empty" and notice["followup"]["params"] == {"names": "B"}
+
+
+def test_sync_all_names_the_lists_that_failed(signed_in, monkeypatch):
+    monkeypatch.setattr(category_fetch, "sync_categories", lambda conn, ids=None, timeout=None:
+                        category_fetch.SyncResult({"A": 5}, {7: ("Broken", "timed out")}))
+    notice = signed_in.post("/api/v1/categories/sync-all", json={}).get_json()["notice"]
+    assert notice["level"] == "error"
+    assert notice["followup"]["code"] == "categories.sync_all.failed"
+    assert notice["followup"]["params"] == {"names": "Broken (timed out)"}
+
+
+def test_sync_all_answers_the_download_a_restore_asked_for(signed_in, monkeypatch):
+    """internal #356: pressing Sync all after a restore is a full download, so
+    Health stops saying the lists are downloading."""
+    conn = db.get_conn()
+    category_fetch.request_sync(conn)
+    conn.commit()
+    assert category_fetch.sync_pending(conn) is not None
+    monkeypatch.setattr(category_fetch, "sync_categories",
+                        lambda conn, ids=None, timeout=None: category_fetch.SyncResult({"A": 5}))
+    signed_in.post("/api/v1/categories/sync-all", json={})
+    assert category_fetch.sync_pending(conn) is None
+    conn.close()
 
 
 @pytest.mark.parametrize("result, code, level", [
@@ -415,7 +469,7 @@ def test_add_one_domain_uses_the_shared_pattern_rules(signed_in):
 
 def test_bulk_add_strips_www_dedupes_and_escapes(signed_in):
     cat = _cat(signed_in)
-    text = "www.Example.com\nhttps://example.com/page\n# a comment\n\nother.example/path\n"
+    text = "www.Example.com\nhttps://example.com/page\n# a comment\n\nother.example/path\nhttp://[x/y\n"
     notice = signed_in.post(f"/api/v1/categories/{cat}/domains/bulk", json={"patterns": text}).get_json()["notice"]
     assert notice["code"] == "categories.domains.bulk_add.done" and notice["params"] == {"count": 2}
     assert _q("SELECT pattern FROM category_domains ORDER BY pattern") == [(r"example\.com",), (r"other\.example",)]
@@ -529,8 +583,6 @@ def _unlink(signed_in, cat, schedule_id):
 
 
 def test_a_category_added_to_a_schedule_here_shows_on_the_schedule_page_and_back(signed_in):
-    from api_factories import make_schedule
-
     games = _cat(signed_in, "Games")
     bedtime = make_schedule("Bedtime")
     school = make_schedule("School")
@@ -540,7 +592,7 @@ def test_a_category_added_to_a_schedule_here_shows_on_the_schedule_page_and_back
     notice = _link(signed_in, games, bedtime).get_json()["notice"]
     assert notice["code"] == "categories.schedules.added"
     assert notice["params"] == {"name": "Games", "schedule": "Bedtime"}
-    assert notice["followup"]["code"].startswith("adguard.apply.")
+    assert notice["followup"]["code"].startswith("dns.apply.")
     assert _schedule_detail(signed_in, bedtime)["category_ids"] == [games]
 
     # ...and one saved from the schedule's page shows here.
@@ -555,8 +607,6 @@ def test_a_category_added_to_a_schedule_here_shows_on_the_schedule_page_and_back
 
 
 def test_adding_or_removing_one_link_leaves_the_rest_of_the_schedule_alone(signed_in):
-    from api_factories import make_schedule
-
     alex = make_user("kid1")
     games, social = _cat(signed_in, "Games"), _cat(signed_in, "Social")
     bedtime = make_schedule("Bedtime", user_ids=[alex], windows=(("mon,tue", "21:00", "06:00"),))
@@ -573,8 +623,6 @@ def test_adding_or_removing_one_link_leaves_the_rest_of_the_schedule_alone(signe
 
 
 def test_adding_twice_or_removing_what_isnt_there_says_so(signed_in):
-    from api_factories import make_schedule
-
     games = _cat(signed_in, "Games")
     bedtime = make_schedule("Bedtime")
     _link(signed_in, games, bedtime)
@@ -585,8 +633,6 @@ def test_adding_twice_or_removing_what_isnt_there_says_so(signed_in):
 
 
 def test_a_schedule_or_category_deleted_since_the_page_loaded_is_a_clear_error(signed_in):
-    from api_factories import make_schedule
-
     games = _cat(signed_in, "Games")
     gone = make_schedule("Gone")
     _exec("DELETE FROM schedules WHERE id = ?", (gone,))
@@ -599,8 +645,6 @@ def test_a_schedule_or_category_deleted_since_the_page_loaded_is_a_clear_error(s
 
 
 def test_a_full_lockout_schedule_takes_the_category_with_a_warning(signed_in):
-    from api_factories import make_schedule
-
     games = _cat(signed_in, "Games")
     lockout = make_schedule("Lockdown", lockout_all=1)
     notice = _link(signed_in, games, lockout).get_json()["notice"]
@@ -610,24 +654,17 @@ def test_a_full_lockout_schedule_takes_the_category_with_a_warning(signed_in):
     assert _q("SELECT COUNT(*) FROM schedule_categories") == [(1,)]
 
 
-def test_a_category_too_large_to_scope_only_joins_a_schedule_for_everyone(signed_in, monkeypatch):
-    from api_factories import make_schedule
-
+def test_a_category_of_any_size_joins_a_schedule_for_some_people(signed_in, monkeypatch):
     monkeypatch.setattr(matching, "MAX_SCOPED_CATEGORY_DOMAINS", 1)
     huge = _cat(signed_in, "Huge")
     _domain(huge, r"a\.example")
     _domain(huge, r"b\.example")
     mine = make_schedule("Mine")
-    house = make_schedule("House", is_global=1)
-    error = _err(_link(signed_in, huge, mine), 409)
-    assert error["code"] == "categories.schedules.too_large" and error["params"]["max"] == 1
-    assert _link(signed_in, huge, house).status_code == 200
-    assert _q("SELECT schedule_id FROM schedule_categories") == [(house,)]
+    assert _link(signed_in, huge, mine).get_json()["notice"]["code"] == "categories.schedules.added"
+    assert _q("SELECT schedule_id FROM schedule_categories") == [(mine,)]
 
 
 def test_each_change_is_recorded_on_the_events_page_with_who_made_it(signed_in):
-    from api_factories import make_schedule
-
     games = _cat(signed_in, "Games")
     bedtime = make_schedule("Bedtime")
     _link(signed_in, games, bedtime)
@@ -641,11 +678,112 @@ def test_each_change_is_recorded_on_the_events_page_with_who_made_it(signed_in):
 
 
 def test_schedule_links_need_csrf(signed_in):
-    from api_factories import make_schedule
-
     games = _cat(signed_in, "Games")
     bedtime = make_schedule("Bedtime")
     assert signed_in.client.post(f"/api/v1/categories/{games}/schedules",
                                  json={"schedule_id": bedtime}).status_code == 403
     assert signed_in.client.delete(f"/api/v1/categories/{games}/schedules/{bedtime}").status_code == 403
     assert _q("SELECT COUNT(*) FROM schedule_categories") == [(0,)]
+
+
+# ---- a blocked service's category ----
+
+def _service_category(signed_in) -> int:
+    """Chat turned on through the blocked services API, from a made-up catalog."""
+    from service_catalog import CatalogService, ServiceCatalog, ServiceCatalogStore
+
+    conn = db.get_conn()
+    try:
+        db.init_db(conn)
+        service = CatalogService("chat", "Chat", "messenger", ("||chat.example^", "@@||ok.chat.example^"))
+        ServiceCatalogStore(conn).replace(ServiceCatalog([service]), db.now_iso())
+    finally:
+        conn.close()
+    assert signed_in.patch("/api/v1/blocked-services/chat", json={"enabled": True}).status_code == 200
+    return _q("SELECT id FROM categories WHERE service_id = 'chat'")[0][0]
+
+
+def test_a_service_categorys_row_and_page_carry_the_service(signed_in):
+    _add(signed_in, "Games")
+    category_id = _service_category(signed_in)
+
+    rows = {row["name"]: row for row in signed_in.get("/api/v1/categories").get_json()["items"]}
+    body = signed_in.get(f"/api/v1/categories/{category_id}").get_json()
+
+    assert (rows["Chat"]["service_id"], rows["Chat"]["service_enabled"]) == ("chat", True)
+    assert (rows["Games"]["service_id"], rows["Games"]["service_enabled"]) == (None, True)
+    assert (body["category"]["service_id"], body["category"]["service_enabled"]) == ("chat", True)
+    assert body["service"] == {"id": "chat", "name": "Chat", "group": "messenger", "listed": True, "entry_count": 1,
+                               "skipped": [{"rule": "@@||ok.chat.example^", "reason": "exception"}],
+                               "also_blocked_by": []}
+
+
+def test_an_ordinary_categorys_page_has_no_service(signed_in):
+    _add(signed_in, "Games")
+    [(category_id,)] = _q("SELECT id FROM categories WHERE name = 'Games'")
+
+    assert signed_in.get(f"/api/v1/categories/{category_id}").get_json()["service"] is None
+
+
+def test_a_service_categorys_domains_and_subscription_cant_be_edited_by_hand(signed_in):
+    category_id = _service_category(signed_in)
+    [(row_id,)] = _q("SELECT id FROM category_domains WHERE category_id = ?", (category_id,))
+    attempts = [
+        signed_in.post(f"/api/v1/categories/{category_id}/domains", json={"pattern": "extra.example", "is_regex": False}),
+        signed_in.post(f"/api/v1/categories/{category_id}/domains/bulk", json={"patterns": "extra.example"}),
+        signed_in.delete(f"/api/v1/category-domains/{row_id}"),
+        signed_in.post(f"/api/v1/categories/{category_id}/sync", json={}),
+        signed_in.put(f"/api/v1/categories/{category_id}/subscription", json={"subscription_url": "https://lists.example/a.txt"}),
+    ]
+
+    assert [_err(resp, 409)["code"] for resp in attempts] == ["categories.service_managed"] * len(attempts)
+    assert _q("SELECT pattern FROM category_domains WHERE category_id = ?", (category_id,)) == [(r"chat\.example",)]
+    assert _q("SELECT subscription_url FROM categories WHERE id = ?", (category_id,)) == [(None,)]
+
+
+def test_bulk_sync_and_sync_all_leave_a_service_category_alone(signed_in, monkeypatch):
+    category_id = _service_category(signed_in)
+    monkeypatch.setattr(category_fetch, "_fetch", lambda url, timeout=None: "")
+
+    bulk = signed_in.post("/api/v1/categories/bulk-sync", json={"ids": [category_id]}).get_json()["notice"]
+    every = signed_in.post("/api/v1/categories/sync-all", json={}).get_json()["notice"]
+
+    assert (bulk["params"]["count"], bulk.get("followup")) == (0, None)  # not named as "manual-only"
+    assert every["params"]["count"] == 0
+    assert _q("SELECT pattern FROM category_domains WHERE category_id = ?", (category_id,)) == [(r"chat\.example",)]
+
+
+def test_access_and_schedules_work_on_a_service_category_and_deleting_it_turns_the_service_off(signed_in):
+    category_id = _service_category(signed_in)
+
+    resp = signed_in.put(f"/api/v1/categories/{category_id}/access", json={"access": NOBODY})
+    assert resp.status_code == 200, resp.get_json()
+    assert signed_in.delete(f"/api/v1/categories/{category_id}").status_code == 200
+
+    [item] = signed_in.get("/api/v1/blocked-services").get_json()["items"]
+    assert item["category"] is None
+
+
+def test_deleting_several_turns_a_service_off_and_it_can_be_turned_on_again(signed_in):
+    category_id = _service_category(signed_in)
+    games = _cat(signed_in, "Games")
+
+    resp = signed_in.post("/api/v1/categories/bulk-delete", json={"ids": [category_id, games]})
+
+    assert resp.status_code == 200, resp.get_json()
+    [item] = signed_in.get("/api/v1/blocked-services").get_json()["items"]
+    assert item["category"] is None
+    assert _q("SELECT COUNT(*) FROM categories") == _q("SELECT COUNT(*) FROM category_domains") == [(0,)]
+
+    assert signed_in.patch("/api/v1/blocked-services/chat", json={"enabled": True}).status_code == 200
+    [item] = signed_in.get("/api/v1/blocked-services").get_json()["items"]
+    assert (item["category"]["enabled"], item["category"]["access"]) == (True, EVERYONE)
+
+
+def test_a_category_added_by_hand_never_becomes_a_services(signed_in):
+    service = _service_category(signed_in)
+
+    assert _err(_add(signed_in, "Chat"), 409)["code"] == "categories.add.duplicate"
+    signed_in.post("/api/v1/categories", json={"name": "Mine", "subscription_url": "", "service_id": "chat"})
+
+    assert _q("SELECT id FROM categories WHERE service_id IS NOT NULL") == [(service,)]

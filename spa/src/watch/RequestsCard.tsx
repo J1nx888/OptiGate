@@ -113,7 +113,10 @@ export function RequestsPage({
                   {r.title}
                 </Typography>
                 <Typography variant="body2" color="text.secondary">
-                  {[t(`manage.kind.${r.kind}`), r.kind === 'video' ? r.channel_title : null]
+                  {[
+                    t(`manage.kind.${r.live_state ? 'stream' : r.kind}`),
+                    r.kind === 'video' ? r.channel_title : null,
+                  ]
                     .filter(Boolean)
                     .join(' · ')}
                 </Typography>
@@ -123,7 +126,11 @@ export function RequestsPage({
                   </Typography>
                 )}
               </Box>
-              <Chip size="small" color={COLOR[r.status]} label={t(`requests.status.${r.status}`)} />
+              <Chip
+                size="small"
+                color={COLOR[r.status]}
+                label={r.expired ? t('requests.status.expired') : t(`requests.status.${r.status}`)}
+              />
               {r.status === 'pending' ? (
                 <Button
                   size="small"

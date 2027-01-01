@@ -5,6 +5,7 @@ Pure logic, no DB/HTTP involved.
 """
 from __future__ import annotations
 
+import threading
 import time
 
 import pytest
@@ -103,3 +104,66 @@ def test_max_attempts_boundary_is_exact(max_attempts):
     assert limiter.is_limited(key) is False
     limiter.record_failure(key)
     assert limiter.is_limited(key) is True
+
+
+def test_attempts_made_at_the_same_moment_never_pass_the_limit_together_gh823():
+    limiter = RateLimiter(max_attempts=5, window_seconds=60.0)
+    start = threading.Barrier(40, timeout=20)
+    counts: list[int] = []
+
+    def attempt():
+        start.wait()
+        counts.append(limiter.try_acquire("1.2.3.4"))
+
+    threads = [threading.Thread(target=attempt) for _ in range(40)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert sorted(counts) == [0] * 35 + [1, 2, 3, 4, 5]
+
+
+def test_a_released_attempt_can_be_made_again_and_leaves_the_others():
+    limiter = RateLimiter(max_attempts=2, window_seconds=60.0)
+    assert [limiter.try_acquire("1.2.3.4") for _ in range(3)] == [1, 2, 0]
+
+    limiter.release("1.2.3.4")
+
+    assert [limiter.try_acquire("1.2.3.4") for _ in range(2)] == [2, 0]
+
+
+def test_releasing_the_only_attempt_or_none_holds_no_key():
+    limiter = RateLimiter(max_attempts=2, window_seconds=60.0)
+    limiter.try_acquire("1.2.3.4")
+
+    limiter.release("1.2.3.4")
+    limiter.release("5.6.7.8")
+
+    assert limiter.key_count() == 0
+
+
+def test_a_recorded_failure_counts_past_the_limit():
+    limiter = RateLimiter(max_attempts=1, window_seconds=60.0)
+    assert [limiter.record_failure("1.2.3.4") for _ in range(3)] == [1, 2, 3]
+
+
+def test_checking_keys_that_never_failed_stores_nothing_gh463():
+    limiter = RateLimiter(max_attempts=5, window_seconds=60.0)
+
+    for n in range(5000):
+        limiter.is_limited(f"user-{n}")
+
+    assert limiter.key_count() == 0
+
+
+def test_keys_whose_failures_expired_are_dropped_once_many_are_held_gh463():
+    limiter = RateLimiter(max_attempts=5, window_seconds=0.05)
+    for n in range(RateLimiter.PRUNE_ABOVE + 1):
+        limiter.record_failure(f"user-{n}")
+    time.sleep(0.1)
+
+    limiter.record_failure("fresh")
+
+    assert limiter.key_count() == 1
+    assert limiter.is_limited("fresh") is False

@@ -6,14 +6,18 @@ import { describe, expect, it, vi } from 'vitest';
 import { server } from '@/test/msw/server';
 import { renderWatch } from '@/test/renderWatch';
 
-import type { Catalog, KidRequest, Me, SearchResponse, Video } from './api';
-import type * as PlayerModule from './player';
+import type { Catalog, KidRequest, Me, SearchResponse, SectionAvailability, Video } from './api';
+import { SECTIONS, type WatchSectionProps } from './sections';
 import { WatchApp } from './WatchApp';
+import type * as YouTubePlayerModule from './youtubePlayer';
 
 // The player itself is covered by PlayerDialog.test.tsx; here it never loads.
-vi.mock('./player', async (importOriginal) => {
-  const actual = await importOriginal<typeof PlayerModule>();
-  return { ...actual, loadYouTubeApi: vi.fn(() => new Promise(() => undefined)) };
+vi.mock('./youtubePlayer', async (importOriginal) => {
+  const actual = await importOriginal<typeof YouTubePlayerModule>();
+  return {
+    ...actual,
+    youtubePlayer: { ...actual.youtubePlayer, load: vi.fn(() => new Promise(() => undefined)) },
+  };
 });
 
 const search = {
@@ -35,8 +39,17 @@ function me(over: Partial<Me> = {}): Me {
     bump_ok: true,
     include_shorts: false,
     search: { ...search },
+    integrations: { youtube: { available: true, reason: null, blocked_by: null } },
     ...over,
   };
+}
+
+/** YouTube's section doesn't play here, for `reason`. */
+function notReady(
+  reason: SectionAvailability['reason'],
+  blockedBy: SectionAvailability['blocked_by'] = null,
+): Partial<Me> {
+  return { integrations: { youtube: { available: false, reason, blocked_by: blockedBy } } };
 }
 
 const video = (id: string, title: string, short = 0): Video => ({
@@ -89,27 +102,80 @@ function serve(
       HttpResponse.json({ description: 'Plans at https://example.com/plans.' }),
     ),
     ...extra,
+    // After `extra`, so a test can answer it differently: by default a
+    // channel has only videos, so its page shows no tabs.
+    http.get('/watch/api/v1/channels/:id/summary', () =>
+      HttpResponse.json({ counts: { videos: 1, shorts: 0 }, favorites: [] }),
+    ),
   );
 }
 
 describe('WatchApp', () => {
+  // A made-up second integration's section, to show the page takes any.
+  function ExampleSection({ availability }: WatchSectionProps) {
+    return <p>{availability.available ? 'Example shows' : `Example: ${availability.reason}`}</p>;
+  }
+  const example = { key: 'exampletv', Label: () => 'ExampleTV', Section: ExampleSection };
+
+  it('gives each section a tab when there is more than one', async () => {
+    serve(
+      me({
+        integrations: {
+          youtube: { available: true, reason: null, blocked_by: null },
+          exampletv: { available: false, reason: 'needs_bump', blocked_by: null },
+        },
+      }),
+    );
+    renderWatch(<WatchApp sections={[...SECTIONS, example]} />);
+    const tabs = await screen.findByRole('tablist', { name: 'What to watch' });
+    expect(within(tabs).getByRole('tab', { name: 'YouTube', selected: true })).toBeVisible();
+    expect(await screen.findByRole('button', { name: /^Big Buck Bunny/ })).toBeVisible();
+    await userEvent.click(within(tabs).getByRole('tab', { name: 'ExampleTV' }));
+    expect(screen.getByText('Example: needs_bump')).toBeVisible();
+  });
+
+  it("opens the tab a link names, as the kids dashboard's tile does", async () => {
+    window.history.replaceState(null, '', '/watch#exampletv');
+    serve(
+      me({
+        integrations: {
+          youtube: { available: true, reason: null, blocked_by: null },
+          exampletv: { available: true, reason: null, blocked_by: null },
+        },
+      }),
+    );
+    try {
+      renderWatch(<WatchApp sections={[...SECTIONS, example]} />);
+      const tabs = await screen.findByRole('tablist', { name: 'What to watch' });
+      expect(within(tabs).getByRole('tab', { name: 'ExampleTV', selected: true })).toBeVisible();
+      expect(screen.getByText('Example shows')).toBeVisible();
+    } finally {
+      window.history.replaceState(null, '', '/');
+    }
+  });
+
+  it('shows only the sections the server reports, without tabs for one', async () => {
+    serve(me());
+    renderWatch(<WatchApp sections={[...SECTIONS, example]} />);
+    expect(await screen.findByRole('button', { name: /^Big Buck Bunny/ })).toBeVisible();
+    expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Example/)).not.toBeInTheDocument();
+  });
+
   it.each([
-    [{ stage: 'kids' }, /isn't turned on for you/],
-    [{ known: false, name: undefined }, /doesn't know this device yet/],
-    [{ bump_ok: false }, /filtering certificate/],
-    [{ blocked_now: true }, /isn't available right now/],
+    [notReady('not_curated'), /isn't turned on for you/],
+    [{ known: false, name: undefined, ...notReady('unknown') }, /doesn't know this device yet/],
+    [notReady('needs_bump'), /filtering certificate/],
+    [notReady('blocked_now'), /isn't available right now/],
     [
-      { blocked_now: true, blocked_by: { kind: 'schedule', name: 'School' } },
+      notReady('blocked_now', { kind: 'schedule', name: 'School' }),
       /because it is blocked by the School schedule/,
     ],
     [
-      { blocked_now: true, blocked_by: { kind: 'category', name: 'Entertainment' } },
+      notReady('blocked_now', { kind: 'category', name: 'Entertainment' }),
       /because the Entertainment category is blocked for you/,
     ],
-    [
-      { blocked_now: true, blocked_by: { kind: 'domain', name: '' } },
-      /blocked by a rule a parent set/,
-    ],
+    [notReady('blocked_now', { kind: 'domain', name: '' }), /blocked by a rule a parent set/],
   ] as const)('explains why nothing plays (%#)', async (over, text) => {
     serve(me(over));
     renderWatch(<WatchApp />);
@@ -226,6 +292,42 @@ describe('WatchApp', () => {
     });
     await userEvent.click(screen.getByRole('button', { name: 'Back to my videos' }));
     expect(await screen.findByText('Big Buck Bunny')).toBeInTheDocument();
+  });
+
+  it('marks stream requests, and an upcoming one nobody answered in time as missed (internal #310)', async () => {
+    const base: KidRequest = {
+      id: 1,
+      kind: 'video',
+      target_id: 'soonAAAAAAA',
+      title: 'Ask an astronaut',
+      channel_title: 'Space Kids',
+      thumbnail_url: null,
+      status: 'declined',
+      parent_note: null,
+      created_at: '2026-10-03T10:00:00Z',
+      decided_at: null,
+      live_state: 'upcoming',
+      expired: true,
+    };
+    serve(me(), {
+      requests: [
+        base,
+        {
+          ...base,
+          id: 2,
+          kind: 'live',
+          target_id: 'UC1',
+          title: 'Space Kids',
+          live_state: null,
+          expired: false,
+        },
+      ],
+    });
+    renderWatch(<WatchApp />);
+    await userEvent.click(await screen.findByRole('button', { name: /My requests/ }));
+    expect(await screen.findByText('Missed: the stream has passed')).toBeInTheDocument();
+    expect(screen.getByText('Live stream · Space Kids')).toBeInTheDocument();
+    expect(screen.getByText('All live streams')).toBeInTheDocument();
   });
 
   it('lists the searches made today under the YouTube search box and opens one again', async () => {
@@ -391,6 +493,48 @@ describe('WatchApp', () => {
     expect(pages).toEqual(['0', '1']);
     await userEvent.click(screen.getByRole('button', { name: 'All channels' }));
     expect(await screen.findByText('Big Buck Bunny')).toBeInTheDocument();
+  });
+
+  it("gives a channel's videos, Shorts and favorites a tab each", async () => {
+    const lists: string[] = [];
+    serve(me(), {
+      extra: [
+        http.get('/watch/api/v1/channels/:id/summary', () =>
+          HttpResponse.json({
+            counts: { videos: 1, shorts: 1 },
+            favorites: [{ ...video('YE7VzlLtp-4', 'Starred one'), favorite: true }],
+          }),
+        ),
+        http.get('/watch/api/v1/channels/:id', ({ request }) => {
+          const list = new URL(request.url).searchParams.get('list') ?? '';
+          lists.push(list);
+          return HttpResponse.json({
+            channel: CATALOG.channels[0],
+            videos: [
+              list === 'shorts'
+                ? video('shortAAAAAA', 'A Short', 1)
+                : video('aqz-KE-bpKQ', 'A video'),
+            ],
+            next_page: null,
+          });
+        }),
+      ],
+    });
+    renderWatch(<WatchApp />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Blender' }));
+    expect(await screen.findByText('A video')).toBeInTheDocument();
+    expect(await screen.findByRole('tab', { name: 'Videos (1)' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Shorts (1)' }));
+    expect(await screen.findByText('A Short')).toBeInTheDocument();
+    expect(lists).toContain('shorts');
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Favorites (1)' }));
+    expect(screen.getByText('Starred one')).toBeInTheDocument();
+    expect(screen.queryByText('A Short')).not.toBeInTheDocument();
   });
 
   it('shows streams on air on the home page, and upcoming ones with their start on the channel', async () => {
@@ -667,6 +811,131 @@ describe('WatchApp', () => {
     );
   });
 
+  it('on a channel with live streams off: check only when asked, then ask for one or all (internal #310)', async () => {
+    const checks: unknown[] = [];
+    const asked: unknown[] = [];
+    const stream = (id: string, title: string, state: 'live' | 'upcoming', requested = false) => ({
+      ...video(id, title),
+      live_state: state,
+      live_starts_at: '2026-10-24T19:00:00Z',
+      requested,
+      approved: false,
+    });
+    serve(me(), {
+      extra: [
+        http.get('/watch/api/v1/channels/:id', () =>
+          HttpResponse.json({
+            channel: {
+              ...CATALOG.channels[0],
+              synced: true,
+              live_off: true,
+              live_requested: false,
+            },
+            videos: [video('aqz-KE-bpKQ', 'One')],
+            next_page: null,
+          }),
+        ),
+        http.post('/watch/api/v1/channels/:id/live-check', ({ params }) => {
+          checks.push(params.id);
+          return HttpResponse.json({
+            streams: [
+              stream('liveAAAAAAA', 'Launch day', 'live', asked.length > 0),
+              stream('soonAAAAAAA', 'Ask an astronaut', 'upcoming'),
+            ],
+            live_requested: false,
+          });
+        }),
+        http.post('/watch/api/v1/requests', async ({ request }) => {
+          asked.push(await request.json());
+          return HttpResponse.json(
+            {
+              notice: {
+                code: 'watch.request.sent',
+                text: 'Request sent.',
+                params: {},
+                level: 'success',
+              },
+            },
+            { status: 201 },
+          );
+        }),
+      ],
+    });
+    renderWatch(<WatchApp />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Blender' }));
+
+    expect(await screen.findByText('Live streams are off for this channel.')).toBeInTheDocument();
+    expect(checks).toEqual([]);
+    await userEvent.click(screen.getByRole('button', { name: 'Check for live streams' }));
+    expect(await screen.findByText('Launch day')).toBeInTheDocument();
+    expect(screen.getByText('Ask an astronaut')).toBeInTheDocument();
+
+    const launch = screen.getByText('Launch day').closest('.MuiCard-root');
+    if (!(launch instanceof HTMLElement)) throw new Error('no card for Launch day');
+    await userEvent.click(within(launch).getByRole('button', { name: 'Ask to watch' }));
+    await waitFor(() => {
+      expect(asked).toEqual([{ kind: 'video', target_id: 'liveAAAAAAA' }]);
+    });
+    expect(await screen.findByRole('button', { name: 'Asked' })).toBeDisabled();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Ask for all live streams' }));
+    await waitFor(() => {
+      expect(asked.at(-1)).toEqual({ kind: 'live', target_id: 'UC1' });
+    });
+  });
+
+  it('says so when no live streams are found, or checking is not possible', async () => {
+    let answer: 'none' | 'limit' = 'none';
+    serve(me(), {
+      extra: [
+        http.get('/watch/api/v1/channels/:id', () =>
+          HttpResponse.json({
+            channel: { ...CATALOG.channels[0], synced: true, live_off: true },
+            videos: [],
+            next_page: null,
+          }),
+        ),
+        http.post('/watch/api/v1/channels/:id/live-check', () =>
+          answer === 'none'
+            ? HttpResponse.json({ streams: [], live_requested: false })
+            : HttpResponse.json(
+                { error: { code: 'watch.live.limit', text: 'Checked a lot.', params: {} } },
+                { status: 429 },
+              ),
+        ),
+      ],
+    });
+    renderWatch(<WatchApp />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Blender' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Check for live streams' }));
+    expect(await screen.findByText('No live or upcoming streams right now.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Ask for all live streams' })).toBeEnabled();
+
+    answer = 'limit';
+    await userEvent.click(screen.getByRole('button', { name: 'All channels' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Blender' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Check for live streams' }));
+    expect(await screen.findByText(/checked a lot today/i)).toBeInTheDocument();
+  });
+
+  it('shows no live note on a channel whose live streams are on', async () => {
+    serve(me(), {
+      extra: [
+        http.get('/watch/api/v1/channels/:id', () =>
+          HttpResponse.json({
+            channel: { ...CATALOG.channels[0], synced: true, live_off: false },
+            videos: [video('aqz-KE-bpKQ', 'One')],
+            next_page: null,
+          }),
+        ),
+      ],
+    });
+    renderWatch(<WatchApp />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Blender' }));
+    expect(await screen.findByText('One')).toBeInTheDocument();
+    expect(screen.queryByText('Live streams are off for this channel.')).not.toBeInTheDocument();
+  });
+
   it('searches my videos, and says when nothing matches', async () => {
     serve(me(), {
       extra: [
@@ -687,6 +956,26 @@ describe('WatchApp', () => {
     await userEvent.type(screen.getByLabelText('Search'), 'zzz');
     await userEvent.click(screen.getByRole('button', { name: 'Search' }));
     expect(await screen.findByText('Nothing found.')).toBeInTheDocument();
+  });
+
+  it('switching where to search goes back home, never to a blank page (internal #463)', async () => {
+    serve(me(), {
+      extra: [
+        http.get('/watch/api/v1/catalog/search', () =>
+          HttpResponse.json({ videos: [video('aqz-KE-bpKQ', 'Bunny result')], next_page: null }),
+        ),
+      ],
+    });
+    renderWatch(<WatchApp />);
+    await userEvent.type(await screen.findByLabelText('Search'), 'bunny');
+    await userEvent.click(screen.getByRole('button', { name: 'Search' }));
+    expect(await screen.findByText('Bunny result')).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Search YouTube' }));
+
+    expect(screen.queryByText('Bunny result')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Back to my videos' })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Search')).toHaveValue('bunny');
   });
 
   it('hides YouTube search when it is switched off', async () => {
@@ -755,6 +1044,9 @@ describe('WatchApp', () => {
       expect(asked).toEqual([{ kind: 'video', target_id: 'dQw4w9WgXcQ' }]);
     });
     expect(await screen.findByText(/Request sent/)).toBeInTheDocument();
+    // Asked once: the button says so and can't ask again (internal #463).
+    expect(screen.getByRole('button', { name: 'Asked' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Ask to watch' })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Watch' }));
     expect(await screen.findByRole('dialog', { name: 'Approved bunny' })).toBeInTheDocument();
   });

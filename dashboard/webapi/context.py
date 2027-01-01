@@ -14,9 +14,8 @@ import db
 
 @dataclass(frozen=True)
 class Deps:
-    # dashboard._ADMIN_LOGIN_LIMITER: one budget per client IP (the
-    # classic Basic-auth check shared it until the internal planning notes).
-    login_limiter: Any
+    # webapi.sign_in_limits.AdminSignInLimits: per address and for the account.
+    sign_in_limits: Any
     # dashboard._log_failed_admin_login(client_ip, username)
     log_failed_login: Callable[[str, str], None]
     # Read at call time (not captured at import), so tests that
@@ -30,15 +29,28 @@ def deps() -> Deps:
     return current_app.extensions["optigate"]
 
 
-def conn():
-    """One DB connection per API request, closed at teardown (the legacy
-    get_db() never closes its connections explicitly)."""
-    if "api_conn" not in g:
-        g.api_conn = db.get_conn(durable=True)
-    return g.api_conn
+class RequestConnection:
+    """One DB connection per request, opened on first use and kept on
+    flask.g as `name`; a blueprint registers close() as its
+    teardown_request."""
+
+    def __init__(self, name: str, *, durable: bool = False) -> None:
+        self._name = name
+        self._durable = durable
+
+    def get(self):
+        if self._name not in g:
+            setattr(g, self._name, db.get_conn(durable=self._durable))
+
+        return g.get(self._name)
+
+    def close(self, _exc: BaseException | None = None) -> None:
+        connection = g.pop(self._name, None)
+        if connection is not None:
+            connection.close()
 
 
-def close_conn(_exc: BaseException | None = None) -> None:
-    connection = g.pop("api_conn", None)
-    if connection is not None:
-        connection.close()
+# The admin API's: durable, since it holds the admin's own changes.
+_API_CONNECTION = RequestConnection("api_conn", durable=True)
+conn = _API_CONNECTION.get
+close_conn = _API_CONNECTION.close

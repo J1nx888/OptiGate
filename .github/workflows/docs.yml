@@ -1,0 +1,41 @@
+name: Docs
+
+# The tests that read Markdown files, for changes that touch any (tests.yml
+# skips a change that touches nothing else): the publish check, which scans
+# every tracked file for household details, and the runbook test. Same
+# runner, pins and Python as tests.yml's pytest job.
+on:
+  push:
+    branches: [main]
+    paths: ["**.md"]
+  pull_request:
+    paths: ["**.md"]
+  workflow_dispatch:
+
+# Read-only token: no job writes to the repository (internal #463).
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  docs:
+    runs-on: ${{ github.repository == 'J1nx888/OptiGate' && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          pip install --require-hashes -r requirements-dev.txt
+          pip install --require-hashes -r dashboard/requirements.txt
+
+      - name: Run the tests that read Markdown
+        # The publishing tools' test is found by pattern, not named: it
+        # exists only in the private repo, and a published name would be relabelled.
+        run: pytest -v tests/test_diagnostic_poller.py $(find tests -name 'test_publish*.py')

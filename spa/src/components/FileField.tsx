@@ -43,6 +43,9 @@ export function FileField({ label, accept, file, onChange, disabled = false }: F
         hidden
         onChange={(e) => {
           onChange(e.target.files?.[0] ?? null);
+          // The browser says nothing when the input's own file is chosen
+          // again, so the same file could never be sent twice.
+          e.target.value = '';
         }}
       />
       <Typography variant="body2" color="text.secondary" sx={{ wordBreak: 'break-all' }}>

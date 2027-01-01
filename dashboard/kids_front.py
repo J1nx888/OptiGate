@@ -22,13 +22,20 @@ class KidsFront:
     PAGES = ("/kids", "/watch")
     # What a browser fetches to install the Kids Dashboard as an app.
     MANIFEST = "/kids/manifest.webmanifest"
+    # The push-only worker for alerts on the child's device (internal #265).
+    PUSH_WORKER = "/kids/push-worker.js"
     # The page Squid sends a device to when it refuses a request, its
     # "Request approval" button, and the certificate download (internal #209).
     BLOCKED = "/blocked"
     REQUEST_APPROVAL = "/blocked/request-approval"
     CA_CERT = "/ca-cert"
-    EXACT = PAGES + (MANIFEST, BLOCKED, REQUEST_APPROVAL, CA_CERT)
-    PREFIXES = ("/kids/api/v1/", "/watch/api/v1/", "/watch/yt/", "/app/assets/", "/static/icons/")
+    EXACT = PAGES + (MANIFEST, PUSH_WORKER, BLOCKED, REQUEST_APPROVAL, CA_CERT)
+    # The OptiGate app on a managed phone (internal #214 Phase 2, managed_api.py).
+    PREFIXES = ("/kids/api/v1/", "/watch/api/v1/", "/watch/yt/", "/app/assets/", "/static/icons/", "/managed/api/v1/")
+    # No sign-in guards these paths, so any device can send them a body. The OptiGate app's largest is a
+    # 256 KB part of a photo or video (services/safety_media.PART_BYTES); both fronts refuse more than this
+    # before the dashboard reads it (internal #463).
+    MAX_BODY_BYTES = 1024 * 1024
 
     def allows(self, path: str) -> bool:
         return path in self.EXACT or path.startswith(self.PREFIXES)
@@ -47,5 +54,8 @@ class KidsFront:
         def _only_kids_paths_on_the_kids_front():
             if self.passed_this_request() and not self.allows(request.path):
                 return Response("Not found", 404, {"Content-Type": "text/plain; charset=utf-8"})
+
+            if self.allows(request.path):
+                request.max_content_length = self.MAX_BODY_BYTES
 
             return None

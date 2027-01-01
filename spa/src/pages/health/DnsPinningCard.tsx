@@ -12,6 +12,8 @@ import {
   setDnsPinningMode,
 } from '@/api/endpoints/health';
 import { AppLink } from '@/components/AppLink';
+import { useRemote } from '@/auth/useRemote';
+import { AtHomeOnlyNote } from '@/components/AtHomeOnly';
 import { StatusChip } from '@/components/badges';
 import { type Column, DataTable } from '@/components/DataTable';
 import { Hint, SectionCard } from '@/components/SectionCard';
@@ -33,6 +35,7 @@ export function DnsPinningCard({ pin }: { pin: DnsPinning }) {
     invalidate: [healthKeys.view],
   });
   const reporting = pin.mode === 'report';
+  const remote = useRemote();
   // While off, findings from before it was turned off stay until they
   // expire (24 h after each one's latest attempt): folded away, not gone.
   const [showOld, setShowOld] = useState(false);
@@ -55,6 +58,7 @@ export function DnsPinningCard({ pin }: { pin: DnsPinning }) {
       });
   }
 
+  const statusTone = { recorded: 'pending', blocked: 'blocked', expected: 'allowed' } as const;
   const columns: Column<DnsPinningRow>[] = [
     {
       id: 'device',
@@ -91,6 +95,15 @@ export function DnsPinningCard({ pin }: { pin: DnsPinning }) {
       align: 'right',
     },
     {
+      id: 'status',
+      header: t('dns_pinning.columns.status'),
+      cell: (r) => (
+        <StatusChip tone={statusTone[r.status]} label={t(`dns_pinning.statuses.${r.status}`)} />
+      ),
+      sortKind: 'text',
+      sortValue: (r) => r.status,
+    },
+    {
       id: 'last_attempt',
       header: t('dns_pinning.columns.last_attempt'),
       cell: (r) => <Timestamp value={r.last_attempt} />,
@@ -116,14 +129,27 @@ export function DnsPinningCard({ pin }: { pin: DnsPinning }) {
         <Hint>{t('dns_pinning.snapshot_error', { error: pin.status.snapshot_error })}</Hint>
       )}
       <Hint>
-        <Trans t={t} i18nKey="dns_pinning.about" components={RICH} />
+        <Trans
+          t={t}
+          i18nKey="dns_pinning.about"
+          components={{ ...RICH, expected: <AppLink to="/domains/advanced" /> }}
+        />
       </Hint>
+      {reporting && (
+        <Typography>
+          {pin.blocking_devices > 0
+            ? t('dns_pinning.blocking', { count: pin.blocking_devices })
+            : t('dns_pinning.blocking_none')}
+          {pin.total > 0 && ` ${t('dns_pinning.counts', pin.counts)}`}
+        </Typography>
+      )}
+      <AtHomeOnlyNote />
       <div>
         <Button
           size="small"
           variant={reporting ? 'outlined' : 'contained'}
           color={reporting ? 'error' : 'primary'}
-          disabled={toggle.isPending}
+          disabled={toggle.isPending || remote}
           onClick={() => {
             toggle.mutate(reporting ? 'off' : 'report');
           }}

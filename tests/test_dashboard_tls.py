@@ -63,6 +63,48 @@ def test_desired_names_without_a_dashboard_url():
     assert dashboard_tls.desired_names(None, "optigate.home") == (["localhost", "optigate.home"], ["127.0.0.1"])
 
 
+def _manage_a_phone(conn) -> int:
+    device = conn.execute("INSERT INTO devices (mac_address, created_at) VALUES ('02:00:00:00:00:01', ?)",
+                          (db.now_iso(),)).lastrowid
+    conn.execute(
+        "INSERT INTO managed_devices (device_id, signing_key, app_version, enrolled_at) "
+        "VALUES (?, 'key', '1.0.0', ?)", (device, db.now_iso()),
+    )
+    return device
+
+
+def _rename(conn, prefix: str) -> None:
+    db.set_setting(conn, "optigate_hostname_prefix", prefix)
+
+
+def _names(pem) -> list[str]:
+    return dashboard_tls._cert_names(pem)[0]
+
+
+def test_a_former_name_stays_while_a_phone_is_managed(conn, ca, pem):
+    _manage_a_phone(conn)
+    dashboard_tls.ensure(conn, pem, *ca, DASHBOARD_URL)
+
+    for prefix in ("family", "house"):
+        _rename(conn, prefix)
+        assert dashboard_tls.ensure(conn, pem, *ca, DASHBOARD_URL) == "the names it covers changed"
+
+    assert _names(pem) == ["family.home", "house.home", "localhost", "optigate.home"]
+    assert dashboard_tls.ensure(conn, pem, *ca, DASHBOARD_URL) is None
+
+
+def test_a_former_name_goes_once_no_phone_is_managed(conn, ca, pem):
+    device = _manage_a_phone(conn)
+    dashboard_tls.ensure(conn, pem, *ca, DASHBOARD_URL)
+    _rename(conn, "family")
+    dashboard_tls.ensure(conn, pem, *ca, DASHBOARD_URL)
+
+    conn.execute("DELETE FROM managed_devices WHERE device_id = ?", (device,))
+    dashboard_tls.ensure(conn, pem, *ca, DASHBOARD_URL)
+
+    assert _names(pem) == ["family.home", "localhost"]
+
+
 def test_ensure_issues_a_server_certificate_signed_by_the_ca(conn, ca, pem):
     ca_cert, ca_key = ca
 
@@ -161,3 +203,28 @@ def test_start_issues_immediately_and_survives_a_failing_cycle(conn, tmp_path, p
         stop.set()
         thread.join(timeout=2.0)
     assert not thread.is_alive()
+
+
+def test_a_first_install_issues_soon_after_the_ca_appears_not_a_full_interval_later(
+        conn, tmp_path, pem, monkeypatch, wait_until):
+    """The proxy makes the CA after the dashboard starts; waiting the
+    5-minute interval outlasted setup.sh's 2-minute check (2026-12-03)."""
+    ca_dir = tmp_path / "late_ca"
+    ca_cert, ca_key = ca_dir / "ca_cert.pem", ca_dir / "ca_key.pem"
+    monkeypatch.setenv("DASHBOARD_URL", DASHBOARD_URL)
+
+    stop = threading.Event()
+    thread = dashboard_tls.start(ca_cert, ca_key, pem, interval=3600, stop_event=stop, first_issue_retry=0.05)
+    try:
+        _make_ca(ca_dir)
+        assert wait_until(lambda: pem.exists() and pem.stat().st_size > 0)
+    finally:
+        stop.set()
+        thread.join(timeout=2.0)
+    assert not thread.is_alive()
+
+
+def test_the_tunnel_address_is_covered_while_away_from_home_is_on():
+    """Admin phones open https://10.214.0.1:8787 (internal #247)."""
+    assert dashboard_tls.desired_names(None, "optigate.home", "10.214.0.1") == (
+        ["localhost", "optigate.home"], ["10.214.0.1", "127.0.0.1"])

@@ -11,6 +11,7 @@ import sqlite3
 from datetime import datetime, timezone
 
 import db
+import tunnel
 from policy_class import PolicyClass, bump_eligible, classify_device, to_set_name
 from schedule_eval import is_full_lockout_active
 
@@ -20,6 +21,67 @@ from schedule_eval import is_full_lockout_active
 # since to_set_name()'s contract is specifically "PolicyClass -> set
 # name" and bump isn't a PolicyClass.
 _BUMP_SET_NAME = "bump"
+# DNS-pinned connections' blocking (internal #134 phase 2), nftables-manager's
+# policy.SetPinEnforce and policy.SetPinExpected: the authenticated devices
+# that refuse connections to addresses DNS never gave them, and the
+# household's allow-listed destinations (IPv4 networks).
+PIN_ENFORCE_SET = "pin_enforce"
+PIN_EXPECTED_SET = "pin_expected"
+# nftables-manager's policy.SetTunnelPin (internal #214): the tunnel addresses of
+# authenticated devices protected away from home, whose DNS answers and
+# connections go through the same pinning check. Their enforcing ones are
+# in PIN_ENFORCE_SET with the LAN addresses.
+TUNNEL_PIN_SET = "tunnel_pin"
+
+# The device columns DeviceClassifier reads, with the joins they need
+# after a FROM that names the device `d`.
+DEVICE_COLUMNS = """
+    d.id, d.user_id, d.group_id, d.ignored, d.quarantined_at, d.is_authenticated,
+    d.bump_enabled, (d.bypass_login OR COALESCE(g.bypass_login, 0)) AS bypass_login,
+    COALESCE(g.ignored, 0) AS group_ignored, u.paused_at AS user_paused_at,
+    (COALESCE(d.dns_pin_enforce, 0) OR COALESCE(u.dns_pin_enforce, 0)) AS dns_pin_enforce
+"""
+DEVICE_JOINS = """
+    LEFT JOIN groups g ON g.id = d.group_id
+    LEFT JOIN users u ON u.id = d.user_id
+"""
+
+
+class DeviceClassifier:
+    """A device row's PolicyClass with the household's overlays on top,
+    shared by the LAN sets and the tunnel's (internal #214). Rows carry
+    DEVICE_COLUMNS.
+
+    A pause belongs to the person or the house, not only to the device
+    rows that existed when it was clicked: a paused kid's new device
+    (e.g. a fresh private MAC logged in at the portal) and any device
+    appearing during a whole-house pause are quarantined too (internal #42).
+    The admin's own device, exempted when the pause was clicked, is not
+    (internal #76). A lockout_all schedule quarantines the same way. An
+    already-BYPASS (`ignored`) device is never overridden."""
+
+    def __init__(self, conn: sqlite3.Connection, now: datetime) -> None:
+        self._conn = conn
+        self._now = now
+        self._whole_house_paused = db.household_paused(conn)
+        self._pause_exempt_id = db.get_setting(conn, db.HOUSEHOLD_PAUSE_EXEMPT_SETTING, "")
+
+    def classify(self, row) -> PolicyClass:
+        policy_class = classify_device(row, bool(row["group_ignored"]))
+        if policy_class != PolicyClass.BYPASS and (
+            (self._whole_house_paused and str(row["id"]) != self._pause_exempt_id)
+            or row["user_paused_at"]
+            or is_full_lockout_active(self._conn, row, self._now)
+        ):
+            return PolicyClass.QUARANTINE
+        return policy_class
+
+    def bumps(self, row, policy_class: PolicyClass) -> bool:
+        """Gates on the post-overlay `policy_class`: bump_eligible() is
+        blind to the overlays, so without it a bump-enabled device caught
+        in a lockout would be both quarantined and bumped, against
+        bump_eligible()'s invariant."""
+        return policy_class == PolicyClass.AUTHENTICATED and bump_eligible(row, bool(row["group_ignored"]))
 
 
 def compute_desired_policy(
@@ -73,26 +135,19 @@ def compute_desired_policy(
 
     policy: dict[str, list[str]] = {to_set_name(pc): [] for pc in PolicyClass}
     policy[_BUMP_SET_NAME] = []
+    policy[PIN_ENFORCE_SET] = []
+    policy[PIN_EXPECTED_SET] = [r["cidr"] for r in conn.execute("SELECT cidr FROM dns_pin_expected")]
 
     rows = conn.execute(
-        """
-        SELECT d.id, d.user_id, d.group_id, d.ignored, d.quarantined_at, d.is_authenticated,
-               d.bump_enabled, (d.bypass_login OR COALESCE(g.bypass_login, 0)) AS bypass_login, COALESCE(g.ignored, 0) AS group_ignored,
-               u.paused_at AS user_paused_at, b.ipv4_address
+        f"""
+        SELECT {DEVICE_COLUMNS}, b.ipv4_address
         FROM device_bindings b
         LEFT JOIN devices d ON d.id = b.device_id
-        LEFT JOIN groups g ON g.id = d.group_id
-        LEFT JOIN users u ON u.id = d.user_id
+        {DEVICE_JOINS}
         WHERE b.active = 1
         """
     ).fetchall()
-    # A pause belongs to the person or the house, not only to the device
-    # rows that existed when it was clicked: a paused kid's new device
-    # (e.g. a fresh private MAC logged in at the portal) and any device
-    # appearing during a whole-house pause are quarantined too (internal #42).
-    whole_house_paused = db.household_paused(conn)
-    # The admin's own device, exempted when the pause was clicked (internal #76).
-    pause_exempt_id = db.get_setting(conn, db.HOUSEHOLD_PAUSE_EXEMPT_SETTING, "")
+    classifier = DeviceClassifier(conn, now)
 
     for row in rows:
         if row["ipv4_address"] in exclude_ips:
@@ -101,28 +156,31 @@ def compute_desired_policy(
             # forwarded packets (e.g. DHCP unicast replies) dropped by the
             # containment chain while unauthenticated (see main.py).
             continue
-        group_ignored = bool(row["group_ignored"])
-        policy_class = classify_device(row, group_ignored)
-        if policy_class != PolicyClass.BYPASS and (
-            (whole_house_paused and str(row["id"]) != pause_exempt_id)
-            or row["user_paused_at"]
-            or is_full_lockout_active(conn, row, now)
-        ):
-            policy_class = PolicyClass.QUARANTINE
+        policy_class = classifier.classify(row)
         policy[to_set_name(policy_class)].append(row["ipv4_address"])
-        # Gate on the post-overlay policy_class, not just bump_eligible()'s
-        # own row-derived classify_device() call: bump_eligible() is blind
-        # to the QUARANTINE overlay just applied above, so without this
-        # check a bump-enabled device caught in an active lockout_all
-        # schedule would land in both the quarantine set AND the bump set,
-        # violating bump_eligible()'s documented invariant ("never true
-        # ... for BYPASS, QUARANTINE, or PREAUTH"). In the normal
-        # (no-overlay) case this is a no-op, since bump_eligible() already
-        # requires classify_device(row) == AUTHENTICATED internally, which
-        # is exactly what policy_class already equals whenever no overlay
-        # fired.
-        if policy_class == PolicyClass.AUTHENTICATED and bump_eligible(row, group_ignored):
+        if classifier.bumps(row, policy_class):
             policy[_BUMP_SET_NAME].append(row["ipv4_address"])
+        # A person's switch covers every device assigned to them, so a new
+        # private MAC that signs in as them blocks too. Only an authenticated
+        # device: the check sees no other device's traffic.
+        if policy_class == PolicyClass.AUTHENTICATED and row["dns_pin_enforce"]:
+            policy[PIN_ENFORCE_SET].append(row["ipv4_address"])
+
+    policy[TUNNEL_PIN_SET] = []
+    if tunnel.enabled(conn):
+        for row in conn.execute(
+            f"SELECT {DEVICE_COLUMNS}, p.address FROM tunnel_peers p JOIN devices d ON d.id = p.device_id {DEVICE_JOINS}"
+        ):
+            policy_class = classifier.classify(row)
+            if policy_class == PolicyClass.AUTHENTICATED:
+                policy[TUNNEL_PIN_SET].append(row["address"])
+                if row["dns_pin_enforce"]:
+                    policy[PIN_ENFORCE_SET].append(row["address"])
+            elif policy_class == PolicyClass.QUARANTINE:
+                # A pause or lockout holds the device away from home too:
+                # the firewall's set and the DNS quarantine rule both read
+                # this one (internal #463).
+                policy[to_set_name(PolicyClass.QUARANTINE)].append(row["address"])
 
     # An IP caught using a copy of an Ignore/Bypass device's MAC (internal #39,
     # controller/move_verifier.py): quarantined, and in no other set.
@@ -131,6 +189,8 @@ def compute_desired_policy(
     } - set(exclude_ips)
     if spoofed:
         for name, ips in policy.items():
+            if name == PIN_EXPECTED_SET:
+                continue
             policy[name] = [ip for ip in ips if ip not in spoofed]
         policy[to_set_name(PolicyClass.QUARANTINE)].extend(spoofed)
 
@@ -140,13 +200,20 @@ def compute_desired_policy(
     return policy
 
 
-def write_desired_policy(conn: sqlite3.Connection, policy: dict[str, list[str]]) -> None:
+def write_desired_policy(
+    conn: sqlite3.Connection, policy: dict[str, list[str]], interception_off: bool = False
+) -> None:
     """Persists the computed policy into interception_runtime's
     singleton row (upserting it into existence on first write --
     interception_runtime has no seed row in db.py's SCHEMA). The loop
     calls this every cycle; an unchanged policy is not written again
-    (internal #166)."""
-    payload = json.dumps(policy, sort_keys=True)
+    (internal #166).
+
+    `interception_off` adds `"interception_off": true` while interception
+    is turned off from the dashboard (internal #142): nftables-manager then
+    removes its table until the flag is gone. The sets are still written,
+    so turning interception back on needs nothing recomputed."""
+    payload = json.dumps({**policy, "interception_off": True} if interception_off else policy, sort_keys=True)
     stored = conn.execute("SELECT desired_policy_json FROM interception_runtime WHERE singleton_id = 1").fetchone()
     if stored is not None and stored["desired_policy_json"] == payload:
         return

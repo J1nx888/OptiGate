@@ -354,11 +354,19 @@ def test_series_title_returns_none_when_id_not_found(shared_resolver_stub_token,
     assert cr_api.series_title("GYE5K0XVR") is None
 
 
-def test_series_title_swallows_any_error_and_returns_none(shared_resolver_stub_token, monkeypatch):
+def test_series_title_swallows_any_error_and_returns_none(shared_resolver_stub_token, monkeypatch, caplog):
     monkeypatch.setattr(
         cr_api._OPENER, "open",
         lambda request, timeout=None: (_ for _ in ()).throw(URLError("down")),
     )
+    assert cr_api.series_title("GYE5K0XVR") is None
+    assert "GYE5K0XVR" in caplog.text and "down" in caplog.text
+
+
+@pytest.mark.parametrize("data", [None, 5, "text"])
+def test_series_title_returns_none_for_an_answer_in_another_shape(shared_resolver_stub_token, monkeypatch, data):
+    monkeypatch.setattr(cr_api._OPENER, "open", lambda request, timeout=None: _json_response({"data": data}))
+
     assert cr_api.series_title("GYE5K0XVR") is None
 
 

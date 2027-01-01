@@ -1,9 +1,10 @@
 """Pausing the internet for a person's devices (internal #42). Shared by the
-Users page now and the Devices/Groups pages later (step 17). (Was
-dashboard._set_quarantine / _set_user_pause and the pause routes.)"""
+children's, devices' and groups' pages."""
 from __future__ import annotations
 
 import db
+import plain_number
+from services.pauses import Pauses
 from services.result import Notice, ServiceError
 
 # Every route that spans more than one specific, already-known group ANDs
@@ -20,9 +21,8 @@ STALE_SELECTION_MESSAGE = (
 
 def set_quarantine(conn, where_sql: str, params: tuple, *, paused: bool) -> int:
     value = db.now_iso() if paused else None
-    cur = conn.execute(f"UPDATE devices SET quarantined_at = ? WHERE {where_sql}", (value, *params))
-    conn.commit()
-    return cur.rowcount
+    # Never commits: delete_user() resumes inside its own transaction.
+    return conn.execute(f"UPDATE devices SET quarantined_at = ? WHERE {where_sql}", (value, *params)).rowcount
 
 
 def set_user_pause(conn, user_ids, *, paused: bool) -> None:
@@ -30,7 +30,7 @@ def set_user_pause(conn, user_ids, *, paused: bool) -> None:
     current devices, so a device they log in later is paused too
     (internal #42). set_quarantine() still marks the existing devices, which
     is what every device badge on these pages shows."""
-    ids = [int(u) for u in user_ids if str(u).isdigit()]
+    ids = [n for n in (plain_number.parse(str(u)) for u in user_ids) if n is not None]
     if not ids:
         return
     placeholders = ",".join("?" * len(ids))
@@ -41,7 +41,6 @@ def set_user_pause(conn, user_ids, *, paused: bool) -> None:
         )
     else:
         conn.execute(f"UPDATE users SET paused_at = NULL WHERE id IN ({placeholders})", ids)
-    conn.commit()
 
 
 def plural(n: int, one: str, many: str) -> str:
@@ -49,7 +48,13 @@ def plural(n: int, one: str, many: str) -> str:
 
 
 def _no_users() -> ServiceError:
-    return ServiceError("common.no_selection", "No users selected.", params={"what": "users"})
+    return ServiceError("common.no_selection", "No children selected.", params={"what": "users"})
+
+
+def _still_paused_with_the_house(conn, user_ids, resumed: Notice) -> Notice:
+    placeholders = ",".join("?" * len(user_ids))
+    devices = conn.execute(f"SELECT id FROM devices WHERE user_id IN ({placeholders})", tuple(user_ids))
+    return Pauses(conn).after_resuming(resumed, [row["id"] for row in devices])
 
 
 def pause_user(conn, user_id: int) -> Notice:
@@ -61,12 +66,12 @@ def pause_user(conn, user_id: int) -> Notice:
 def resume_user(conn, user_id: int) -> Notice:
     set_user_pause(conn, [user_id], paused=False)
     n = set_quarantine(conn, "user_id = ? AND quarantined_at IS NOT NULL", (user_id,), paused=False)
-    return Notice("users.resume.done", f"Resumed {n} device{plural(n, '', 's')}.", {"count": n})
+    return _still_paused_with_the_house(
+        conn, [user_id], Notice("users.resume.done", f"Resumed {n} device{plural(n, '', 's')}.", {"count": n}))
 
 
 def bulk_pause_users(conn, user_ids: set[int]) -> Notice:
-    """The Users list's "Disable" button: pauses every checked user's own
-    devices (an `IN (...)` version of pause_user)."""
+    """The Children page's "Pause everyone": pause_user() for several."""
     if not user_ids:
         raise _no_users()
     placeholders = ",".join("?" * len(user_ids))
@@ -76,7 +81,7 @@ def bulk_pause_users(conn, user_ids: set[int]) -> Notice:
 
 
 def bulk_resume_users(conn, user_ids: set[int]) -> Notice:
-    """The Users list's "Enable" button."""
+    """The Children page's "Resume everyone"."""
     if not user_ids:
         raise _no_users()
     placeholders = ",".join("?" * len(user_ids))
@@ -84,4 +89,5 @@ def bulk_resume_users(conn, user_ids: set[int]) -> Notice:
     n = set_quarantine(
         conn, f"user_id IN ({placeholders}) AND quarantined_at IS NOT NULL", tuple(user_ids), paused=False,
     )
-    return Notice("users.bulk_resume.done", f"Resumed {n} device{plural(n, '', 's')}.", {"count": n})
+    return _still_paused_with_the_house(
+        conn, user_ids, Notice("users.bulk_resume.done", f"Resumed {n} device{plural(n, '', 's')}.", {"count": n}))

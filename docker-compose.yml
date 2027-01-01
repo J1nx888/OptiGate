@@ -1,3 +1,11 @@
+# For the services that write a line for every connection a device makes:
+# Docker keeps a container's log without a limit otherwise (internal #823).
+x-connection-log: &connection-log
+  driver: json-file
+  options:
+    max-size: 20m
+    max-file: "5"
+
 services:
   proxy:
     build:
@@ -8,9 +16,9 @@ services:
     # network_mode: host (added 2026-08-30, correcting the bridge-network
     # setup this service originally shipped with): phase3/nftables-manager
     # redirects intercepted LAN traffic to Squid's intercept ports via
-    # nftables running natively on THIS box's own host network namespace
-    # (not yet in this compose file -- see the internal development log's Milestone
-    # list) -- SO_ORIGINAL_DST recovery only works when the socket that
+    # nftables in THIS box's own host network namespace (the
+    # nftables-manager service below, in the interception profile, also
+    # on host networking) -- SO_ORIGINAL_DST recovery only works when the socket that
     # calls it lives in the SAME namespace as the redirect that fired, and
     # a bridge-networked container is a DIFFERENT namespace from the
     # host's. Confirmed live 2026-08-30 while preparing this stack's first
@@ -60,10 +68,6 @@ services:
     environment:
       - LOCAL_NETWORK=${LOCAL_NETWORK:-192.168.1.0/24}
       - DASHBOARD_URL=${DASHBOARD_URL:-}
-      # Where authz_helper.py asks AdGuard what a device was told a site's
-      # address is (common/destination_check.py, internal #68) -- the same port
-      # adguard binds below.
-      - ADGUARD_DNS_PORT=${ADGUARD_DNS_PORT:-5354}
     volumes:
       - optigate_config:/config
       # The key that encrypts the secrets stored in the database (internal #176,
@@ -79,6 +83,7 @@ services:
       dockerfile: sni-router/Dockerfile
     container_name: optigate-sni-router
     restart: unless-stopped
+    logging: *connection-log
     # Base service, NOT gated behind the "interception" profile -- inert
     # exactly like `proxy` itself until nftables (interception-gated)
     # actually redirects real traffic into it. A plain `docker compose
@@ -87,8 +92,8 @@ services:
     # interception-gated either. See the internal development log's sni-router design
     # discussion for the full reasoning.
     #
-    # network_mode: host -- same reasoning as proxy/adguard/dashboard
-    # above: needs to see the real port 3130 nftables redirects into (a
+    # network_mode: host -- same reasoning as proxy above: needs to see
+    # the real port 3130 nftables redirects into (a
     # bridge-networked container would only ever see a virtual veth's
     # own address), and its own outbound spoofed-source connections to
     # Squid need to share Squid's own network namespace for
@@ -114,10 +119,14 @@ services:
     environment:
       # 127.0.0.1 = this machine only (escape-hatch stats page, see
       # sni-router/entrypoint.sh); 0.0.0.0 = reachable from any device on
-      # the LAN. Same convention and default as ADGUARD_WEB_BIND above --
-      # the routine-use metrics this page would show are already
-      # surfaced directly on the dashboard's own Health page instead.
+      # the LAN. Same convention and default as DASHBOARD_BIND -- the
+      # routine-use metrics this page would show are already surfaced
+      # directly on the dashboard's own Health page instead.
       - HAPROXY_STATS_BIND=${HAPROXY_STATS_BIND:-127.0.0.1}
+      # Technitium's API port: entrypoint.sh's localnet_guard drops LAN
+      # packets addressed to it, so the API stays OptiGate-only even if
+      # Technitium ever listens beyond 127.0.0.1.
+      - TECHNITIUM_API_PORT=${TECHNITIUM_API_PORT:-5380}
     volumes:
       # The domain/ECH-placeholder pattern files
       # controller/sni_router_sync.py keeps in sync with the `domains`
@@ -127,7 +136,7 @@ services:
       # first sync cycle completes. Its own volume, not optigate_config:
       # HAProxy parses untrusted ClientHellos as root, so it must not be
       # able to reach the CA private key or the database (internal #82). The
-      # dashboard and controller mount this same volume at the same path.
+      # controller mounts this same volume at the same path.
       - optigate_sni_router:/config/sni_router
       # The runtime admin socket controller/sni_router_sync.py connects
       # to. Its own volume, NOT optigate_run: arp-worker trusts any UID 0
@@ -137,29 +146,25 @@ services:
       # still needed.)
       - optigate_sni_router_run:/run/sni-router
 
-  adguard:
+  # Technitium DNS Server (docs/server/technitium.md), OptiGate's DNS server:
+  # nftables-manager redirects every filtered device's DNS to DNS_PORT
+  # (5356), and Squid resolves through its box-only listener 127.0.0.153:53.
+  # A base service: the box itself needs DNS without the interception profile.
+  technitium:
     build:
+      # Repo root: the image builds dns-plugin/ in its plugin-build stage.
       context: .
-      dockerfile: adguard/Dockerfile
-    container_name: optigate-adguard
+      dockerfile: technitium/Dockerfile
+    container_name: optigate-technitium
     restart: unless-stopped
-    # Same reasoning as proxy's network_mode: host above -- AdGuard Home
-    # is the DNS-tier target of phase3/nftables-manager's
-    # `redirect to :5353` rule (see baselineRules), which fires in the
-    # host's own network namespace; AdGuard has to share that namespace
-    # to receive that traffic at all, and to see devices' real LAN
-    # source IPs rather than a Docker-bridge address -- its own
-    # per-client hard-deny rules (controller/adguard_sync.py) are keyed
-    # on exactly those real IPs.
+    # Host networking: DNS policy is keyed on devices' real LAN addresses,
+    # which only the host's own network namespace sees. Its API binds the
+    # host's 127.0.0.1, which only host-networked OptiGate services can reach.
     network_mode: host
     # Root, but only the capabilities it uses (internal #83): the entrypoint's
-    # chown of AdGuardHome.yaml to group 13 (CHOWN/FOWNER); DAC_OVERRIDE
-    # because the work volume's root is owned by nobody with mode 700
-    # (without it AdGuard can't create work/leases.db and exits); and a
-    # DNS port below 1024 if ADGUARD_DNS_PORT is set that way
-    # (NET_BIND_SERVICE). Docker's default set would otherwise include
-    # NET_RAW on the host network, for a process that parses DNS from
-    # every LAN device.
+    # chown/chmod of /config/dns and of the API token (CHOWN, FOWNER,
+    # DAC_OVERRIDE) and port 53 for the box listener (NET_BIND_SERVICE). It
+    # parses DNS from every LAN device.
     cap_drop:
       - ALL
     cap_add:
@@ -170,48 +175,51 @@ services:
     security_opt:
       - no-new-privileges:true
     environment:
-      # FIRST-BOOT BOOTSTRAP ONLY. Consumed once by adguard/entrypoint.sh
-      # when the conf volume is empty. Leave ADGUARD_PASSWORD blank in
-      # .env (the secure default): the entrypoint then generates a random
-      # one, printed to this container's own logs
-      # (`docker compose logs adguard`). After first boot the live
-      # credential is owned by the dashboard -- set it on the Settings
-      # page, which stores it in the `adguard_password` DB setting AND
-      # re-hashes it into AdGuardHome.yaml (dashboard/adguard_config_sync.py).
-      # The controller reads that same DB setting; nothing here needs the
-      # password again. `docker compose restart adguard` after a change so
-      # AdGuard reloads its yaml.
-      - ADGUARD_USERNAME=${ADGUARD_USERNAME:-admin}
-      - ADGUARD_PASSWORD=${ADGUARD_PASSWORD:-}
-      # 5354, not 5353: avahi-daemon (mDNS), a common default service on
-      # many Linux distributions, already binds 5353 -- a real deployment
-      # found this the hard way (2026-09-08). Genuinely overridable, not
-      # just a different hardcoded number, since some other box may have
-      # its own unrelated thing sitting on 5354 too -- if so, override it
-      # here AND keep nftables-manager's own -dns-redirect-port below in
-      # sync (the interception profile has no way to discover this value
-      # automatically; the two must agree by hand).
-      - ADGUARD_DNS_PORT=${ADGUARD_DNS_PORT:-5354}
-      # First-run only: subscribes to a curated set of uBlockOrigin/uAssets
-      # domain-blocking lists (badware/privacy/resource-abuse/unbreak/
-      # filters), layered on top of AdGuard's own default filter (already
-      # enabled automatically). Set to 1 to skip this and keep only
-      # AdGuard's own default filter -- see adguard/entrypoint.sh's own
-      # comment for exactly which lists and why.
-      - ADGUARD_SKIP_EXTRA_BLOCKLISTS=${ADGUARD_SKIP_EXTRA_BLOCKLISTS:-}
-      # First-run only: how often AdGuard itself re-checks every subscribed
-      # filter list, in hours -- 168 = once a week. The dashboard's "Check
-      # for filter updates now" button works independently of this and
-      # doesn't wait for it.
-      - ADGUARD_FILTERS_UPDATE_INTERVAL_HOURS=${ADGUARD_FILTERS_UPDATE_INTERVAL_HOURS:-168}
-      # 127.0.0.1 = AdGuard Home's OWN admin UI (separate from this
-      # project's dashboard) only reachable from this machine. 0.0.0.0 =
-      # reachable from any device on the LAN -- see adguard/entrypoint.sh's
-      # own comment on why 127.0.0.1 is the default here.
-      - ADGUARD_WEB_BIND=${ADGUARD_WEB_BIND:-127.0.0.1}
+      # Read by Technitium only on its first start, while its config files
+      # don't exist yet; later changes here have no effect. The API stays
+      # on 127.0.0.1: only OptiGate uses it. There is no secret here
+      # (internal #192): technitium/entrypoint.sh makes the admin password and
+      # the API token itself.
+      - DNS_SERVER_DOMAIN=optigate-dns
+      - DNS_SERVER_WEB_SERVICE_LOCAL_ADDRESSES=127.0.0.1
+      - DNS_SERVER_WEB_SERVICE_HTTP_PORT=${TECHNITIUM_API_PORT:-5380}
+      - DNS_SERVER_RECURSION=AllowOnlyForPrivateNetworks
+      - DNS_SERVER_ENABLE_BLOCKING=false
+      - DNS_SERVER_ALLOW_TXT_BLOCKING_REPORT=false
+      - "DNS_SERVER_FORWARDERS=https://dns10.quad9.net/dns-query (9.9.9.10)"
+      - DNS_SERVER_FORWARDER_PROTOCOL=Https
+      - DNS_SERVER_STATS_MAX_STAT_FILE_DAYS=30
+      # For technitium/entrypoint.sh: the DNS listener port its first-start
+      # setup applies, and the API port it calls.
+      - DNS_PORT=${DNS_PORT:-5356}
+      - TECHNITIUM_API_PORT=${TECHNITIUM_API_PORT:-5380}
+    healthcheck:
+      # Healthy only when the OptiGate plugin answers its probe with a loaded
+      # policy: "policy=none" means every device gets SERVFAIL (no controller,
+      # or no policy written yet).
+      test:
+        - CMD-SHELL
+        - >-
+          dig +short +time=2 +tries=1 -p ${DNS_PORT:-5356} @127.0.0.1 TXT optigate-probe.home.arpa
+          | grep -Eq '"policy=[0-9a-f]{64}"'
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
     volumes:
-      - optigate_adguard_conf:/opt/adguardhome/conf
-      - optigate_adguard_work:/opt/adguardhome/work
+      # Technitium's own configuration, statistics and apps, and the admin
+      # password the entrypoint made.
+      - optigate_technitium:/etc/dns
+      # OptiGate's DNS policy files (common/dns_layout.py). Its own volume,
+      # never optigate_config: Technitium parses LAN DNS as root, so it must
+      # not reach the database or the CA key (internal #82).
+      - optigate_dns:/config/dns
+      # The API token the entrypoint makes (internal #192); the controller and
+      # dashboard mount it read-only.
+      - optigate_technitium_auth:/auth
+      # Technitium versions built on this box, the sealed copies that run, and
+      # the switch state (docs/server/technitium.md, "Technitium versions").
+      - optigate_technitium_versions:/opt/technitium/versions
 
   dashboard:
     build:
@@ -219,25 +227,17 @@ services:
       dockerfile: dashboard/Dockerfile
     container_name: optigate-dashboard
     restart: unless-stopped
-    # network_mode: host (added 2026-08-30, same day as the AdGuard
-    # "check now" button below): AdGuard's own admin UI defaults to
-    # 127.0.0.1-only (ADGUARD_WEB_BIND, a deliberate secure default --
-    # see adguard's own comment above) -- a loopback-bound socket only
-    # accepts connections from within the SAME network namespace, so a
-    # bridge-networked dashboard container could never reach it at all
-    # (not even via host.docker.internal/extra_hosts -- that reaches the
-    # host through a bridge-facing address, a different source than
-    # 127.0.0.1 as far as a strict loopback bind is concerned). Sharing
-    # the host namespace, like proxy/adguard already do, is what
-    # actually fixes this. DASHBOARD_HOST below takes over what the old
-    # port-mapping's bind address used to control, for the same reason
-    # ADGUARD_WEB_BIND does for adguard -- there's no more docker-level
-    # port-publish remapping once host-networked, so the app's own
-    # listen address is what gates LAN exposure now.
+    # network_mode: host: its block page (port 80; port 443 through
+    # kids-tls below) and captive portal (3131) answer LAN devices on the host's own
+    # addresses, and it calls Technitium's API on the host's 127.0.0.1,
+    # which only accepts connections from the same network namespace.
+    # DASHBOARD_HOST below is its listen address; with no port publishing,
+    # that address is what gates LAN exposure.
     network_mode: host
     # CAP_NET_BIND_SERVICE: block_page_server.py (added 2026-08-30, only
     # actually started when DASHBOARD_URL is set) binds port 80 for the
-    # AdGuard-side friendly block page -- the dashboard runs as a
+    # friendly block page denied names resolve to (https://optigate.home
+    # on 443 is kids-tls's, internal #174) -- the dashboard runs as a
     # non-root user (see dashboard/Dockerfile's own `USER proxy`), which
     # can't bind a privileged port without this. Much narrower than
     # NET_ADMIN/NET_RAW granted elsewhere in this file -- this
@@ -259,60 +259,84 @@ services:
       # controls dashboard-tls's listen address instead.
       - DASHBOARD_HOST=127.0.0.1
       - DASHBOARD_PORT=8788
+      # Read only to tell whether admin phones can reach dashboard-tls over
+      # the away-from-home tunnel (internal #247): not on loopback.
+      - DASHBOARD_BIND=${DASHBOARD_BIND:-127.0.0.1}
       - LOCAL_NETWORK=${LOCAL_NETWORK:-192.168.1.0/24}
       - OG_DB_PATH=/config/optigate.db
       - OG_CA_CERT_PATH=/config/ssl_cert/ca_cert.pem
-      # If set, also starts block_page_server.py on port 80 (see above)
-      # and tells controller/adguard_sync.py (via the controller
-      # service's own --dashboard-url below) to point hard-denied
-      # domains' DNS answers here via AdGuard's $dnsrewrite modifier,
-      # instead of the bare default deny. Same variable Squid's own
-      # deny_info already uses -- one setting for both paths.
+      # If set, also starts block_page_server.py on port 80, and behind
+      # kids-tls for port 443 (see above) and gives the DNS policy its block-page address (the
+      # controller service's --dashboard-url below): hard-denied names
+      # answer with this box's IP instead of the bare default deny, and
+      # optigate.home resolves to it. Same variable Squid's own deny_info
+      # already uses -- one setting for both paths.
       - DASHBOARD_URL=${DASHBOARD_URL:-}
-      # AdGuard connection settings for the Settings page's "Check for
-      # filter updates now" button (common/adguard_client.py). ADGUARD_URL
-      # is the live value. ADGUARD_USERNAME/ADGUARD_PASSWORD are consumed
-      # ONCE, to seed the same-named DB settings on first run only (via
-      # set_setting_if_absent) -- leave ADGUARD_PASSWORD blank in .env and
-      # set the real credential from the Settings page, which becomes the
-      # single source of truth for both this service and the controller
-      # (it also re-hashes it into AdGuardHome.yaml). See adguard's own
-      # environment block above.
-      - ADGUARD_URL=${ADGUARD_URL:-http://127.0.0.1:3000}
-      - ADGUARD_USERNAME=${ADGUARD_USERNAME:-admin}
-      - ADGUARD_PASSWORD=${ADGUARD_PASSWORD:-}
+      # tunnel-manager's own port (phase3/tunnel-manager/compose.yml): a
+      # managed phone at home can reach the box there directly
+      # (dashboard/services/phone_endpoints.py).
+      - TUNNEL_PORT=${TUNNEL_PORT:-51820}
       # Phase 8: default time zone new Schedules are created with -- only
       # consumed once, to seed this DB setting on first run; editable from
       # the Settings page afterward. Each schedule keeps its own time zone
       # once created, so changing this later never moves an existing one.
       # No fallback: left blank, Settings detects the zone from the browser.
       - HOUSEHOLD_TIME_ZONE=${HOUSEHOLD_TIME_ZONE:-}
+      # yes when this box should have safety scanning's checker (safety-worker
+      # below), so the Health page can tell a stopped one from one left out.
+      - SAFETY_CHECKER=${SAFETY_CHECKER:-}
+      # Technitium's loopback API, for the Health page's DNS server check and
+      # DNS activity card (dashboard/services/technitium.py). The token
+      # comes from the file on optigate_technitium_auth below, never from
+      # the environment.
+      - TECHNITIUM_API_PORT=${TECHNITIUM_API_PORT:-5380}
+      # Technitium's DNS port, for the OptiGate DNS App's explain query
+      # (dashboard/services/dns_explain.py): Settings -> Filtering -> Check a
+      # name, the Report's "Why?" and the Kids Dashboard's site check.
+      - DNS_PORT=${DNS_PORT:-5356}
     volumes:
       - optigate_config:/config
-      # sni-router's own volume (see that service): the dashboard writes
-      # its stats-page login here (dashboard/sni_router_config_sync.py).
-      - optigate_sni_router:/config/sni_router
-      # Same volume adguard's own service mounts above, read-write here
-      # too (added 2026-09-07, the internal development log's dated entry) -- lets
-      # dashboard/adguard_config_sync.py write AdGuard's real
-      # AdGuardHome.yaml directly whenever the admin changes their
-      # dashboard password (update_admin()), since AdGuard Home's REST
-      # API has no password-change endpoint at all (confirmed live
-      # against a real instance). The two containers never write this
-      # file at the same moment in practice (this only fires on an
-      # infrequent, admin-triggered action, not a background loop), so
-      # no file-locking beyond a plain read-modify-write.
-      - optigate_adguard_conf:/opt/adguardhome/conf
+      # Technitium's API token (/auth/api-token), written by its
+      # entrypoint; read-only here (docs/server/technitium.md).
+      - optigate_technitium_auth:/auth:ro
+      # OptiGate's DNS files (common/dns_layout.py), read-write: the
+      # dashboard turns the DNS App's events/ into Report rows and deletes
+      # each file it has read (dashboard/dns_report_sync.py).
+      - optigate_dns:/config/dns
       # The HTTPS certificate this service issues (dashboard/
       # dashboard_tls.py) for dashboard-tls to serve. Its own volume, so
       # dashboard-tls never mounts optigate_config, where the CA key is.
       - optigate_dashboard_tls:/tls
       - optigate_secrets:/secrets
+      # Safety scanning's model files for managed phones (internal #534),
+      # read-only: written only by safety-models/install_box.py.
+      - optigate_models:/models:ro
+      # The photos safety scanning sent and their wrapped keys (internal #534,
+      # dashboard/services/safety_vault.py): two volumes, so a copy of one
+      # opens nothing. safety-worker mounts the media read-only, never the keys.
+      - optigate_safety_media:/safety-media
+      - optigate_safety_keys:/safety-keys
+      # One transcript job at a time for safety-worker, on a tmpfs the two
+      # share (internal #534 step 4d): the job's key is only ever in memory.
+      - optigate_safety_jobs:/safety-jobs
       # The host's diagnostic poller heartbeat (diagnostic-poller/, a
       # systemd service), read-only, for the Health page and its "stopped"
       # system event. If the service isn't installed, Docker creates the
       # directory empty and the Health page says so.
       - /var/lib/optigate/diagnostics:/diagnostics:ro
+      # The poller's log, read only while live network-card monitoring is
+      # on (internal #148, dashboard/nic_live_recorder.py).
+      - /var/log/optigate:/diagnostics-log:ro
+      # The host's upgrade service (internal #749, upgrade/): what it installed and
+      # how the last upgrade went, read-only; and the one host folder the
+      # dashboard may write, where it asks for an upgrade. The service
+      # checks the release itself. setup.sh makes both folders.
+      - /var/lib/optigate/upgrade:/upgrade:ro
+      - /var/lib/optigate/upgrade-request:/upgrade-request
+    # It normally uses about 100 MB. A fault in it must not take the memory
+    # DNS and filtering run in: past this it is restarted (internal #823).
+    mem_limit: 2g
+    memswap_limit: 2g
 
   # HTTPS front for the dashboard (added 2026-09-24): HAProxy on port
   # 8787 serving HTTPS with a certificate from the OptiGate CA, and
@@ -326,6 +350,7 @@ services:
       dockerfile: dashboard-tls/Dockerfile
     container_name: optigate-dashboard-tls
     restart: unless-stopped
+    logging: *connection-log
     # Host networking for the same reason as dashboard: the listen
     # address (DASHBOARD_BIND) is what gates LAN exposure, and it reaches
     # the dashboard on 127.0.0.1:8788.
@@ -357,6 +382,7 @@ services:
       dockerfile: dashboard-tls/Dockerfile
     container_name: optigate-kids-tls
     restart: unless-stopped
+    logging: *connection-log
     network_mode: host
     read_only: true
     tmpfs:
@@ -377,11 +403,53 @@ services:
     volumes:
       - optigate_dashboard_tls:/tls:ro
 
+  # Safety scanning's transcripts (internal #534 step 4d, the internal design notes
+  # safety-scanning.md 7.3): whisper.cpp on a flagged video's sound, and
+  # the app's word list on what it says. No network at all, two cores at
+  # most at the lowest priority, a memory cap with no swap, read-only, no
+  # capabilities, no core dumps. It reads the vault read-only and never a
+  # wrapped key: the dashboard leaves one job, key included, on a tmpfs the
+  # two share, and seals the transcript itself (dashboard/safety_transcriber.py).
+  # It also judges the conversations the phones' filters let through (internal #535
+  # step 7, design note 11.5): Granite Guardian on llama.cpp, listening on the
+  # container's own loopback only, loaded only while windows wait. Its 5.4 GB
+  # beside whisper's job is why the cap is 8 GB.
+  safety-worker:
+    build:
+      context: .
+      dockerfile: safety-worker/Dockerfile
+    container_name: optigate-safety-worker
+    # Optional: setup.sh starts it when SAFETY_CHECKER in .env is yes. Docker
+    # refuses to start it with fewer than four cores (cpuset below), which
+    # would fail a plain `docker compose up` on a small box.
+    profiles: ["safety"]
+    restart: unless-stopped
+    network_mode: none
+    user: "13:13"
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    cpuset: "2,3"
+    cpus: 2
+    mem_limit: 8g
+    memswap_limit: 8g
+    pids_limit: 64
+    ulimits:
+      core: 0
+    volumes:
+      - optigate_safety_media:/safety-media:ro
+      - optigate_models:/models:ro
+      - optigate_safety_jobs:/safety-jobs
+
   # ==========================================================
   # Phase 3 interception layer (arp-worker, nftables-manager, controller)
   # -- containerized 2026-08-30, gated behind the "interception" compose
   # profile so a plain `docker compose up` (no --profile flag) behaves
-  # exactly as before: proxy + adguard + dashboard only, nothing here
+  # exactly as before: the base services only, nothing here
   # starts, nothing touches a real network interface. Bringing this
   # profile up for real (`docker compose --profile interception up -d`)
   # is the actual "start intercepting this LAN" decision -- deliberately
@@ -399,7 +467,9 @@ services:
 
   arp-worker:
     build:
-      context: phase3/arp-worker
+      # phase3/, for the shared gocommon module (phase3/gocommon/README.md).
+      context: phase3
+      dockerfile: arp-worker/Dockerfile
     container_name: optigate-arp-worker
     restart: unless-stopped
     profiles: ["interception"]
@@ -424,11 +494,12 @@ services:
 
   nftables-manager:
     build:
-      context: phase3/nftables-manager
+      context: phase3
+      dockerfile: nftables-manager/Dockerfile
     container_name: optigate-nftables-manager
     restart: unless-stopped
     profiles: ["interception"]
-    # Same reasoning as proxy/adguard's own network_mode: host --
+    # Same reasoning as proxy's own network_mode: host --
     # manages the SAME "optigate" nftables table those services'
     # redirect rules depend on, which only makes sense in the host's own
     # network namespace.
@@ -442,9 +513,9 @@ services:
       - -poll-interval=${NFTABLES_POLL_INTERVAL:-5s}
       # Keeps the router out of unseen-sender detection (internal #131).
       - -gateway-ip=${GATEWAY_IP:-}
-      # Must match adguard's own ADGUARD_DNS_PORT above -- see that
-      # variable's own comment.
-      - -dns-redirect-port=${ADGUARD_DNS_PORT:-5354}
+      # Technitium's DNS port: every filtered device's DNS and DoT goes
+      # there. The same DNS_PORT the technitium service listens on.
+      - -dns-redirect-port=${DNS_PORT:-5356}
       # the internal development log items 7/18/20 (2026-09-09): reuses the SAME
       # DASHBOARD_URL the controller service below already requires,
       # purely to learn the box's own LAN IP (nft.SelfIPFromDashboardURL)
@@ -460,12 +531,10 @@ services:
     container_name: optigate-controller
     restart: unless-stopped
     profiles: ["interception"]
-    # network_mode: host -- same reason dashboard needed it (added the
-    # same day): this process calls AdGuard's admin API
-    # (controller/adguard_sync.py) at ADGUARD_URL, which is
-    # loopback-bound under host networking (see adguard's own
-    # ADGUARD_WEB_BIND comment) and unreachable from a bridge-networked
-    # container. It also needs phase3/nftables-manager's own
+    # network_mode: host -- same reason as dashboard: this process calls
+    # Technitium's API (controller/technitium_sync.py) on the host's
+    # 127.0.0.1, unreachable from a bridge-networked container. It also
+    # needs phase3/nftables-manager's own
     # `optigate` table to exist already, though it never touches
     # nftables directly itself -- only through the shared DB.
     network_mode: host
@@ -489,14 +558,16 @@ services:
     security_opt:
       - no-new-privileges:true
     # depends_on only waits for these containers to *start*, not to be
-    # actually ready (arp-worker's socket file, AdGuard's API) -- same
+    # actually ready (arp-worker's socket file, Technitium's API) -- same
     # caveat docs/server/deployment.md already notes for proxy/dashboard.
     # controller/main.py waits up to 30 s for arp-worker's socket
     # (readiness.wait_for_worker) before its first connect, so an early
     # start just waits; restart: unless-stopped covers anything longer.
+    # No depends_on technitium: the controller must start whatever state
+    # Technitium is in (it reports Technitium's faults on Health), and a
+    # controller rebuild must not recreate the DNS server devices use.
     depends_on:
       - proxy
-      - adguard
       - arp-worker
       - sni-router
     volumes:
@@ -507,6 +578,16 @@ services:
       # sni-router's HAProxy admin socket (controller/sni_router_sync.py).
       - optigate_sni_router_run:/run/sni-router
       - optigate_secrets:/secrets
+      # Technitium's API token (/auth/api-token), written by its
+      # entrypoint; read-only here (docs/server/technitium.md).
+      - optigate_technitium_auth:/auth:ro
+      # policy.json for the OptiGate DNS App (controller/dns_policy.py). The DNS
+      # server mounts only this volume, never optigate_config (internal #82).
+      - optigate_dns:/config/dns
+      # Technitium versions (controller/technitium_versions.py): the controller
+      # writes requests/ and reads what technitium-builder and Technitium's
+      # entrypoint report.
+      - optigate_technitium_versions:/opt/technitium/versions
     command:
       - --socket=/run/optigate/arp-worker.sock
       - --db-path=/config/optigate.db
@@ -534,31 +615,61 @@ services:
       # cleanly (TIME_WAIT [ASSURED]) with it. See the internal development log's dated
       # entry for the full incident writeup.
       - --full-duplex
-      - --adguard-url=${ADGUARD_URL:-http://127.0.0.1:3000}
-      # No --adguard-username/--adguard-password here on purpose: the
-      # controller reads them from the `adguard_username`/`adguard_password`
-      # DB settings (shared optigate_config volume, --db-path above), which
-      # the dashboard owns as the single source of truth. Keeps the secret
-      # off this command line entirely (it was showing up in `docker
-      # inspect` / `ps`). The two flags still exist in main.py as optional
-      # overrides for tests and manual runs. If the password isn't set yet,
-      # the controller logs a warning and skips the AdGuard sync loops
-      # rather than spraying 401s (which trips AdGuard's brute-force lock).
       - --dashboard-url=${DASHBOARD_URL:-}
+      - --dns-dir=/config/dns
+      # Technitium's loopback API and its DNS port, both enforced by
+      # controller/technitium_sync.py (docs/server/technitium.md).
+      - --technitium-url=http://127.0.0.1:${TECHNITIUM_API_PORT:-5380}
+      - --dns-port=${DNS_PORT:-5356}
+      - --technitium-versions-dir=/opt/technitium/versions
     # No default for GATEWAY_IP/GATEWAY_MAC on purpose -- main.py's own
     # argparse refuses to start without both ("--db-path requires
     # --gateway-ip and --gateway-mac"), same fail-loudly reasoning as
     # ARP_WORKER_IFACE above.
 
+  # technitium-builder (docs/server/technitium.md, "Technitium versions"):
+  # builds the Technitium releases the admin picks on Settings -> Network
+  # (the release archive, or a source build at the release tags) and the
+  # OptiGate DNS App against each, into optigate_technitium_versions. Only the
+  # controller asks it for builds, so it runs with the interception profile.
+  technitium-builder:
+    build:
+      context: .
+      dockerfile: technitium/builder/Dockerfile
+    container_name: optigate-technitium-builder
+    restart: unless-stopped
+    profiles: ["interception"]
+    # No network_mode: Compose puts it on the project's default bridge
+    # network, not the host's. It only downloads, and the bridge keeps it
+    # away from the box's loopback-only services (Technitium's API, the
+    # dashboard). No ports.
+    #
+    # Root only for build-loop.sh's first lines: it creates its directories
+    # (CHOWN), then setpriv runs everything as uid 1000 (SETUID, SETGID) with
+    # no capabilities left. It holds no secret and mounts neither
+    # optigate_config, optigate_dns nor optigate_technitium_auth; no service
+    # mounts the Docker socket.
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETGID
+      - SETUID
+    security_opt:
+      - no-new-privileges:true
+    # A source build runs dotnet for a few minutes; it must not starve the DNS
+    # server or Squid.
+    mem_limit: 2g
+    cpus: 1.0
+    volumes:
+      - optigate_technitium_versions:/opt/technitium/versions
+
 volumes:
   optigate_config:
-  optigate_adguard_conf:
-  optigate_adguard_work:
   # dashboard -> dashboard-tls: the dashboard's HTTPS certificate only.
   optigate_dashboard_tls:
-  # sni-router's pattern lists and stats-page login only (internal #82).
+  # sni-router's pattern lists only (internal #82).
   optigate_sni_router:
-  # Shared between arp-worker, controller, and (as of the sni-router
   # arp-worker and controller only: they speak IPC over a Unix socket
   # here, and arp-worker trusts any UID 0 peer (SO_PEERCRED), so no other
   # container may mount it (internal #92). (network_mode: host shares the
@@ -570,3 +681,30 @@ volumes:
   # The key file that encrypts the secrets stored in the database (internal #176);
   # see the proxy service.
   optigate_secrets:
+  # technitium only: Technitium's own configuration, statistics and apps.
+  optigate_technitium:
+  # /config/dns: OptiGate's DNS policy files for Technitium
+  # (common/dns_layout.py); never the database or the CA key (internal #82).
+  optigate_dns:
+  # /auth: Technitium's API token (internal #192). Written by technitium, read by
+  # the controller and dashboard; never the proxy or technitium-builder.
+  optigate_technitium_auth:
+  # /opt/technitium/versions: Technitium versions built on this box, the
+  # sealed copies that run and the switch state. technitium,
+  # technitium-builder and controller only; never the dashboard.
+  optigate_technitium_versions:
+  # /models: safety scanning's model files, each named by its SHA-256
+  # (internal #534, safety-models/README.md). The dashboard reads it; only
+  # install_box.py writes it.
+  optigate_models:
+  # /safety-media: encrypted photos and videos; /safety-keys: their wrapped
+  # keys (internal #534). The dashboard; safety-worker reads the media read-only.
+  optigate_safety_media:
+  optigate_safety_keys:
+  # /safety-jobs: the dashboard and safety-worker only, in memory (tmpfs),
+  # owned by their shared user: one transcript job and its answer.
+  optigate_safety_jobs:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: size=16m,uid=13,gid=13,mode=0700

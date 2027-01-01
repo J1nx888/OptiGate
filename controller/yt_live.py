@@ -97,9 +97,12 @@ class LiveCheck:
         have started or ended. One YouTube no longer returns (cancelled,
         deleted or made private) is marked ended and not embeddable."""
         conn = self._conn
+        # Streams of channels with live on, and streams approved one by
+        # one (a kid asked for a single stream, internal #310).
         ids = [r[0] for r in conn.execute(
             "SELECT v.video_id FROM yt_videos v JOIN yt_channels c ON c.channel_id = v.channel_id "
-            "WHERE c.include_live = 1 AND v.live_state IN ('live', 'upcoming') ORDER BY v.video_id"
+            "WHERE v.live_state IN ('live', 'upcoming') AND (c.include_live = 1 OR v.everyone = 1 "
+            f"OR v.video_id IN ({yt_sync._DIRECT_VIDEOS})) ORDER BY v.video_id"
         )]
 
         if not ids:
@@ -133,14 +136,8 @@ class LiveCheck:
     @classmethod
     def run_loop(cls, on_error=None, on_success=None) -> PeriodicTask:
         """Start checking on its own thread until the returned task's stop()."""
-        state: dict[str, sqlite3.Connection] = {}
-
-        def task() -> None:
-            if "conn" not in state:
-                state["conn"] = db.get_conn()
-                db.init_db_once(state["conn"])
-
-            check = cls(state["conn"])
+        def task(conn: sqlite3.Connection) -> None:
+            check = cls(conn)
             if not check.due() or not check.allowed():
                 return
 
@@ -148,8 +145,6 @@ class LiveCheck:
             if summary["channels"] or summary["refreshed"]:
                 log.info("youtube live check: %s", summary)
 
-        task_ = PeriodicTask(
-            cls.TICK_SECONDS, task, on_error=on_error, on_success=on_success, thread_name="yt-live"
+        return PeriodicTask.with_connection(
+            cls.TICK_SECONDS, task, thread_name="yt-live", on_error=on_error, on_success=on_success
         )
-        task_.start()
-        return task_

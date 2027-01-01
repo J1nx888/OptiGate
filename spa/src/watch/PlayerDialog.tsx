@@ -11,14 +11,13 @@ import useMediaQuery from '@mui/material/useMediaQuery';
 import { type ReactNode, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { type Video, type WatchEvent, watchActions } from './api';
-import { EMBED_HOST, loadYouTubeApi, PLAYER_STATE, type YTPlayer } from './player';
+import { restrictedModeSeen, type Video, watchActions } from './api';
+import { runPlayer } from './player';
+import { youtubePlayer } from './youtubePlayer';
 
-const PROGRESS_MS = 30_000;
-
-/** One video in YouTube's embedded player. Reports what plays, and
- *  switches back if the player ever shows a different video (design doc:
- *  "the Watch page watches its own player"). */
+/** One video in YouTube's embedded player, run by runPlayer(): it reports
+ *  what plays, and switches back if the player ever shows a different
+ *  video. */
 export function PlayerDialog({
   video,
   onClose,
@@ -39,7 +38,9 @@ export function PlayerDialog({
   // plain ref is still null then and the effect would never run again
   // (found by the plan's dry-run).
   const [host, setHost] = useState<HTMLDivElement | null>(null);
-  const [failed, setFailed] = useState(false);
+  // Why the player failed: null while it hasn't; 'restricted_mode' once the
+  // server says YouTube's Restricted Mode is on for this device (internal #336).
+  const [failure, setFailure] = useState<null | 'unknown' | 'restricted_mode'>(null);
   const videoId = video.video_id;
   // Carry on where the viewer left it (internal #160); 0 = from the start.
   const start = Math.floor(video.resume_seconds ?? 0);
@@ -48,82 +49,38 @@ export function PlayerDialog({
     if (!host) return undefined;
     const mount = document.createElement('div');
     host.appendChild(mount);
-    let player: YTPlayer | null = null;
-    let playing = false;
-    let progress: number | undefined;
-    let cancelled = false;
-
-    const report = (event: WatchEvent) => {
-      void watchActions.event(videoId, event, player ? player.getCurrentTime() : null);
-    };
-    const stopProgress = () => {
-      window.clearInterval(progress);
-      progress = undefined;
-    };
-    const onPageHide = () => {
-      if (playing) report('pause');
-    };
-
-    loadYouTubeApi().then(
-      (YT) => {
-        if (cancelled) return;
-        player = new YT.Player(mount, {
-          host: EMBED_HOST,
-          videoId,
-          width: '100%',
-          height: '100%',
-          playerVars: {
-            rel: 0,
-            playsinline: 1,
-            enablejsapi: 1,
-            origin: window.location.origin,
-            ...(start > 0 ? { start } : {}),
-          },
-          events: {
-            onStateChange: (event) => {
-              const shown = event.target.getVideoData().video_id;
-              if (shown && shown !== videoId) {
-                void watchActions.event(shown, 'unapproved', null);
-                event.target.loadVideoById(videoId);
-                return;
-              }
-              if (event.data === PLAYER_STATE.PLAYING) {
-                playing = true;
-                report('play');
-                stopProgress();
-                progress = window.setInterval(() => {
-                  report('progress');
-                }, PROGRESS_MS);
-              } else if (event.data === PLAYER_STATE.PAUSED || event.data === PLAYER_STATE.ENDED) {
-                playing = false;
-                stopProgress();
-                report(event.data === PLAYER_STATE.ENDED ? 'end' : 'pause');
-              }
-            },
-            onError: () => {
-              setFailed(true);
-            },
-          },
-        });
-      },
+    const stop = runPlayer(
+      youtubePlayer,
+      mount,
+      { id: videoId, start },
+      (id, event, position) => void watchActions.event(id, event, position),
       () => {
-        if (!cancelled) setFailed(true);
+        setFailure('unknown');
       },
     );
-    window.addEventListener('pagehide', onPageHide);
 
     return () => {
-      cancelled = true;
-      window.removeEventListener('pagehide', onPageHide);
-      stopProgress();
-      if (playing) report('pause');
-      player?.destroy();
+      stop();
       mount.remove();
     };
     // `start` is read once, when the player is made: a refreshed list must
     // not rebuild a playing player.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [host, videoId]);
+
+  // Its own effect: the message replaces the player's box, which ends the
+  // player's effect above.
+  useEffect(() => {
+    if (failure !== 'unknown') return undefined;
+    let open = true;
+    void restrictedModeSeen(videoId).then((restricted) => {
+      if (open && restricted) setFailure('restricted_mode');
+    });
+
+    return () => {
+      open = false;
+    };
+  }, [failure, videoId]);
 
   return (
     <Dialog
@@ -136,8 +93,10 @@ export function PlayerDialog({
     >
       <DialogTitle id="watch-player-title">{video.title}</DialogTitle>
       <DialogContent>
-        {failed ? (
-          <Alert severity="warning">{t('player.failed')}</Alert>
+        {failure ? (
+          <Alert severity="warning">
+            {t(failure === 'restricted_mode' ? 'player.restricted_mode' : 'player.failed')}
+          </Alert>
         ) : (
           <Box
             sx={{

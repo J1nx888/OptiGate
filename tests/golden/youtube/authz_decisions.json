@@ -1,0 +1,209 @@
+{
+  "approved directly": {
+    "allowed": true,
+    "logged": [
+      {
+        "allowed": 1,
+        "reason": "yt_video_approved",
+        "series_id": "directVID01",
+        "series_name": "Directly Approved"
+      }
+    ]
+  },
+  "approved for everyone": {
+    "allowed": true,
+    "logged": [
+      {
+        "allowed": 1,
+        "reason": "yt_channel_approved",
+        "series_id": "aqz-KE-bpKQ",
+        "series_name": "Big Buck Bunny"
+      }
+    ]
+  },
+  "approved for this person only": {
+    "allowed": true,
+    "logged": [
+      {
+        "allowed": 1,
+        "reason": "yt_channel_approved",
+        "series_id": "avaVIDEO001",
+        "series_name": "For Ava"
+      }
+    ]
+  },
+  "blocked channel": {
+    "allowed": false,
+    "logged": [
+      {
+        "allowed": 0,
+        "reason": "yt_blocked_by_parent",
+        "series_id": "blockedVID1",
+        "series_name": "Blocked Video"
+      }
+    ]
+  },
+  "blocked right now by a category": {
+    "allowed": true,
+    "logged": [
+      {
+        "allowed": 1,
+        "reason": "yt_channel_approved",
+        "series_id": "aqz-KE-bpKQ",
+        "series_name": "Big Buck Bunny"
+      }
+    ]
+  },
+  "live stream": {
+    "allowed": true,
+    "logged": [
+      {
+        "allowed": 1,
+        "reason": "yt_channel_approved",
+        "series_id": "liveNOW0001",
+        "series_name": "On Air"
+      }
+    ]
+  },
+  "no referer": {
+    "allowed": false,
+    "logged": [
+      {
+        "allowed": 0,
+        "reason": "yt_bad_referer",
+        "series_id": "aqz-KE-bpKQ",
+        "series_name": null
+      }
+    ]
+  },
+  "not approved": {
+    "allowed": false,
+    "logged": [
+      {
+        "allowed": 0,
+        "reason": "yt_not_approved",
+        "series_id": "dQw4w9WgXcQ",
+        "series_name": null
+      }
+    ]
+  },
+  "person not switched on": {
+    "allowed": true,
+    "logged": []
+  },
+  "plain http referer": {
+    "allowed": false,
+    "logged": [
+      {
+        "allowed": 0,
+        "reason": "yt_bad_referer",
+        "series_id": "aqz-KE-bpKQ",
+        "series_name": null
+      }
+    ]
+  },
+  "player api": {
+    "allowed": true,
+    "logged": []
+  },
+  "player script": {
+    "allowed": true,
+    "logged": []
+  },
+  "playlist shape": {
+    "allowed": false,
+    "logged": [
+      {
+        "allowed": 0,
+        "reason": "yt_blocked_shape",
+        "series_id": null,
+        "series_name": null
+      }
+    ]
+  },
+  "recording of a stream": {
+    "allowed": true,
+    "logged": [
+      {
+        "allowed": 1,
+        "reason": "yt_channel_approved",
+        "series_id": "liveENDED01",
+        "series_name": "Last Week's Stream"
+      }
+    ]
+  },
+  "referer from another site": {
+    "allowed": false,
+    "logged": [
+      {
+        "allowed": 0,
+        "reason": "yt_bad_referer",
+        "series_id": "aqz-KE-bpKQ",
+        "series_name": null
+      }
+    ]
+  },
+  "referer from the admin port": {
+    "allowed": false,
+    "logged": [
+      {
+        "allowed": 0,
+        "reason": "yt_bad_referer",
+        "series_id": "aqz-KE-bpKQ",
+        "series_name": null
+      }
+    ]
+  },
+  "shared device": {
+    "allowed": true,
+    "logged": []
+  },
+  "short of a channel with shorts on": {
+    "allowed": true,
+    "logged": [
+      {
+        "allowed": 1,
+        "reason": "yt_channel_approved",
+        "series_id": "shortAAAAAA",
+        "series_name": "A Short"
+      }
+    ]
+  },
+  "short of a shorts-only channel": {
+    "allowed": true,
+    "logged": [
+      {
+        "allowed": 1,
+        "reason": "yt_channel_approved",
+        "series_id": "shortsOnly1",
+        "series_name": "Only Short"
+      }
+    ]
+  },
+  "stats for an approved video": {
+    "allowed": true,
+    "logged": []
+  },
+  "stats for an unapproved video": {
+    "allowed": true,
+    "logged": [
+      {
+        "allowed": 1,
+        "reason": "yt_unapproved_play",
+        "series_id": "dQw4w9WgXcQ",
+        "series_name": null
+      }
+    ]
+  },
+  "watch shape": {
+    "allowed": false,
+    "logged": [
+      {
+        "allowed": 0,
+        "reason": "yt_blocked_shape",
+        "series_id": null,
+        "series_name": null
+      }
+    ]
+  }
+}

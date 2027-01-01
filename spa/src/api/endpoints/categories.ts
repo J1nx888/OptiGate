@@ -2,6 +2,9 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 
 import { api, LONG_TIMEOUT_MS } from '../client';
 import type { AccessSelection, NoticeResponse, Paginated } from '../types';
+import { post, put } from '../requests';
+import type { Scope } from './allowlist';
+import type { ServiceInfo } from './blockedServices';
 import type { PatternJson, ScheduleRow } from './users';
 
 export interface CategoryRow {
@@ -11,6 +14,17 @@ export interface CategoryRow {
   is_global: boolean;
   subscription_url: string | null;
   last_synced_at: string | null;
+  /** A blocked service's category: its domains follow the service list. Null for an ordinary category. */
+  service_id: string | null;
+  /** False once its service is turned off (always true for an ordinary category). */
+  service_enabled: boolean;
+}
+
+/** A category in the list: who it is always blocked for, and the schedules
+ *  that block it for a while. */
+export interface CategoryListRow extends CategoryRow {
+  applies_to: Scope;
+  schedules: { id: number; name: string; applies_to: Scope }[];
 }
 
 export interface CatalogItem {
@@ -20,7 +34,7 @@ export interface CatalogItem {
 }
 
 export interface CategoriesResponse {
-  items: CategoryRow[];
+  items: CategoryListRow[];
   max_scoped: number;
   catalog: CatalogItem[];
   show_region_specific: boolean;
@@ -47,6 +61,8 @@ export interface OtherSchedule {
 
 export interface CategoryDetail {
   category: Omit<CategoryRow, 'domain_count'>;
+  /** A blocked service's category: its service, from the stored list. */
+  service: ServiceInfo | null;
   domain_count: number;
   over_threshold: boolean;
   max_scoped: number;
@@ -112,10 +128,6 @@ export function useCategoryDomainsQuery(id: number, params: CategoryDomainParams
     placeholderData: keepPreviousData,
   });
 }
-
-const post = async (url: string, body: unknown, timeout?: number) =>
-  (await api.post<NoticeResponse>(url, body, timeout ? { timeout } : undefined)).data;
-const put = async (url: string, body: unknown) => (await api.put<NoticeResponse>(url, body)).data;
 
 /** Anything that fetches a subscription waits on the source (20 s per
  *  list, server side), so those calls get the long timeout. */

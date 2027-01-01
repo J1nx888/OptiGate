@@ -2,6 +2,8 @@ import Box from '@mui/material/Box';
 import Typography from '@mui/material/Typography';
 import type { ReactNode } from 'react';
 
+import { GRID_COLUMNS } from './columns';
+
 export function VideoGrid({ title, children }: { title?: string; children: ReactNode }) {
   return (
     <Box component="section" sx={{ mb: 3 }}>
@@ -14,11 +16,7 @@ export function VideoGrid({ title, children }: { title?: string; children: React
         sx={{
           display: 'grid',
           gap: 1.5,
-          gridTemplateColumns: {
-            xs: 'repeat(2, minmax(0, 1fr))',
-            sm: 'repeat(3, minmax(0, 1fr))',
-            md: 'repeat(4, minmax(0, 1fr))',
-          },
+          gridTemplateColumns: GRID_COLUMNS,
         }}
       >
         {children}

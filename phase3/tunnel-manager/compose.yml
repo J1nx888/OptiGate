@@ -1,0 +1,49 @@
+# Protection away from home (internal #214): added to the stack with
+#
+#   docker compose -f docker-compose.yml -f phase3/tunnel-manager/compose.yml \
+#     --profile interception --profile away up -d
+#
+# Kept in its own file, outside docker-compose.yml, and started only with
+# the `away` profile. It adds
+# the tunnel-manager service and gives the controller the volume it writes
+# the box's private key to (controller/tunnel_key_file.py; the controller
+# writes it only while the household switch is on).
+#
+# The phones reach the box on TUNNEL_PORT (UDP), forwarded from the home
+# router. TUNNEL_UPLINK_IFACE is the interface the box reaches the internet
+# on; there is no default, as for arp-worker's interface.
+services:
+  controller:
+    volumes:
+      - optigate_tunnel:/tunnel
+
+  tunnel-manager:
+    build:
+      # phase3/, for the shared gocommon module (phase3/gocommon/README.md).
+      context: phase3
+      dockerfile: tunnel-manager/Dockerfile
+    container_name: optigate-tunnel-manager
+    restart: unless-stopped
+    # Time to take the tunnel down on stop (main.go's downTimeout); killed
+    # sooner, the interface would stay up on its last rules.
+    stop_grace_period: 30s
+    profiles: ["away"]
+    network_mode: host
+    cap_add:
+      - NET_ADMIN
+    depends_on:
+      - controller
+    volumes:
+      - optigate_config:/config
+      - optigate_tunnel:/tunnel:ro
+    command:
+      - -db-path=/config/optigate.db
+      - -key-path=/tunnel/box.key
+      - -uplink=${TUNNEL_UPLINK_IFACE:-}
+      - -listen-port=${TUNNEL_PORT:-51820}
+      - -dns-port=${DNS_PORT:-5356}
+      - -dashboard-url=${DASHBOARD_URL:-}
+      - -dashboard-bind=${DASHBOARD_BIND:-127.0.0.1}
+
+volumes:
+  optigate_tunnel:

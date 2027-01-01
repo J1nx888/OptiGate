@@ -6,7 +6,7 @@ from __future__ import annotations
 import io
 import json
 from datetime import datetime, timezone
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 
 import pytest
 
@@ -75,6 +75,22 @@ def test_the_key_travels_in_a_header_never_in_the_url(conn, api):
     assert KEY not in seen[0].full_url
     assert seen[0].get_header("X-goog-api-key") == KEY
     assert _calls(conn) == [{"method": "videos", "units": 1, "purpose": "resolve", "outcome": "ok"}]
+
+
+@pytest.mark.parametrize("answer, worked", [
+    ({"items": []}, True), (_http_error(400, "badRequest"), False), (_http_error(403, "accessNotConfigured"), False),
+    (URLError("no route"), False),
+    # Google knows a key it answers these to.
+    (_http_error(404, "playlistNotFound"), None), (_http_error(403, "quotaExceeded"), None),
+], ids=["ok", "bad-key", "api-off", "unreachable", "not-found", "quota"])
+def test_what_an_answer_says_about_the_key(conn, api, answer, worked):
+    api[1].append(answer)
+    try:
+        yt_api.call(conn, "videos", {"id": VID}, purpose="resolve")
+    except yt_api.YouTubeApiError:
+        pass
+    last = yt_api.KEY_CHECK.last(conn, KEY)
+    assert (None if last is None else last["worked"]) is worked
 
 
 def test_quota_exceeded_marks_the_day_logs_one_event_and_stops_further_requests(conn, api):

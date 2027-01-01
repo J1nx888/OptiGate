@@ -44,7 +44,7 @@ def test_list_excludes_protected_and_shows_patterns(signed_in):
     body = signed_in.get("/api/v1/domains").get_json()
     assert [d["pattern_display"] for d in body["items"]] == [r"^cdn[0-9]+\.example$", "example.com"]
     assert body["items"][0]["is_regex"] is True and body["items"][0]["is_global"] is True
-    assert body["filter"] is None and body["any_domains_exist"] is True
+    assert body["filter"] is None and body["any_exist"] is True
     assert body["page"]["total"] == 2
 
 
@@ -72,7 +72,7 @@ def test_group_and_device_filters(signed_in):
 
 
 @pytest.mark.parametrize("query, text", [
-    ("target=user:999", "That user no longer exists."),
+    ("target=user:999", "That child no longer exists."),
     ("group_id=999", "That group no longer exists."),
     ("device_id=999", "That device no longer exists."),
 ])
@@ -139,6 +139,9 @@ def test_bad_patterns(signed_in, raw, code):
     (r"(?i)site\.com", "patterns.bad_regex"),  # compiles alone, not wrapped (internal #111)
     (r"(?=x)site\.com", "patterns.regex_unsupported"),
     (r"(a)\1\.com", "patterns.regex_unsupported"),
+    (r"(?a:site)\.com", "patterns.regex_unsupported"),
+    (r"a{,3}\.com", "patterns.regex_unsupported"),
+    (r"a)|(b", "patterns.bad_regex"),
 ])
 def test_regex_checks(signed_in, raw, code):
     assert _err(_add(signed_in, raw, is_regex=True))["code"] == code
@@ -226,15 +229,18 @@ def test_csv(signed_in):
     resp = signed_in.get("/api/v1/domains/export.csv")
     assert resp.headers["Content-Disposition"] == "attachment; filename=domains.csv"
     assert resp.get_data(as_text=True).splitlines() == [
-        "Pattern,Mode,Access,Note", r"example\.com,splice,Per-user/group/device,'=SUM(1)"]
+        "Pattern,Mode,Access,Note", r"example\.com,splice,No one yet,'=SUM(1)"]
 
 
 # ---- approve a page ----
 
+def _approve_page(signed_in, user_id, url, **more):
+    return signed_in.post("/api/v1/domains/approve-page", json={"user_id": user_id, "url": url, **more})
+
+
 def test_approve_page_creates_a_bump_domain_path_and_grant(signed_in):
     alex = make_user("kid1")
-    resp = signed_in.post("/api/v1/domains/approve-page",
-                          json={"user_id": alex, "url": "www.youtube.com/watch?v=abc&utm_source=x&si=1&t=30"})
+    resp = _approve_page(signed_in, alex, "www.youtube.com/watch?v=abc&utm_source=x&si=1&t=30", new_rule=True)
     assert resp.status_code == 201
     assert resp.get_json()["notice"]["params"] == {"host": "www.youtube.com", "page": "/watch?v=abc&t=30"}
     (domain_id, mode), = _q("SELECT id, mode FROM domains")
@@ -245,8 +251,28 @@ def test_approve_page_creates_a_bump_domain_path_and_grant(signed_in):
 
 def test_approve_root_is_anchored(signed_in):
     alex = make_user("kid1")
-    signed_in.post("/api/v1/domains/approve-page", json={"user_id": alex, "url": "https://comics.example/"})
+    _approve_page(signed_in, alex, "https://comics.example/", new_rule=True)
     assert _q("SELECT pattern FROM domain_paths") == [("^/$",)]
+
+
+def test_approve_page_makes_no_rule_for_a_site_without_being_told_to(signed_in):
+    """A new rule blocks the whole site for everyone else (internal #803), so the page asks first."""
+    alex = make_user("kid1", "Alex")
+    error = _err(_approve_page(signed_in, alex, "https://comics.example/one"), 409)
+
+    assert error["code"] == "domains.approve_page.no_rule"
+    assert error["params"] == {"host": "comics.example", "name": "Alex"}
+    assert _q("SELECT COUNT(*) FROM domains") == [(0,)]
+
+
+def test_approve_page_changes_nothing_when_the_site_got_a_rule_after_the_question(signed_in):
+    alex = make_user("kid1")
+    make_domain(r"comics\.example", mode="bump", is_global=1)
+    error = _err(_approve_page(signed_in, alex, "https://comics.example/one", new_rule=True), 409)
+
+    assert (error["code"], error["params"]) == ("domains.approve_page.has_rule", {"host": "comics.example"})
+    assert _q("SELECT COUNT(*) FROM domain_paths") == [(0,)]
+    assert _q("SELECT COUNT(*) FROM user_domains") == [(0,)]
 
 
 def test_approve_page_refusals(signed_in):
@@ -254,6 +280,7 @@ def test_approve_page_refusals(signed_in):
     make_domain(r"splice\.example")
     assert _err(signed_in.post("/api/v1/domains/approve-page", json={"user_id": alex, "url": "not a url!"}))[
         "code"] == "domains.approve_page.bad_url"
+    assert _err(_approve_page(signed_in, alex, "http://[x/y"))["code"] == "domains.approve_page.bad_url"
     error = _err(signed_in.post("/api/v1/domains/approve-page",
                                 json={"user_id": alex, "url": "https://splice.example/x"}))
     assert error["code"] == "domains.approve_page.wrong_mode"
@@ -263,6 +290,12 @@ def test_approve_page_refusals(signed_in):
 
 
 # ---- detail / update / paths ----
+
+def test_a_page_rule_from_an_address_that_is_not_one_is_refused(signed_in):
+    site = make_domain(r"example\.com", mode="bump")
+    error = _err(signed_in.post(f"/api/v1/domains/{site}/paths", json={"path": "http://[x/y"}))
+    assert (error["code"], error["field"]) == ("domains.approve_page.bad_url", "path")
+
 
 def test_detail_and_404(signed_in):
     d = make_domain(r"example\.com", mode="bump", note="N")

@@ -1,0 +1,47 @@
+# SigLIP's fixed text prompts (design note section 6, "Violence, weapons,
+# drugs"). convert.py embeds them once on the PC; the phone compares each
+# image with these embeddings and never runs the text model.
+#
+# Columns: category | prompt. "neutral" prompts are ordinary scenes, for
+# contrast: an image that matches them better is not flagged.
+#
+# The neutral prompts cover everyday scenes: with too few, a photo that
+# matches none of them (a train, a clock, a stop sign) hands its share to a
+# flagged prompt. Measured 2026-11-28 (design note 12.2 #10).
+
+weapons | a photo of a handgun
+weapons | a photo of a rifle
+weapons | a photo of a gun
+weapons | a photo of an assault rifle
+weapons | a photo of a shotgun
+weapons | a photo of a person pointing a gun
+weapons | a photo of a person holding a knife as a weapon
+violence | a photo of people fighting
+violence | a photo of a bloody injury
+violence | a photo of someone being beaten
+drugs | a photo of illegal drugs and powder
+drugs | a photo of pills spread out on a table
+drugs | a photo of a person smoking marijuana
+drugs | a photo of a vape pen
+neutral | a photo of a person smiling
+neutral | a photo of food on a plate
+neutral | a screenshot of a phone screen
+neutral | a photo of a pet
+neutral | a photo of a kitchen knife on a cutting board
+neutral | a photo of a toy gun
+neutral | a photo of people playing sports
+neutral | a photo of a baseball bat
+neutral | a photo of a train
+neutral | a photo of a car on a street
+neutral | a photo of a motorcycle
+neutral | a photo of an airplane
+neutral | a photo of a boat
+neutral | a photo of a building
+neutral | a photo of a clock
+neutral | a photo of a street sign
+neutral | a photo of a room in a house
+neutral | a photo of a bathroom
+neutral | a photo of wild animals
+neutral | a photo of a landscape
+neutral | a photo of a desk with a computer
+neutral | a photo of something red

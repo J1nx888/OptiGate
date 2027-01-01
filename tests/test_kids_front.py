@@ -64,7 +64,9 @@ def test_only_listed_paths_reach_the_dashboard_and_the_rest_is_the_landing_page(
     assert "use_backend dashboard if kid_path" in front
     assert [line for line in front if line.startswith("use_backend")] == ["use_backend dashboard if kid_path"]
     assert "default_backend landing" in front
-    assert _section(KIDS_CFG, "dashboard") == ["server app 127.0.0.1:8788"]
+    # Besides the JS/CSS compression (test_dashboard_tls_front.py).
+    dashboard = [line for line in _section(KIDS_CFG, "dashboard") if not line.startswith("compression ")]
+    assert dashboard == ["server app 127.0.0.1:8788"]
     assert _section(KIDS_CFG, "landing") == [f"server page 127.0.0.1:{block_page_server.LANDING_FRONT_PORT}"]
 
 
@@ -197,6 +199,8 @@ def test_the_kids_origin_has_no_port_and_the_dashboards_follows_dashboard_url(da
 
     assert origins.kids == "https://optigate.home"
     assert origins.dashboard == dashboard
+    assert origins.away_from_home == f"{dashboard}/app/integrations/away-from-home"
+    assert origins.health == f"{dashboard}/app/system?tab=health"
 
 
 def test_origins_follow_the_households_own_name(conn, monkeypatch):
@@ -309,6 +313,17 @@ def test_the_certificate_is_downloaded_from_either_front(api_app, api_client, tm
         assert "optigate-ca.crt" in response.headers["Content-Disposition"]
 
 
+def test_a_private_key_in_the_certificate_file_is_never_downloaded(api_app, api_client, tmp_path, monkeypatch):
+    import dashboard
+
+    public = b"-----BEGIN CERTIFICATE-----\nexample\n-----END CERTIFICATE-----\n"
+    combined = tmp_path / "ca_cert.pem"
+    combined.write_bytes(public + b"-----BEGIN RSA PRIVATE KEY-----\nTm90QVJlYWxLZXk=\n-----END RSA PRIVATE KEY-----\n")
+    monkeypatch.setattr(dashboard, "CA_CERT_PATH", combined)
+
+    assert api_client.get("/ca-cert").data == public
+
+
 def test_the_block_page_and_the_certificate_have_their_own_addresses():
     origins = HouseholdOrigins("optigate.home", "http://192.168.1.200:8787")
 
@@ -320,7 +335,7 @@ def test_squid_sends_a_refused_device_to_the_kids_origin():
     entrypoint = (REPO / "proxy" / "entrypoint.sh").read_text()
 
     assert "HouseholdOrigins.for_household(db.get_conn()).blocked_page" in entrypoint
-    assert 'echo "deny_info ${BLOCKED_URL} authz_allowed" >> /etc/squid/squid.conf' in entrypoint
+    assert 'echo "deny_info ${BLOCKED_URL} authz_refused" >> /etc/squid/squid.conf' in entrypoint
     # Only a well-formed address of the household's own is written into
     # squid.conf; anything else falls back to the admin port's, which
     # redirects.
@@ -384,3 +399,21 @@ def test_the_block_page_does_not_wait_long_when_nothing_was_denied(api_client):
     response = api_client.get("/blocked", headers=KIDS_MARK)
 
     assert response.status_code == 403 and b"Request approval" not in response.data
+
+
+def test_only_a_few_block_pages_wait_at_once_so_the_admin_app_keeps_its_threads_gh463(api_client, monkeypatch):
+    import dashboard
+
+    slept = []
+    monkeypatch.setattr(dashboard.time, "sleep", slept.append)
+    for _ in range(dashboard.BLOCKED_PAGE_WAITERS):
+        assert dashboard._BLOCKED_PAGE_WAITS.acquire(blocking=False)
+    try:
+        response = api_client.get("/blocked", headers=KIDS_MARK)
+    finally:
+        for _ in range(dashboard.BLOCKED_PAGE_WAITERS):
+            dashboard._BLOCKED_PAGE_WAITS.release()
+
+    assert response.status_code == 403
+    assert slept == []
+    assert dashboard.BLOCKED_PAGE_WAITERS < dashboard.DASHBOARD_THREADS // 2

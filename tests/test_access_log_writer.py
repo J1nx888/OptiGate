@@ -275,3 +275,40 @@ def test_a_handler_that_returns_anything_but_a_decision_is_answered_err(conn, mo
     thread.join(5)
 
     assert reply == "ERR"
+
+
+def _committed_batches(monkeypatch) -> list[int]:
+    sizes: list[int] = []
+    commit = AccessLogWriter._commit
+
+    def counted(conn, batch, dropped):
+        sizes.append(len(batch))
+        commit(conn, batch, dropped)
+
+    monkeypatch.setattr(AccessLogWriter, "_commit", staticmethod(counted))
+    return sizes
+
+
+def test_rows_arriving_one_by_one_share_one_batch_instead_of_ending_the_wait(conn, monkeypatch):
+    """Each submit() notifies the writer: that must not end the gathering wait."""
+    sizes = _committed_batches(monkeypatch)
+    writer = AccessLogWriter(db.get_conn, batch_seconds=60.0)
+
+    for index in range(5):
+        writer.submit(_entry(domain=f"site{index}.example.com"))
+        time.sleep(0.01)
+
+    writer.close()
+
+    assert sizes == [5]
+
+
+def test_a_full_batch_is_written_without_waiting_out_the_gathering_time(conn, monkeypatch, wait_until):
+    sizes = _committed_batches(monkeypatch)
+    writer = AccessLogWriter(db.get_conn, batch_seconds=60.0, batch_rows=3)
+
+    for index in range(3):
+        writer.submit(_entry(domain=f"site{index}.example.com"))
+
+    wait_until(lambda: sizes == [3])
+    writer.close()

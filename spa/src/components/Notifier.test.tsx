@@ -1,4 +1,5 @@
-import { act, screen } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { pushNotice } from '@/stores/noticeStore';
@@ -32,6 +33,25 @@ describe('Notifier', () => {
       vi.advanceTimersByTime(60_000);
     });
     expect(screen.getByRole('alert')).toHaveTextContent('It failed.');
+  });
+
+  it.each([
+    ['success', 0],
+    ['error', 1],
+  ] as const)('a tap elsewhere closes a success and nothing else: %s', async (level, left) => {
+    renderPage(<button>Elsewhere</button>);
+    act(() => {
+      pushNotice({ code: 'a', text: 'Told.', params: {}, level });
+    });
+    expect(await screen.findByText('Told.')).toBeInTheDocument();
+
+    // MUI listens for taps from the tick after it opened.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await userEvent.click(screen.getByRole('button', { name: 'Elsewhere' }));
+
+    await waitFor(() => {
+      expect(screen.queryAllByText('Told.')).toHaveLength(left);
+    });
   });
 
   it('shows queued notices one at a time', () => {

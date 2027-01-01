@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Kids Dashboard's palette (spa/src/theme/theme.ts), light (internal #481). -->
+<resources>
+    <color name="og_primary">#2563EB</color>
+    <color name="og_on_primary">#FFFFFF</color>
+    <color name="og_primary_container">#DBE6FD</color>
+    <color name="og_on_primary_container">#1D4ED8</color>
+    <color name="og_background">#F3F5FA</color>
+    <color name="og_surface">#FFFFFF</color>
+    <color name="og_on_surface">#1E293B</color>
+    <color name="og_on_surface_variant">#64748B</color>
+    <color name="og_outline">#CBD5E1</color>
+    <color name="og_error">#B91C1C</color>
+    <color name="og_on_error">#FFFFFF</color>
+
+    <!-- Banners: a tinted background and its text. -->
+    <color name="og_good_container">#DCFCE7</color>
+    <color name="og_on_good_container">#14532D</color>
+    <color name="og_warn_container">#FEF3C7</color>
+    <color name="og_on_warn_container">#78350F</color>
+    <color name="og_bad_container">#FEE2E2</color>
+    <color name="og_on_bad_container">#7F1D1D</color>
+    <color name="og_info_container">#DBEAFE</color>
+    <color name="og_on_info_container">#1E3A8A</color>
+
+    <!-- The launcher icon's background: the same in dark mode, so only here. -->
+    <color name="og_launcher_background">#2563EB</color>
+</resources>

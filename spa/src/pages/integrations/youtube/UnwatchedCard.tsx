@@ -3,23 +3,19 @@ import { useTranslation } from 'react-i18next';
 import { type YouTubeUnwatched, youtubeApi, youtubeKeys } from '@/api/endpoints/youtube';
 
 import { UnwatchedCard as SharedUnwatchedCard } from '../UnwatchedCard';
+import { useThingDetail } from './useThingDetail';
 
-/** YouTube approvals no switched-on person has on their Watch page any more. */
+/** YouTube approvals no switched-on child has on their Watch page any more. */
 export function UnwatchedCard({ items }: { items: YouTubeUnwatched[] }) {
   const { t } = useTranslation('integrations');
+  const detail = useThingDetail();
 
   return (
     <SharedUnwatchedCard
       items={items}
-      tableId="youtube-unwatched"
       hint={t('youtube.unwatched.hint')}
       integration="youtube"
-      detail={(item) => (
-        <>
-          {t(`youtube.requests.kind.${item.kind}`)}
-          {item.channel_title ? ` · ${item.channel_title}` : ''}
-        </>
-      )}
+      detail={detail}
       keep={(item) => youtubeApi.keepUnwatched({ kind: item.kind, target_id: item.target_id })}
       remove={(item) =>
         youtubeApi.removeApprovals(

@@ -2,7 +2,7 @@
 
 The complete cross-cutting catalogue of decisions that look wrong, arbitrary or removable but are load-bearing, grouped by area. Read the matching group before changing Squid or HAProxy config, the proxy helpers, pattern matching, AdGuard rule generation, the interception layer, the dashboard's auth, the SPA build, or the YouTube integration.
 
-**Source:** `proxy/`, `sni-router/`, `adguard/entrypoint.sh`, `common/`, `controller/`, `phase3/arp-worker/`, `phase3/nftables-manager/`, `dashboard/`, `dashboard-tls/`, `spa/`, `defaults/`, `docker-compose.yml`, every `*/Dockerfile`, `nic-tuning/`, `conntrack-tuning/`, `diagnostic-poller/`, the internal publishing tools, `tests/`
+**Source:** `proxy/`, `sni-router/`, `technitium/`, `dns-plugin/`, `common/`, `controller/`, `phase3/arp-worker/`, `phase3/nftables-manager/`, `dashboard/`, `dashboard-tls/`, `spa/`, `defaults/`, `docker-compose.yml`, every `*/Dockerfile`, `nic-tuning/`, `conntrack-tuning/`, `diagnostic-poller/`, the internal publishing tools, `tests/`
 
 **Related:** [architecture overview](overview.md) · [security overview](../security/overview.md) · [testing overview](../testing/overview.md) · [proxy helpers](../backend/proxy-helpers.md) · [DNS filtering](../features/dns-filtering.md) · [YouTube](../features/youtube.md)
 
@@ -23,10 +23,10 @@ The complete cross-cutting catalogue of decisions that look wrong, arbitrary or 
 | Record a new decision or trap | the matching group below | a comment at the enforcement point, a guarding test (a text test for config files), the owning scope doc's Gotchas |
 | Change a Squid directive | `proxy/squid.conf.template` | `tests/test_squid_conf_regressions.py`, [Squid and its helpers](#squid-and-its-helpers), [proxy](../server/proxy.md) |
 | Change the sni-router config or its relay | `sni-router/haproxy.cfg.template`, `sni-router/entrypoint.sh` | `tests/test_haproxy_conf_regressions.py`, the constants in `controller/sni_router_sync.py`, [SNI router](#sni-router) |
-| Change what "authorized" or "matches a domain" means | `common/matching.py` `device_domain_reason()`, `domain_suffix_regex_body()` | both proxy helpers, `controller/adguard_sync.py`, `controller/sni_router_sync.py`, `tests/test_matching.py`, `tests/test_helpers_protocol.py` |
+| Change what "authorized" or "matches a domain" means | `common/matching.py` `device_domain_reason()`, `domain_suffix_regex_body()` | both proxy helpers, `controller/dns_rules.py`, `controller/sni_router_sync.py`, `tests/test_matching.py`, `tests/test_helpers_protocol.py` |
 | Write a raw-SQL query over devices | the query | a LEFT JOIN from `device_bindings` and a LEFT JOIN of `groups` ([identity entries](#identity-devices-and-policy-classes)) |
 | Change a policy class or nftables set | `common/policy_class.py` | `controller/policy_state.py`, `phase3/nftables-manager/internal/policy/`, `knftables_adapter.go` `baselineRules()` |
-| Add an AdGuard rule source | `controller/adguard_sync.py` `_sync_custom_rules()` | [DNS tier and AdGuard](#dns-tier-and-adguard), `tests/test_controller_adguard_sync.py` |
+| Add a DNS rule source | `controller/dns_rules.py`, listed in `dns_policy.PolicyCompiler._rules()` | [DNS tier and AdGuard](#dns-tier-and-adguard), `tests/test_controller_dns_rule_sources.py` |
 | Change the YouTube integration | `common/yt_policy.py` | [YouTube](#youtube), `tests/test_controller_yt_dns_rules.py`, `tests/test_authz_youtube.py`, `tests/test_watch_api.py` |
 | Undo a deliberate mutation-test breakage | the exact edit, reversed | nothing else: never `git checkout` or `git stash` ([working practices](#working-practices)) |
 
@@ -44,6 +44,10 @@ The complete cross-cutting catalogue of decisions that look wrong, arbitrary or 
   - Why: Squid appends `%DATA` to any FORMAT that lacks it, so the helper receives one field more than `squid_helper.run()`'s `field_count`; every line is answered `ERR` and every connection falls through to the terminate catch-all.
   - Where: `proxy/squid.conf.template`; `proxy/sni_helper.py` handlers; `proxy/authz_helper.py` `decide()`; `common/squid_helper.py` `run()`.
   - Test: `tests/test_squid_conf_regressions.py::test_sni_helper_field_count_matches_squid_conf_template`, `tests/test_squid_conf_regressions.py::test_authz_helper_field_count_matches_squid_conf_template`.
+- **Past step1 a tunnel needs the mark the `ssl_bump splice` rules set, and the SNI checks never run out of queue.**
+  - Why: Squid 5.7 also splices when a check has no answer (its queue was full), and `at_step` stays at step2 inside a decrypted connection, so a CONNECT sent there looked like a spliced one and got an unfiltered tunnel.
+  - Where: `proxy/squid.conf.template` `mark_spliced`, `marked_spliced`, `queue-size`.
+  - Test: `tests/test_squid_conf_regressions.py::test_a_tunnel_passes_only_when_a_splice_rule_chose_it`, `tests/test_squid_conf_regressions.py::test_a_burst_of_connections_waits_for_its_checks`.
 - **`http_access allow CONNECT step1` / `CONNECT step2` keep the `CONNECT` qualifier.**
   - Why: Squid's `at_step` does not reset after a bump, so the first decrypted request still matches `step2`; a bare `http_access allow step2` grants it before `authz_allowed` runs, bypassing every domain, path and show rule.
   - Where: `proxy/squid.conf.template` HTTP ACCESS RULES.
@@ -69,19 +73,19 @@ The complete cross-cutting catalogue of decisions that look wrong, arbitrary or 
   - Where: `proxy/squid.conf.template` PORT / TLS.
   - Test: `tests/test_squid_conf_regressions.py::test_ports_are_intercept_mode_not_explicit_proxy`.
 - **`host_verify_strict off`, with plain HTTP checked against its real destination instead.**
-  - Why: with strict verification Squid kills connections to multi-address, short-TTL CDNs whenever its own re-resolution returns a different address (409, "Host header forgery"). With it off, `authz_helper.decide()` would judge plain HTTP by its Host header while Squid forwards to the address the device chose, so `destination_check.check()` requires that address to be one of the Host's (Quad9, then AdGuard's cached answer; LAN and IPv6 destinations exempt) and denies `address_mismatch` or `address_unverified` (internal #68). HTTPS is covered by Squid validating the server certificate against the SNI.
+  - Why: with strict verification Squid kills connections to multi-address, short-TTL CDNs whenever its own re-resolution returns a different address (409, "Host header forgery"). With it off, `authz_helper.decide()` would judge plain HTTP by its Host header while Squid forwards to the address the device chose, so `destination_check.DestinationCheck` requires that address to be one of the Host's (asked of the devices' DNS server: Quad9, then AdGuard's cached answer, or Technitium's box listener alone; LAN and IPv6 destinations exempt) and denies `address_mismatch` or `address_unverified`. HTTPS is covered by Squid validating the server certificate against the SNI.
   - Where: `proxy/squid.conf.template` HOST HEADER section; `proxy/authz_helper.py` `decide()`; `common/destination_check.py` `check()`.
   - Test: `tests/test_squid_conf_regressions.py::test_host_verify_strict_is_off_for_intercept_mode`, `tests/test_helpers_protocol.py::test_authz_plain_http_to_another_address_is_denied_and_logged`.
-- **Squid resolves names through Quad9, the provider AdGuard uses upstream, and `destination_check.RESOLVERS` must equal its `dns_nameservers`.**
-  - Why: re-resolving through a different provider than the device's own answer returns different CDN edge addresses and produces false forgery or mismatch verdicts. `dns_nameservers` accepts no port, so it cannot point at AdGuard on 5354.
-  - Where: `proxy/squid.conf.template` DNS RESOLVER; `common/destination_check.py` `RESOLVERS`.
-  - Test: `tests/test_destination_check.py::test_resolvers_match_squids_own`.
+- **Squid and `destination_check` resolve through Technitium's box-only listener `127.0.0.153:53`, the devices' own DNS server.** (While AdGuard was the standby they followed the switch, with Quad9 in AdGuard's mode.)
+  - Why: re-resolving through a different provider than the device's own answer returns different CDN edge addresses and produces false forgery or mismatch verdicts. `dns_nameservers` accepts no port, so Technitium listens on port 53 of a loopback address `systemd-resolved` doesn't use (it holds `127.0.0.53` and `127.0.0.54`). Box clients are unfiltered, so Technitium's answer is the real one. The cost: a host that SafeSearch rewrote for a device fails both checks, because the box gets the real address.
+  - Where: `proxy/squid.conf.template` DNS RESOLVER (`dns_nameservers 127.0.0.153`); `common/destination_check.py` `LOOKUPS`; `common/dns_layout.py` `BOX_RESOLVER`; `controller/technitium_sync.py` `DesiredTechnitiumSettings.dns_endpoints()`; `technitium/lib/bootstrap.sh` `bootstrap()`.
+  - Test: `tests/test_destination_check.py::test_squid_asks_what_the_check_asks`, `tests/test_destination_check.py::test_the_check_asks_only_technitiums_box_listener`, `tests/test_controller_technitium_sync.py::test_dns_endpoints_include_the_box_resolver`.
 - **`reply_header_access Alt-Svc deny all` is deliberately unscoped.**
   - Why: bump devices have UDP 443 dropped, yet Chrome retries QUIC when an `Alt-Svc` header advertised h3 (the DNS-side HTTPS-record strip only removes the DNS hint). `ssl::bumped` is not a Squid ACL type and crash-loops the proxy; an unscoped rule is safe because spliced traffic is never HTTP-parsed.
   - Where: `proxy/squid.conf.template` RESPONSE HEADER HYGIENE.
   - Test: `tests/test_squid_conf_regressions.py::test_alt_svc_response_header_is_stripped`.
 - **`forwarded_for delete` and `via off`.**
-  - Why: by default Squid tells every bumped site the device's LAN IP and Squid's own version (internal #106).
+  - Why: by default Squid tells every bumped site the device's LAN IP and Squid's own version.
   - Where: `proxy/squid.conf.template`.
   - Test: `tests/test_squid_conf_regressions.py::test_squid_does_not_leak_the_device_ip_or_its_own_version_upstream`.
 - **`cache deny all`: Squid caches nothing.**
@@ -89,23 +93,27 @@ The complete cross-cutting catalogue of decisions that look wrong, arbitrary or 
   - Where: `proxy/squid.conf.template` PERFORMANCE.
   - Test: none.
 - **Every `external_acl_type` is `ttl=0 negative_ttl=0`; nothing caches a verdict.**
-  - Why: it is what makes a dashboard edit apply on the next connection with no reconfigure or restart; the price is a fresh SQLite read per decision in long-lived helper processes.
+  - Why: it is what makes a dashboard edit apply on the next connection with no reconfigure or restart.
   - Where: `proxy/squid.conf.template`.
   - Test: none.
-- **The `deny_info https://<optigate hostname>/blocked authz_allowed` line is appended by the entrypoint, only when `DASHBOARD_URL` is set.**
+- **The helpers keep a policy snapshot, rebuilt when `config_generation` changes.**
+  - Why: a decision used to re-read every domain, grant and setting it needed. Triggers on the tables the snapshot reads (`db.GENERATION_TABLES`, plus two settings keys) bump the counter in the same transaction as the edit, so the next decision still sees it. Identity (`resolve_device()`) stays a per-request query, since bindings change all the time.
+  - Where: `common/policy_snapshot.py`, `db._ensure_generation_triggers()`.
+  - Test: `tests/test_policy_snapshot.py::test_an_edit_from_another_connection_applies_to_the_very_next_decision`, and the differential test against `common/matching.py` over random households.
+- **The `deny_info https://<optigate hostname>/blocked authz_refused` line is appended by the entrypoint, only when `DASHBOARD_URL` is set.**
   - Why: `deny_info` needs a non-empty URL and `envsubst` cannot drop a whole line; without it Squid shows its own error page.
   - Where: `proxy/entrypoint.sh`.
   - Test: `tests/test_kids_front.py::test_squid_sends_a_refused_device_to_the_kids_origin` (the text).
-- **Nothing a child's device needs is on the admin port (internal #209).**
+- **Nothing a child's device needs is on the admin port.**
   - Why: `/blocked` and `/ca-cert` on 8787 forced a household to open the admin sign-in to every device. They are served on the kids' origin (443) and the certificate also on port 80; the name in the `deny_info` line is read when the proxy starts, so a rename needs a proxy restart.
   - Where: `dashboard/kids_front.py`, `dashboard-tls/kids.cfg`, `dashboard/block_page_server.py` (`_send_certificate()`), `common/household_origins.py`.
   - Test: `tests/test_kids_front.py`, `tests/test_block_page_server.py`.
 - **The helpers never run `db.init_db()`; the proxy entrypoint runs it once before Squid starts.**
-  - Why: Squid spawns helpers on demand, and each running the migration under `BEGIN IMMEDIATE` blocked on, or held, the write lock exactly when it should be answering (internal #64).
+  - Why: Squid spawns helpers on demand, and each running the migration under `BEGIN IMMEDIATE` blocked on, or held, the write lock exactly when it should be answering.
   - Where: `common/squid_helper.py` `run()`; `proxy/entrypoint.sh`.
   - Test: none.
 - **Logging never changes a verdict.**
-  - Why: the helpers used to log before answering, and a "database is locked" error inside the log write turned an allowed connection into `ERR` (internal #64). Since internal #166 a handler returns a `Decision` (verdict plus log rows); `squid_helper.run()` answers Squid first and only then queues the rows, and anything raised while queueing is printed and ignored.
+  - Why: the helpers used to log before answering, and a "database is locked" error inside the log write turned an allowed connection into `ERR`. Since internal #166 a handler returns a `Decision` (verdict plus log rows); `squid_helper.run()` answers Squid first and only then queues the rows, and anything raised while queueing is printed and ignored.
   - Where: `common/squid_helper.py` `run()`, `_queue_log_rows()`; `common/access_log_writer.py`.
 - **A log write never delays a verdict.**
   - Why: every helper wrote its `access_log` row on the decision path, so another process holding SQLite's one write lock (a list sync, a retention delete) delayed a real connection by up to `busy_timeout` (5 s). Each helper process now has an `AccessLogWriter`: a bounded queue (10,000 rows) and a thread with its own connection that commits a batch every 250 ms or 200 rows. A full queue drops its oldest row and counts it; the count is on Health → Interception → Report log.
@@ -117,7 +125,7 @@ The complete cross-cutting catalogue of decisions that look wrong, arbitrary or 
   - Test: `tests/test_helpers_protocol.py::test_protocol_wrong_field_count_is_err`, `tests/test_helpers_protocol.py::test_protocol_handler_exception_is_err_and_does_not_kill_the_loop`.
 - **The LAN check runs before identity resolution, and an empty `local_network` disables it.**
   - Why: `record_binding()` never records off-LAN addresses, so an off-LAN client has no device to resolve but must still be denied and logged `outside_lan`. An empty setting turns the check off for Docker bridge setups where every client appears as one gateway address.
-  - Where: `proxy/sni_helper.py` `handle_splice()`; `proxy/authz_helper.py` `decide()`; `common/matching.py` `ip_in_configured_lan()`.
+  - Where: `common/proxy_request.py` `on_home_network()`, called by `proxy/sni_helper.py` `handle_splice()` and `proxy/authz_helper.py` `decide()`; `common/matching.py` `ip_in_configured_lan()`.
   - Test: `tests/test_helpers_protocol.py::test_sni_handle_splice_outside_lan_denied_and_logged`, `tests/test_matching.py::test_ip_in_configured_lan_disabled_when_blank`.
 - **Names with no `domains` row are allowed by the proxy, not denied.**
   - Why: AdGuard default-allows them, and denying them in Squid would switch a device to default-deny for the whole web the moment SSL-Bump is turned on; Squid refines, it is not a stricter gate than DNS. They are logged as `unconfigured_domain`.
@@ -139,11 +147,11 @@ The complete cross-cutting catalogue of decisions that look wrong, arbitrary or 
 ## Domain patterns and path rules
 
 - **Domain patterns are anchored suffix regexes built by one function.**
-  - Why: an unanchored search let `evil-jsdelivr.net` match a `jsdelivr\.net` rule, a real bypass. `domain_suffix_regex_body()` returns `(?:^|\.)(?:PATTERN)$` for Python `re`, AdGuard's RE2 custom rules and HAProxy's PCRE2 ACLs; it ends in `$`, not `\Z`, because RE2 has no `\Z`.
-  - Where: `common/matching.py` `domain_suffix_regex_body()`, `_domain_regex()`; `controller/adguard_sync.py` `_domain_rule()`; `controller/sni_router_sync.py`.
-  - Test: `tests/test_matching.py::test_find_domain_rejects_substring_prefix_bypass`, `tests/test_matching.py::test_find_domain_rejects_suffix_appended_bypass`, `tests/test_controller_adguard_sync.py::test_domain_rule_shape_mirrors_matching_pys_own_anchoring`, `tests/test_controller_sni_router_sync.py::test_sync_once_wraps_patterns_in_suffix_anchor_and_case_insensitive_flag`.
+  - Why: an unanchored search let `evil-jsdelivr.net` match a `jsdelivr\.net` rule, a real bypass. `domain_suffix_regex_body()` returns `(?:^|\.)(?:PATTERN)$` for Python `re`, AdGuard's RE2 custom rules and HAProxy's PCRE2 ACLs; it ends in `$`, not `\Z`, because RE2 has no `\Z`. sni-router's copy also allows for dots after the name, which HAProxy sees as sent.
+  - Where: `common/matching.py` `domain_suffix_regex_body()`, `_domain_regex()`; `controller/dns_rules.py` `Match.for_pattern()`; `controller/sni_router_sync.py`.
+  - Test: `tests/test_matching.py::test_find_domain_rejects_substring_prefix_bypass`, `tests/test_matching.py::test_find_domain_rejects_suffix_appended_bypass`, `tests/test_controller_dns_rules.py::test_a_suffix_match_means_exactly_what_the_regex_body_it_came_from_means`, `tests/test_controller_sni_router_sync.py::test_sync_once_wraps_patterns_in_suffix_anchor_and_case_insensitive_flag`.
 - **Admins type wildcards; the database stores the regex body.**
-  - Why: forms take `*.example.com` or `*cdn*.example.com`; `wildcard_to_pattern()` turns `*` into `[a-z0-9_-]*` within one label and refuses wildcards that cover a whole ending (`*.com`, `*.co.uk`). Raw regex stays available behind an "advanced" option; enforcement never sees the difference (internal #26).
+  - Why: forms take `*.example.com` or `*cdn*.example.com`; `wildcard_to_pattern()` turns `*` into `[a-z0-9_-]*` within one label and refuses wildcards that cover a whole ending (`*.com`, `*.co.uk`). Raw regex stays available behind an "advanced" option; enforcement never sees the difference.
   - Where: `common/matching.py` `wildcard_to_pattern()`, `pattern_to_wildcard()`; `dashboard/services/patterns.py`.
   - Test: `tests/test_wildcard_patterns.py::test_wildcards_may_not_cover_a_whole_ending`, `tests/test_wildcard_patterns.py::test_star_matches_within_one_label`.
 - **Legacy unescaped dots and stored `^/` path rules are rewritten at every start and after a restore.**
@@ -151,7 +159,7 @@ The complete cross-cutting catalogue of decisions that look wrong, arbitrary or 
   - Where: `common/db.py` (both run from `_migrate_locked()`; `common/backup.py` runs them after a restore).
   - Test: `tests/test_wildcard_patterns.py::test_the_startup_migration_escapes_legacy_patterns`, `tests/test_wildcard_patterns.py::test_the_startup_migration_anchors_a_stale_homepage_path_rule`.
 - **A `bump` domain with no path rules allows only `/`.**
-  - Why: bump mode is deny-by-default beyond the homepage until an admin adds path rules; once a domain has rules, only they decide. The resulting `path_not_allowed` rows are what the Report turns into path rules.
+  - Why: bump mode is deny-by-default beyond the homepage until an admin adds path rules; once a domain has rules, only they decide. The resulting `path_not_allowed` rows are what Activity turns into path rules.
   - Where: `proxy/authz_helper.py` `_path_allowed_or_bare_root()`.
   - Test: `tests/test_helpers_protocol.py::test_authz_generic_bump_domain_no_path_rules_denies_beyond_root`, `tests/test_helpers_protocol.py::test_authz_generic_bump_domain_no_path_rules_still_allows_bare_root`.
 - **Path rules belong to a domain, not to a person.**
@@ -163,21 +171,21 @@ The complete cross-cutting catalogue of decisions that look wrong, arbitrary or 
   - Where: `common/matching.py` `find_domain()`.
   - Test: `tests/test_matching.py::test_find_domain_first_match_wins_by_insertion_order`.
 - **Admin-supplied regexes run under a 0.5 s guard and fail closed.**
-  - Why: stdlib `re` can backtrack catastrophically on the client-controlled request path and stall a Squid helper child; RE2 is unavailable because `common/` is stdlib-only. On a main thread (the helpers) `SIGALRM` bounds the search; on other threads (waitress) a long-lived, killable `python -I` worker runs it, and that worker never imports the project (a spawn-based worker re-imported `dashboard.py` per pattern, internal #62). Windows has no `SIGALRM` and searches unguarded.
+  - Why: stdlib `re` can backtrack catastrophically on the client-controlled request path and stall a Squid helper child; RE2 is unavailable because `common/` is stdlib-only. On a main thread (the helpers) `SIGALRM` bounds the search; on other threads (waitress) a long-lived, killable `python -I` worker runs it, and that worker never imports the project (a spawn-based worker re-imported `dashboard.py` per pattern). Windows has no `SIGALRM` and searches unguarded.
   - Where: `common/matching.py` `_search_with_timeout()`, `_RegexWorker`.
-  - Test: `tests/test_matching.py::test_path_allowed_does_not_hang_on_catastrophic_backtracking`, `tests/test_matching.py::test_search_with_timeout_fails_closed_off_the_main_thread`.
+  - Test: `tests/test_matching.py::test_path_allowed_does_not_hang_on_catastrophic_backtracking`, `tests/test_matching.py::test_search_with_timeout_fails_closed_off_the_main_thread`, `tests/test_matching.py::test_an_alarm_that_lands_after_the_search_has_finished_never_escapes`.
 - **Compare stored patterns with `normalize_domain_pattern()`, never as raw strings.**
   - Why: the same domain is stored as `app-measurement\.com` (subscription lists, wildcard input) or `app\-measurement\.com` (`re.escape()`); the UNIQUE constraint only catches identical strings, so duplicates slipped in and exceptions failed to match.
-  - Where: `common/matching.py` `normalize_domain_pattern()`; `controller/adguard_sync.py`; the dashboard's duplicate checks.
+  - Where: `common/matching.py` `normalize_domain_pattern()`; `controller/dns_rules.py` `CategoryExceptions`; the dashboard's duplicate checks.
   - Test: `tests/test_matching.py::test_normalize_domain_pattern_agrees_across_differently_escaped_spellings`, `tests/test_api_report.py::test_an_existing_entry_is_reused_however_it_was_escaped`.
 - **Categories and schedules are block lists: being assigned means being blocked.**
   - Why: they reuse the allow-list junction-table shape (`category_users`, `category_groups`, `category_devices`) with the opposite meaning; never assume "assigned" means "allowed" in that code.
   - Where: `common/matching.py` `category_applies_to_device()` versus `device_domain_reason()`.
   - Test: `tests/test_matching.py::test_category_applies_to_device_via_user_assignment`.
-- **A category over 5,000 domains can only be global, and is pushed to AdGuard as a native filter subscription.**
-  - Why: `$client=`-scoped custom rules do not scale to lists of hundreds of thousands of names. `MAX_SCOPED_CATEGORY_DOMAINS` lives in `common/` because the dashboard validates assignments and the controller enforces them.
-  - Where: `common/matching.py` `MAX_SCOPED_CATEGORY_DOMAINS`; `controller/adguard_sync.py` `build_category_deny_rules()`, `sync_category_subscriptions()`.
-  - Test: `tests/test_controller_adguard_sync.py::test_build_category_deny_rules_skips_a_category_over_the_scoping_threshold`, `tests/test_controller_adguard_sync.py::test_sync_category_subscriptions_skips_categories_at_or_under_threshold`.
+- **A category over 5,000 domains yields to a bypass and shows no block page** (until AdGuard was removed it could only be global, pushed to AdGuard as a native filter subscription).
+  - Why: `$client=`-scoped custom rules did not scale to lists of hundreds of thousands of names; the DNS App's set files do, so any category can now be blocked for anyone. `MAX_SCOPED_CATEGORY_DOMAINS` lives in `common/` because the dashboard validates assignments and the controller enforces them.
+  - Where: `common/matching.py` `MAX_SCOPED_CATEGORY_DOMAINS`; `controller/dns_rules.py` `CategoryRules` (`yields_to_bypass`).
+  - Test: `tests/test_controller_dns_rules.py::test_a_category_over_the_cap_yields_to_a_bypass_and_never_asks_for_the_block_page`, `tests/test_api_categories.py::test_a_category_over_5000_domains_can_be_blocked_for_one_person`.
 - **Subscription-sourced `category_domains` rows must be plain escaped literals.**
   - Why: `find_categories_for_hostname()` finds rows by exact equality on escaped suffixes and regex-scans only `source='manual'` rows that look like regexes, so a regex stored in a subscription row would never be found. `blocklist_parser` returns plain names and its callers escape them.
   - Where: `common/matching.py` `find_categories_for_hostname()`; `common/category_fetch.py`; `common/blocklist_parser.py`.
@@ -195,8 +203,8 @@ The complete cross-cutting catalogue of decisions that look wrong, arbitrary or 
   - Test: `tests/test_helpers_protocol.py::test_authz_device_only_assignment_works_with_no_user_or_group`, `tests/test_helpers_protocol.py::test_authz_crunchyroll_denied_when_device_has_no_resolvable_user`.
 - **`device_domain_reason()` is the only definition of "authorized for a domain".**
   - Why: Squid and AdGuard must never disagree. It checks `is_global`, then the device's person, its group, and the device itself, and returns the reason string the log uses.
-  - Where: `common/matching.py` `device_domain_reason()`; called by both helpers and `controller/adguard_sync.py` `_build_domain_deny_rules()`.
-  - Test: `tests/test_helpers_protocol.py::test_sni_handle_splice_group_assigned_device_gets_access`, `tests/test_controller_adguard_sync.py::test_build_splice_deny_rules_excludes_a_group_assigned_device`.
+  - Where: `common/matching.py` `device_domain_reason()`; called by both helpers and `controller/dns_rules.py` `DomainDenyRules`.
+  - Test: `tests/test_helpers_protocol.py::test_sni_handle_splice_group_assigned_device_gets_access`, `tests/test_controller_dns_rule_sources.py::test_a_group_assigned_device_is_not_denied_a_splice_domain`.
 - **A never-seen MAC gets a PREAUTH device row automatically; a MAC typed by the admin is trusted.**
   - Why: a binding with no device row used to be invisible to interception, giving full unfiltered access. Auto-created rows set `is_authenticated=0`; the column default stays 1 because an admin typing a MAC is the vouching act and the only way a browser-less device (a smart plug) gets online. Auto-creation fires only the first time a MAC is ever recorded.
   - Where: `common/identity.py` `record_binding()`, `create_pending_device()`; `dashboard/services/devices.py` `add_device()`.
@@ -206,7 +214,7 @@ The complete cross-cutting catalogue of decisions that look wrong, arbitrary or 
   - Where: `common/identity.py` `record_binding()`; `common/oui_lookup.py`; `controller/mdns_lookup.py` (writes only `device_bindings.hostname`).
   - Test: none.
 - **Unconfirmed neighbour sightings never take an address or MAC from an active binding.**
-  - Why: the kernel keeps STALE entries long after a DHCP change and creates them from any ARP request, forged ones included; one such sighting used to hand a device's address and policy to another MAC (internal #61). Only a kernel-confirmed state moves a binding.
+  - Why: the kernel keeps STALE entries long after a DHCP change and creates them from any ARP request, forged ones included; one such sighting used to hand a device's address and policy to another MAC. Only a kernel-confirmed state moves a binding.
   - Where: `common/identity.py` `record_binding(confirmed=...)`; the state sets in `controller/discovery.py` and `controller/rtnetlink_listener.py`.
   - Test: `tests/test_identity_bindings.py::test_an_unconfirmed_sighting_never_takes_an_ip_from_its_active_holder`.
 - **A binding goes stale only by being replaced, never by disappearing.**
@@ -214,27 +222,43 @@ The complete cross-cutting catalogue of decisions that look wrong, arbitrary or 
   - Where: `controller/rtnetlink_listener.py`; `controller/discovery.py`.
   - Test: `tests/test_controller_rtnetlink_listener.py::test_run_loop_ignores_delneigh_and_noise`.
 - **Address moves of Ignore and Bypass-login devices are held and verified.**
-  - Why: a copy of an unfiltered device's MAC on a second machine would inherit its unfiltered access. The move waits, the old address is nudged, and if both answer the new address goes into `spoof_quarantine` (internal #39). Accepted gap: a copy used while the real device is offline cannot be told apart.
-  - Where: `common/identity.py` `_hold_privileged_move()`; `controller/move_verifier.py`; `controller/policy_state.py`.
+  - Why: a copy of an unfiltered device's MAC on a second machine would inherit its unfiltered access. The move waits, the old address is nudged, and if both answer the new address goes into `spoof_quarantine`. Accepted gap: a copy used while the real device is offline cannot be told apart.
+  - Where: `common/identity.py` `_hold_move()`; `controller/move_verifier.py`; `controller/policy_state.py`.
   - Test: `tests/test_mac_spoof_guard.py::test_an_ignored_devices_move_is_held_not_applied`, `tests/test_mac_spoof_guard.py::test_old_address_answering_after_the_nudge_quarantines_the_new_one`.
+- **A device that hasn't signed in gets every name answered with an address of nobody's (192.0.2.1).**
+  - Why: its lookups went upstream, so a DNS tunnel could carry data out before anyone signed in. The sign-in page needs no real answer: the firewall sends all its plain HTTP there, whatever the address. Not the box's own address: Android can take a private one for "no internet" and never offer to sign in (`dns_probe_private_ip_no_internet` in its NetworkMonitor). Answers live 10 s, so real ones follow a sign-in by seconds.
+  - Where: `controller/dns_rules.py` `HeldDeviceRules`, `SIGN_IN_ADDRESS`; the rule's `address`, `PolicyRule.cs`.
+  - Test: `tests/test_controller_dns_rules.py::test_a_device_that_has_not_signed_in_gets_no_lookup_upstream_either`, `test_before_sign_in_the_answer_is_not_a_private_address`.
+- **An address a device borrows from another, silent device is quarantined.**
+  - Why: a held return kept the binding where it was, so a computer that added an address it once had got the policy of whichever device held it now, even while paused. Quarantine rather than the borrower's own policy: moving the binding would take its real address out of every set, and back again every minute. No ICMP echo is asked for, because Windows doesn't answer one by default. Accepted: the check takes 70-90 s, and an address whose owner is also answering stays the owner's.
+  - Where: `controller/move_verifier.py` `BorrowedAddress`; `common/identity.py` `_recheck_caught_device()`, `displace_holders()`; the `unseen_v4` drop in `knftables_adapter.go` `containRules`, for an address in no set.
+  - Test: `tests/test_borrowed_addresses.py`.
+- **A return to an address a device held before is held and verified; ARP alone never takes a device back.**
+  - Why: an old address can answer ARP long after the device left it. Each answer swung the binding back, took the real address out of a bedtime quarantine and rewrote the sets and DNS rules. Both answering keeps the binding unless ICMP shows only the new address is in use. The cost is that a real return to an old lease is dropped for about 70-90 s, which fails closed.
+  - Where: `common/identity.py` `_hold_move()`; `controller/move_verifier.py`; `controller/address_probe.py`.
+  - Test: `tests/test_binding_return_moves.py::test_a_lockout_stays_on_the_real_address_through_old_address_answers`.
+- **A device that changes address is never told the gateway's real MAC.**
+  - Why: it stays a target under its new address, and that message let it reach the router directly until the next poisoning tick, past every filter and any quarantine.
+  - Where: `phase3/arp-worker/internal/worker/worker.go` `restorationSet()`, `sendCorrective()`.
+  - Test: `TestApplyGeneration_DeviceChangingAddressIsNotToldTheRealGateway`.
 - **Orphaned bindings stay enforced.**
-  - Why: deleting a device sets its bindings' `device_id` to NULL (`ON DELETE SET NULL`) while the device keeps talking; an INNER JOIN would drop it from every set and leave it unfiltered. Enforcement queries LEFT JOIN from `device_bindings`, an all-NULL row classifies as PREAUTH, `resolve_device()` heals it into a new pending device, and `relink_orphaned_bindings()` reattaches bindings when a device with that MAC returns, including after a restore (internal #40).
-  - Where: `controller/policy_state.py`; `controller/desired_state.py`; `controller/adguard_sync.py` `_fetch_eligible_devices()`; `common/device_identity.py` `resolve_device()`; `common/db.py` `relink_orphaned_bindings()`.
+  - Why: deleting a device sets its bindings' `device_id` to NULL (`ON DELETE SET NULL`) while the device keeps talking; an INNER JOIN would drop it from every set and leave it unfiltered. Enforcement queries LEFT JOIN from `device_bindings`, an all-NULL row classifies as PREAUTH, `resolve_device()` heals it into a new pending device, and `relink_orphaned_bindings()` reattaches bindings when a device with that MAC returns, including after a restore.
+  - Where: `controller/policy_state.py`; `controller/desired_state.py`; `controller/dns_rules.py` `EligibleDevices`; `common/device_identity.py` `resolve_device()`; `common/db.py` `relink_orphaned_bindings()`.
   - Test: `tests/test_controller_policy_state.py::test_deleting_a_device_lands_its_orphaned_binding_in_unauthenticated_not_nowhere`, `tests/test_device_identity.py::test_resolve_device_self_heals_an_orphaned_binding`, `tests/test_backup.py::test_restore_relinks_device_bindings_to_the_restored_devices`.
 - **Group `ignored` and `bypass_login` are OR'd with the device's own flags, so every raw-SQL device query must LEFT JOIN `groups`.**
-  - Why: a device in an Ignore-mode group must be BYPASS even though its own column says 0, and turning the group flag off never touches the device's own bit. A query that checks only `devices.ignored = 0` poisons, filters or pauses devices it should leave alone.
-  - Where: `common/policy_class.py` (`group_ignored` parameter); `controller/desired_state.py`; `controller/policy_state.py`; `controller/adguard_sync.py` `_fetch_eligible_devices()`; `dashboard/services/pausing.py` `NOT_GROUP_IGNORED_SQL`.
-  - Test: `tests/test_policy_class.py::test_group_ignored_is_bypass_even_when_devices_ignored_is_0`, `tests/test_controller_desired_state.py::test_device_in_an_ignored_group_is_excluded_even_with_an_active_binding`, `tests/test_controller_adguard_sync.py::test_build_rules_excludes_a_device_in_an_ignored_group`, `tests/test_controller_policy_state.py::test_a_device_in_a_skip_login_group_is_authenticated_without_logging_in`.
+  - Why: a device in a group that isn't filtered must be BYPASS even though its own column says 0, and turning the group flag off never touches the device's own bit. A query that checks only `devices.ignored = 0` poisons, filters or pauses devices it should leave alone.
+  - Where: `common/policy_class.py` (`group_ignored` parameter); `controller/desired_state.py`; `controller/policy_state.py`; `controller/dns_rules.py` `EligibleDevices`; `dashboard/services/pausing.py` `NOT_GROUP_IGNORED_SQL`.
+  - Test: `tests/test_policy_class.py::test_group_ignored_is_bypass_even_when_devices_ignored_is_0`, `tests/test_controller_desired_state.py::test_device_in_an_ignored_group_is_excluded_even_with_an_active_binding`, `tests/test_controller_dns_rule_sources.py::test_a_device_in_an_ignored_group_gets_no_bump_deny`, `tests/test_controller_policy_state.py::test_a_device_in_a_skip_login_group_is_authenticated_without_logging_in`.
 - **`bypass_login` skips the login; `ignored` takes the device out of the system.**
   - Why: a bypass-login device is AUTHENTICATED and still filtered for its person or group; an ignored device is BYPASS: no ARP poisoning, no AdGuard rules, `return` in nftables.
   - Where: `common/policy_class.py` `classify_device()`.
   - Test: `tests/test_policy_class.py::test_bypass_login_is_not_the_same_as_ignored`.
 - **Bump eligibility is derived, never read from `bump_enabled` alone.**
   - Why: a `bump_enabled` device that is PREAUTH, BYPASS or QUARANTINE must not be in `bump_v4`. Reading the raw column once made a not-yet-authenticated bump device both unredirected and DNS-unfiltered for bump domains. The controller also gates on the class after overlays, so a paused or locked-out device leaves `bump_v4`.
-  - Where: `common/policy_class.py` `bump_eligible()`; `controller/policy_state.py` `compute_desired_policy()`; `controller/adguard_sync.py` `build_rules()`.
-  - Test: `tests/test_policy_class.py::test_bump_eligible_false_for_preauth_device_even_with_flag_set`, `tests/test_controller_adguard_sync.py::test_build_rules_still_denies_a_bump_enabled_device_that_is_not_yet_authenticated`, `tests/test_controller_policy_state.py::test_bump_enabled_device_under_an_active_lockout_is_excluded_from_bump`.
+  - Where: `common/policy_class.py` `bump_eligible()`; `controller/policy_state.py` `compute_desired_policy()`; `controller/dns_rules.py` `DomainDenyRules`.
+  - Test: `tests/test_policy_class.py::test_bump_eligible_false_for_preauth_device_even_with_flag_set`, `tests/test_controller_dns_rule_sources.py::test_a_bump_device_not_yet_signed_in_is_still_denied`, `tests/test_controller_policy_state.py::test_bump_enabled_device_under_an_active_lockout_is_excluded_from_bump`.
 - **A pause belongs to the person or the house, not only to the devices that existed when it was clicked.**
-  - Why: a paused kid could log a new device in (a fresh private MAC), and a device joining during a whole-house pause would be online (internal #42). `users.paused_at` and the `household_paused_at` setting are overlays; the device that paused the house stays online so the admin keeps the Resume button (internal #76); the captive portal refuses a paused person's login.
+  - Why: a paused kid could log a new device in (a fresh private MAC), and a device joining during a whole-house pause would be online. `users.paused_at` and the `household_paused_at` setting are overlays; the device that paused the house stays online so the admin keeps the Resume button; the captive portal refuses a paused person's login.
   - Where: `controller/policy_state.py` `compute_desired_policy()`; `common/db.py` `household_paused()`; `dashboard/services/pausing.py`; `dashboard/captive_portal_server.py`.
   - Test: `tests/test_controller_policy_state.py::test_a_paused_users_new_device_is_quarantined_too`, `tests/test_controller_policy_state.py::test_the_device_that_paused_the_house_stays_online`, `tests/test_captive_portal_server.py::test_login_is_refused_for_a_paused_kid`.
 - **A lockout schedule is a computed overlay, never written to `quarantined_at`.**
@@ -242,108 +266,121 @@ The complete cross-cutting catalogue of decisions that look wrong, arbitrary or 
   - Where: `controller/policy_state.py` `compute_desired_policy()`; `common/schedule_eval.py` `is_full_lockout_active()`.
   - Test: `tests/test_controller_policy_state.py::test_manually_quarantined_device_is_unaffected_by_schedule_state_either_way`, `tests/test_controller_policy_state.py::test_ignored_device_stays_bypass_even_during_an_active_lockout_schedule`.
 - **Pausing an ignored device is refused.**
-  - Why: BYPASS outranks QUARANTINE, so answering "Paused." would be false (internal #77).
+  - Why: BYPASS outranks QUARANTINE, so answering "Paused." would be false.
   - Where: `dashboard/services/devices.py` `pause_device()`.
   - Test: `tests/test_api_devices.py::test_pause_is_refused_for_ignored_and_ignore_mode_group_devices`.
 - **The captive portal answers every path and Host with the same login page, over plain HTTP only.**
-  - Why: nftables redirects PREAUTH port 80 by source address, so whichever URL an operating system probes lands here and triggers its sign-in screen. There is no HTTPS: no certificate exists that a gated device trusts. A login sets `is_authenticated` (DNS-tier access), never `bump_enabled`. The page shows the device's IP and MAC for a parent and never asks for the admin password (internal #43).
+  - Why: nftables redirects PREAUTH port 80 by source address, so whichever URL an operating system probes lands here and triggers its sign-in screen. There is no HTTPS: no certificate exists that a gated device trusts. A login sets `is_authenticated` (DNS-tier access), never `bump_enabled`. The page shows the device's IP and MAC for a parent and never asks for the admin password.
   - Where: `dashboard/captive_portal_server.py`.
   - Test: `tests/test_captive_portal_server.py::test_any_path_or_host_gets_the_same_login_page`, `tests/test_captive_portal_server.py::test_login_never_sets_bump_enabled`, `tests/test_captive_portal_server.py::test_login_page_never_asks_for_the_admin_password`.
 - **The gateway is in no policy set.**
   - Why: discovery records the router like any neighbour; in `unauthenticated_v4` its forwarded packets (DHCP replies, for one) would be dropped.
-  - Where: `controller/main.py` `run_cycle()` passes `exclude_ips`; `controller/policy_state.py` `compute_desired_policy()`.
+  - Where: `controller/worker_link.py` `ReconcileCycle` passes `exclude_ips`; `controller/policy_state.py` `compute_desired_policy()`.
   - Test: `tests/test_controller_policy_state.py::test_excluded_ip_such_as_the_gateway_is_in_no_set`.
 - **Discovery records only neighbours on the LAN interface, and a start-up purge removes old Docker-bridge junk that carries no admin intent.**
-  - Why: `ip neigh` also lists Docker bridge containers. Rows recorded before the filter existed are deleted only when every binding is off-LAN and the device has no label, person, group, flag, quarantine or grant (internal #100).
-  - Where: `controller/main.py` `--lan-iface`, `_purge_offlan_discovery_junk()`; `controller/discovery.py` `parse_ip_neigh_output()`.
+  - Why: `ip neigh` also lists Docker bridge containers. Rows recorded before the filter existed are deleted only when every binding is off-LAN and the device has no label, person, group, flag, quarantine or grant.
+  - Where: `controller/controller_arguments.py` `--lan-iface`; `controller/offlan_purge.py` `OffLanJunkPurge`; `controller/discovery.py` `parse_ip_neigh_output()`.
   - Test: `tests/test_controller_discovery.py::test_parse_with_lan_iface_skips_other_interfaces`, `tests/test_controller_offlan_purge.py::test_keeps_an_off_lan_device_the_admin_quarantined`.
 
 ## DNS tier and AdGuard
 
+AdGuard Home was removed when DNS moved to Technitium; these entries are history, and each "Where:" names today's code.
+
 - **OptiGate owns one marked block of AdGuard's custom rules and preserves everything else.**
   - Why: an admin may add rules in AdGuard's own UI; the sync replaces only what sits between its begin and end markers.
-  - Where: `controller/adguard_sync.py` `_MARKER_BEGIN`, `_strip_managed_block()`, `_sync_custom_rules()`.
-  - Test: `tests/test_controller_adguard_sync.py::test_sync_once_preserves_admin_rules_and_replaces_the_managed_block`.
+  - Where: (retired with AdGuard).
 - **Never emit two custom rules with the same regex body.**
   - Why: AdGuard enforces neither of two rules that share a body, for any client (a bump domain that was also in a category list lost both). `_merge_duplicate_domain_rules()` unions the `$client=` lists per allow/deny, body and modifier, and never merges a deny with an allow or with an HTTPS-record strip rule.
-  - Where: `controller/adguard_sync.py` `_merge_duplicate_domain_rules()`; `build_youtube_stage_rules()` groups devices per host list for the same reason.
-  - Test: `tests/test_controller_adguard_sync.py::test_sync_once_merges_a_bump_domain_that_is_also_a_scoped_category_domain`, `tests/test_controller_adguard_sync.py::test_merge_never_combines_an_allow_rule_with_a_deny_rule_for_the_same_body`.
+  - Where: (retired with AdGuard); `dns_rules.EmbeddedPlayerRules` still groups devices per host list.
+  - Test: `tests/test_controller_yt_dns_rules.py::test_devices_needing_the_same_hosts_share_one_rule`.
 - **The rule block is written only when it changed.**
   - Why: every write rebuilds AdGuard's whole filtering engine; a query landing in the recompile window can get the real answer, which the device then caches for its TTL.
-  - Where: `controller/adguard_sync.py` `_sync_custom_rules()`.
-  - Test: `tests/test_controller_adguard_sync.py::test_sync_once_skips_the_write_when_nothing_changed`.
+  - Where: `controller/dns_policy.py` `PolicyFileWriter` keeps the rule: `policy.json` is replaced only when its version changes.
+  - Test: `tests/test_controller_dns_policy.py::test_an_unchanged_version_leaves_the_file_bytes_and_mtime_alone`.
 - **Each AdGuard sync step runs even when an earlier one failed.**
-  - Why: a rejected filter-list URL used to leave SafeSearch and the `optigate.home` rewrite unsynced (internal #51); the first error is re-raised after all steps so the loop still reports the cycle as failed.
-  - Where: `controller/adguard_sync.py` `sync_once()`.
-  - Test: `tests/test_controller_adguard_sync.py::test_sync_once_runs_every_step_even_when_an_earlier_one_fails`.
+  - Why: a rejected filter-list URL used to leave SafeSearch and the `optigate.home` rewrite unsynced; the first error is re-raised after all steps so the loop still reports the cycle as failed.
+  - Where: (retired with AdGuard)
+  - Test: none (retired with AdGuard).
 - **A `bump` domain is DNS-denied to every device that is not bump-eligible, even when the domain is global.**
-  - Why: only Squid can enforce its path and show rules, so resolving it for a non-bump device hands over the whole site (internal #41). `is_global` means "granted to everyone", never "skip the bump gate". The Report likewise refuses to turn such a DNS block into an Always Allow entry.
-  - Where: `controller/adguard_sync.py` `build_rules()`; `dashboard/services/report.py` `approve()`.
-  - Test: `tests/test_controller_adguard_sync.py::test_build_rules_still_denies_a_non_bump_eligible_device_even_on_a_global_domain`, `tests/test_api_report.py::test_bump_site_is_refused`.
+  - Why: only Squid can enforce its path and show rules, so resolving it for a non-bump device hands over the whole site. `is_global` means "granted to everyone", never "skip the bump gate". Activity likewise refuses to turn such a DNS block into an Always Allow entry.
+  - Where: `controller/dns_rules.py` `DomainDenyRules`; `dashboard/services/report.py` `approve()`.
+  - Test: `tests/test_controller_dns_rule_sources.py::test_a_device_without_ssl_bump_is_denied_even_a_global_bump_domain`, `tests/test_api_report.py::test_bump_site_is_refused`.
 - **`splice` domain grants are enforced at DNS as well as in Squid.**
-  - Why: most devices never reach Squid, so without a DNS rule the Domains page would be unenforced for them (internal #9). Names with no `domains` row stay default-allow at DNS.
-  - Where: `controller/adguard_sync.py` `build_splice_deny_rules()`, `_build_domain_deny_rules()`.
-  - Test: `tests/test_controller_adguard_sync.py::test_build_splice_deny_rules_denies_a_device_with_no_assignment`.
+  - Why: most devices never reach Squid, so without a DNS rule the Domains page would be unenforced for them. Names with no `domains` row stay default-allow at DNS.
+  - Where: `controller/dns_rules.py` `DomainDenyRules`.
+  - Test: `tests/test_controller_dns_rule_sources.py::test_a_device_with_no_assignment_is_denied_a_splice_domain`.
 - **Domain grants, not Always Allow entries, lift domain-level DNS denies; Always Allow entries are applied when rules are built.**
-  - Why: for a curated domain the grant is the one control both tiers read (internal #45). For OptiGate's own category denies an Always Allow entry removes the device from the deny list at build time, because an `@@` rule did not reliably outrank OptiGate's own `$client=` rewrite rules; `@@` rules remain only for AdGuard's native lists.
-  - Where: `controller/adguard_sync.py` `_build_domain_deny_rules()`, `_excepted_ips_for_pattern()`, `build_adguard_allow_rules()`.
-  - Test: `tests/test_controller_adguard_sync.py::test_build_splice_deny_rules_ignores_always_allow_for_a_curated_site`, `tests/test_controller_adguard_sync.py::test_build_category_deny_rules_adguard_allowlist_excludes_a_domain_globally`.
+  - Why: for a curated domain the grant is the one control both tiers read. For OptiGate's own category denies an Always Allow entry removes the device from the deny list at build time, because an `@@` rule did not reliably outrank OptiGate's own `$client=` rewrite rules; `@@` rules remain only for AdGuard's native lists.
+  - Where: `controller/dns_rules.py` `DomainDenyRules`, `AlwaysAllowRules`; `controller/dns_rules.py` `CategoryExceptions`.
+  - Test: `tests/test_controller_dns_rule_sources.py::test_always_allow_never_lifts_a_curated_splice_site`, `tests/test_controller_dns_rules.py::test_an_entry_in_any_stored_spelling_is_excepted_by_a_domains_rows_grants_or_else_by_always_allow`.
+- **Every change to a category's entries renews `categories.domains_version` in the same transaction** (a list sync written in chunks: once its last chunk is in, with the hash).
+  - Why: the DNS plugin's set files are re-exported only when that version changes, and a half-applied sync must not be exported.
+  - Where: `common/db.py` `bump_category_domains_version()` and its callers.
+  - Test: `tests/test_category_domains_version.py::test_every_function_that_writes_category_entries_gives_the_category_a_new_version`.
+- **Big categories yield to a bypass; small ones don't.**
+  - Why: the semantics AdGuard has today: `@@` lifts a native-list block, while OptiGate's own category denies are lifted only by an exception for the same pattern.
+  - Where: `controller/dns_rules.py` `CategoryRules` (`yields_to_bypass`), dns-plugin `CategoryIndex`.
+  - Test: `tests/test_dns_contract.py::test_a_big_category_blocks_everyone_without_the_page_and_yields_to_a_bypass`, `CategoryIndexTests.A_category_that_yields_is_lifted_by_a_bypass_and_one_that_does_not_is_not`.
 - **Native-list blocks are freed per exact host, never per domain tree.**
-  - Why: when a category is not gating a device right now, hosts AdGuard's own lists block under that category's patterns (recorded by the Report back-fill in the last 30 days) get exact-host `@@` rules. Suffix-wide `@@` rules used to cancel SafeSearch, the anti-DoH rules and large categories for whole domain trees, even for unassigned categories (internal #38). SafeSearch and DoH hosts are never freed.
-  - Where: `controller/adguard_sync.py` `_native_block_allow_rules()`, `_NEVER_AUTO_ALLOW`, `_category_is_assigned()`.
-  - Test: `tests/test_controller_adguard_sync.py::test_native_blocked_host_under_an_idle_category_is_freed_exactly`, `tests/test_controller_adguard_sync.py::test_safesearch_and_doh_hosts_are_never_freed`.
+  - Why: when a category is not gating a device right now, hosts AdGuard's own lists block under that category's patterns (recorded by Activity back-fill in the last 30 days) get exact-host `@@` rules. Suffix-wide `@@` rules used to cancel SafeSearch, the anti-DoH rules and large categories for whole domain trees, even for unassigned categories. SafeSearch and DoH hosts are never freed.
+  - Where: `controller/dns_rules.py` `NativeFreeRules`, `dns_rules._NEVER_AUTO_ALLOW`, `CategoryCoverage`.
+  - Test: `tests/test_controller_dns_rule_sources.py::test_a_filter_list_block_under_an_idle_category_is_freed_exactly`, `tests/test_controller_dns_rule_sources.py::test_safesearch_and_doh_hosts_are_never_freed`.
 - **Ignored devices get no AdGuard rule at all; quarantined devices are not special-cased.**
   - Why: BYPASS means outside the system, which also covers a bypassed device that points its DNS at the box; quarantined traffic is dropped by nftables anyway.
-  - Where: `controller/adguard_sync.py` `_fetch_eligible_devices()`.
-  - Test: `tests/test_controller_adguard_sync.py::test_build_rules_excludes_an_ignored_device`.
+  - Where: `controller/dns_rules.py` `EligibleDevices` (the rule for devices held at the box, `HeldDeviceRules`, came later: every name answered with the box).
+  - Test: `tests/test_controller_dns_rule_sources.py::test_an_ignored_device_gets_no_bump_deny`.
 - **AdGuard's shared answer cache is disabled.**
   - Why: AdGuard answers from its cache before re-evaluating `$client=` rules, so once any device resolved a name, a blocked device could ride the cached answer. A fresh install sets it through the API; existing installs get it by a file edit at every start, because the script does not know the live password.
-  - Where: `adguard/entrypoint.sh` (first-run `dns_config` call, `_disable_dns_cache_via_file()`).
+  - Where: (retired with AdGuard); the DNS App decides per device on every query, so Technitium's shared cache holds only upstream answers.
   - Test: none.
 - **AdGuard's DNS rate limit is raised above the stock 20 queries per second.**
   - Why: the stock limit applies per /24, so the whole intercepted household shares one bucket and bursts were silently dropped. A deliberately changed value is left alone.
-  - Where: `adguard/entrypoint.sh` `_raise_dns_ratelimit_via_file()`.
-  - Test: `tests/test_adguard_ratelimit.py::test_stock_limit_is_raised`, `tests/test_adguard_ratelimit.py::test_a_deliberately_changed_limit_is_left_alone`.
+  - Where: (retired with AdGuard); Technitium runs with no query-rate limit (`controller/technitium_sync.py` `FIXED_SETTINGS`, [technitium.md](../server/technitium.md)).
+  - Test: none (retired with AdGuard).
 - **AdGuard listens for DNS on 5354, and `ADGUARD_DNS_PORT` must reach every consumer.**
   - Why: avahi-daemon commonly holds 5353. The listener, nftables-manager's redirect target and the proxy's destination check must agree, and nothing discovers the value automatically; compose passes the same variable to all three.
-  - Where: `docker-compose.yml` (`adguard`, `nftables-manager -dns-redirect-port`, `proxy`); `knftables_adapter.go` `DefaultDNSRedirectPort`; `common/destination_check.py` `ADGUARD_DNS`.
-  - Test: none.
+  - Where: (retired with AdGuard); today `DNS_PORT` (5356) feeds Technitium and `nftables-manager -dns-redirect-port` (`phase3/gocommon/ports` `Resolver`).
+  - Test: `tests/test_technitium_service.py::test_every_dns_redirect_goes_to_the_port_technitium_listens_on`.
 - **AdGuard's setup wizard is bound to loopback during first boot.**
-  - Why: until `/control/install/configure` completes, AdGuard serves an unauthenticated wizard, and on host networking its default bind put it on the LAN where any device could claim the instance (internal #130). The script configures it on `127.0.0.1:3003`, then relaunches from the written config and applies `ADGUARD_WEB_BIND`.
-  - Where: `adguard/entrypoint.sh` `BOOTSTRAP_WEB_PORT`.
+  - Why: until `/control/install/configure` completes, AdGuard serves an unauthenticated wizard, and on host networking its default bind put it on the LAN where any device could claim the instance. The script configures it on `127.0.0.1:3003`, then relaunches from the written config and applies `ADGUARD_WEB_BIND`.
+  - Where: (retired with AdGuard); Technitium's API binds `127.0.0.1` from its first start ([technitium.md](../server/technitium.md#keeping-the-api-private)).
   - Test: none.
 - **A new AdGuard admin login is applied by the entrypoint while AdGuard is stopped.**
-  - Why: AdGuard's API has no password endpoint, and AdGuard re-serializes its in-memory config (old hash included) on its next save, silently undoing a direct `AdGuardHome.yaml` edit (internal #55). The dashboard writes the bcrypt hash to the `optigate-pending-login` handoff file; the entrypoint's repair loop stops AdGuard, writes the hash and starts it again.
-  - Where: `dashboard/adguard_config_sync.py`; `adguard/entrypoint.sh` `_apply_pending_login()`, `_repair_loop()`.
-  - Test: `tests/test_adguard_config_sync.py::test_entrypoint_applies_a_login_written_by_the_dashboard`.
+  - Why: AdGuard's API has no password endpoint, and AdGuard re-serializes its in-memory config (old hash included) on its next save, silently undoing a direct `AdGuardHome.yaml` edit. The dashboard writes the bcrypt hash to the `optigate-pending-login` handoff file; the entrypoint's repair loop stops AdGuard, writes the hash and starts it again.
+  - Where: (retired with AdGuard)
+  - Test: none (retired with AdGuard).
 - **The AdGuard API credential lives in the database, is never the admin's password, and is read on every call.**
-  - Why: on the command line it showed in `docker inspect`. The dashboard owns it and switches AdGuard to a generated account when the stored password equals the admin password (internal #81); the controller re-reads it per call because the dashboard can rotate it at any time. The `adguard_url` setting wins over the compose flag (internal #87).
-  - Where: `controller/main.py` `_resolve_adguard_credentials()`, `_current_adguard_credentials()`, `_resolve_adguard_url()`; `dashboard/services/settings.py` `ensure_separate_adguard_account()`.
-  - Test: `tests/test_controller_adguard_credentials.py::test_reads_password_from_db_setting_when_no_cli_flag`, `tests/test_controller_adguard_credentials.py::test_the_settings_adguard_url_wins_over_the_command_line`, `tests/test_api_settings.py::test_restore_switches_an_adguard_password_equal_to_the_admin_password`.
+  - Why: on the command line it showed in `docker inspect`. The dashboard owns it and switches AdGuard to a generated account when the stored password equals the admin password; the controller re-reads it per call because the dashboard can rotate it at any time. The `adguard_url` setting wins over the compose flag.
+  - Where: (retired with AdGuard; the stored login was deleted with its leftovers).
+  - Test: none (retired with AdGuard).
 - **With no AdGuard password the controller skips its AdGuard loops instead of retrying.**
-  - Why: repeated 401s trip AdGuard's brute-force lockout, which locks the dashboard out too. The skip is recorded on the Events page, because interception still sends every device to an AdGuard that has none of OptiGate's rules (internal #49).
-  - Where: `controller/main.py` `main()`.
+  - Why: repeated 401s trip AdGuard's brute-force lockout, which locks the dashboard out too. The skip is recorded on the Events page, because interception still sends every device to an AdGuard that has none of OptiGate's rules.
+  - Where: (retired with AdGuard).
   - Test: none.
 - **The anti-DoH rules are always present, unscoped and not configurable; DNS over TLS is broken on purpose.**
-  - Why: a browser's one-click "Secure DNS" would bypass all DNS-tier filtering, so the Firefox canary domain and well-known DoH resolvers are denied for everyone. TCP 853 is redirected to AdGuard's plain-DNS port, where the TLS handshake fails and devices fall back to plain DNS.
-  - Where: `controller/adguard_sync.py` `build_anti_doh_rules()`; `phase3/nftables-manager/internal/nft/knftables_adapter.go` `baselineRules()`.
-  - Test: `tests/test_controller_adguard_sync.py::test_sync_once_always_includes_the_anti_doh_baseline_even_with_nothing_else_configured`; Go `TestBaselineRules_RedirectsDNSOverTLS` (`phase3/nftables-manager/internal/nft/fault_test.go`).
-- **Authorized bump devices do not get bump domains' HTTPS DNS records, and ECH placeholder names are still routed to Squid.**
-  - Why: Encrypted Client Hello hides the real SNI behind a shared placeholder name (Cloudflare uses `cloudflare-ech.com`), defeating the bump decision; its keys travel only in the HTTPS/SVCB record, so `$dnstype=HTTPS` rules force a visible SNI (and also withhold the h3 hint). If that ever regresses, sni-router sends the placeholder to Squid, where the connection is logged instead of silently bypassing Squid; note that `handle_splice()` allows a name with no `domains` row, so it is spliced, not blocked. The controller also checks that AdGuard really carries each expected strip rule.
-  - Where: `controller/adguard_sync.py` `build_ech_strip_rules()`; `controller/sni_router_sync.py` `KNOWN_ECH_PLACEHOLDER_PATTERNS`, `_check_ech_strip_divergence()`; `sni-router/haproxy.cfg.template` `is_ech_placeholder`.
-  - Test: `tests/test_controller_adguard_sync.py::test_build_ech_strip_rules_covers_an_authorized_bump_eligible_device`, `tests/test_controller_sni_router_sync.py::test_sync_once_always_pushes_the_known_ech_placeholder_even_with_no_domains`, `tests/test_controller_sni_router_sync.py::test_ech_divergence_check_logs_system_event_when_rule_missing`.
+  - Why: a browser's one-click "Secure DNS" would bypass all DNS-tier filtering, so the Firefox canary domain and well-known DoH resolvers are denied for everyone. TCP 853 is redirected to the plain-DNS port (Technitium's today), where the TLS handshake fails and devices fall back to plain DNS.
+  - Where: `controller/dns_rules.py` `AntiDohRules`; `phase3/nftables-manager/internal/nft/knftables_adapter.go` `baselineRules()`.
+  - Test: `tests/test_controller_dns_rules.py::test_the_anti_doh_canary_is_nxdomain_and_providers_are_plain_suffix_denies_off_the_report`; Go `TestBaselineRules_RedirectsDNSOverTLS` (`phase3/nftables-manager/internal/nft/fault_test.go`).
+- **Bump-eligible devices get no site's HTTPS DNS record, and ECH placeholder names are still routed to Squid.**
+  - Why: Encrypted Client Hello hides the real SNI behind a shared placeholder name (Cloudflare uses `cloudflare-ech.com`), defeating the bump decision; its keys travel only in the HTTPS/SVCB record, so withholding it forces a visible SNI (and also withholds the h3 hint, which costs nothing: UDP 443 is dropped for these devices). The strip covers every name, not only bump domains: an ECH connection to a site OptiGate doesn't manage reaches Squid under the placeholder and its forgery check refuses it (Perchance failed on a phone). The DNS App doesn't count the strip as a block, so Activity's "blocked" stays the filtering. If it ever regresses, sni-router sends the placeholder to Squid, where the connection is logged instead of silently bypassing Squid; note that `handle_splice()` allows a name with no `domains` row, so it is spliced, not blocked.
+  - Where: `controller/dns_rules.py` `EchStripRules`; `dns-plugin/src/OptiGate.Dns.Core/Engine/Decision.cs` `CountsAsBlock`; `controller/sni_router_sync.py` `KNOWN_ECH_PLACEHOLDER_PATTERNS`; `sni-router/haproxy.cfg.template` `is_ech_placeholder`.
+  - Test: `tests/test_controller_dns_rule_sources.py::test_a_bump_device_gets_the_ech_strip_for_every_name`, the contract cases for `www.unlisted.example` (`tests/dns_contract/build_fixture.py`), `DecisionTests`, `AppTests.Every_device_lookup_and_block_is_counted_once_for_the_report`, `tests/test_controller_sni_router_sync.py::test_sync_once_always_pushes_the_known_ech_placeholder_even_with_no_domains`.
 - **SafeSearch writes only AdGuard's `enabled` flag and is household-wide.**
-  - Why: AdGuard's settings endpoint has no partial update, so OptiGate reads the current config and flips only its own field, keeping an admin's per-engine choices. There is no per-person SafeSearch.
-  - Where: `controller/adguard_sync.py` `sync_safesearch()`.
-  - Test: `tests/test_controller_adguard_sync.py::test_sync_safesearch_never_touches_per_service_booleans`.
+  - Why: AdGuard's settings endpoint has no partial update, so OptiGate reads the current config and flips only its own field, keeping an admin's per-engine choices. Per-person SafeSearch and the engine choice exist only in the OptiGate DNS App.
+  - Where: (retired with AdGuard)
+  - Test: none (retired with AdGuard).
+- **The DNS App's SafeSearch rewrites exact hosts, on the normal path, and empties every type but A and AAAA.**
+  - Why: an HTTPS record could hand a browser the engine's unfiltered addresses; each engine documents exact hosts; after the bypass step, so Always Allow and the Watch page's player keep working as AdGuard's `@@` did. Tagged Recursive: a lookup, not a block.
+  - Where: `dns-plugin/src/OptiGate.Dns.Core/Matching/SafeSearchIndex.cs`, `Engine/PolicyEngine.cs` step 12; `dns-plugin/src/OptiGate.Dns.App/ResponseFactory.cs` `ForAsync`.
+  - Test: `SafeSearchAnswerTests.Other_types_get_an_empty_answer_without_a_lookup`, `PolicyEngineTests.A_bypass_a_deny_and_the_https_strip_come_before_safesearch`.
 - **The `optigate.home` rewrite touches only its own entry and is pushed by the dashboard.**
-  - Why: an earlier version deleted every `.home` rewrite an admin had made (internal #60). The dashboard pushes it on save and at start because the controller (the interception profile) is often not running. Ignored devices do not use AdGuard, so the name does not resolve for them.
-  - Where: `common/optigate_rewrite.py` `sync_optigate_rewrite()` (`MANAGED_SETTING`).
-  - Test: `tests/test_controller_adguard_sync.py::test_sync_optigate_rewrite_never_deletes_an_admins_own_home_rewrite`.
-- **DNS-tier blocks reach the Report through AdGuard's query log, polled by the dashboard.**
+  - Why: an earlier version deleted every `.home` rewrite an admin had made. The dashboard pushes it on save and at start because the controller (the interception profile) is often not running. Ignored devices do not use AdGuard, so the name does not resolve for them.
+  - Where: (retired with AdGuard); the DNS App answers `optigate.home` from `policy.json`'s `local_names`.
+  - Test: none (retired with AdGuard).
+- **DNS-tier blocks reach Activity through AdGuard's query log, polled by the dashboard.**
   - Why: an HTTPS visit to a DNS-denied name finds nothing listening and was never logged, and native-list blocks carry no OptiGate marker. The poller runs in the always-on dashboard because AdGuard keeps enforcing while the controller is down. Routine allowed lookups are sampled into coarse rows, hidden by default and pruned after 30 days.
-  - Where: `dashboard/adguard_report_sync.py`.
-  - Test: `tests/test_adguard_report_sync.py::test_writes_a_blocked_row_for_a_splice_domain_hard_deny`, `tests/test_adguard_report_sync.py::test_prune_allowed_rows_deletes_only_old_dns_tier_allowed_rows`.
+  - Where: `dashboard/dns_report_sync.py`, from the DNS App's own events, with retention running there unconditionally; the query-log poller was retired with AdGuard.
+  - Test: `tests/test_dns_report_sync.py::test_a_hard_deny_event_becomes_a_blocked_row_for_the_device_without_any_block_page_ip`, `tests/test_dns_report_sync.py::test_prune_allowed_deletes_only_old_dns_tier_allowed_rows`.
 
 ## SNI router
 
@@ -360,25 +397,29 @@ The complete cross-cutting catalogue of decisions that look wrong, arbitrary or 
   - Where: `sni-router/entrypoint.sh` `ensure_relay_routing()`; `controller/sni_router_sync.py` `RELAY_REPLY_MARK`, `RELAY_REPLY_TABLE`.
   - Test: `tests/test_haproxy_conf_regressions.py::test_reply_mark_is_only_set_on_reply_packets_of_relay_connections`, `tests/test_haproxy_conf_regressions.py::test_no_local_route_outside_the_relay_policy_table`, `tests/test_haproxy_conf_regressions.py::test_relay_routing_is_reasserted_for_the_containers_lifetime`, `tests/test_haproxy_conf_regressions.py::test_relay_mark_and_table_match_the_controller_health_check`.
 - **The relay needs `net.ipv4.conf.all.route_localnet=1`, and sni-router then drops LAN packets addressed to 127.0.0.0/8.**
-  - Why: without it the DNAT'd packet (LAN source to 127.0.0.1) is dropped as a martian; it must be the `all` scope. But it also exposes every loopback-only service (Squid's 3140, AdGuard's API, the dashboard app) to a LAN host sending to 127.x, so `localnet_guard` restores the guard on every non-`lo` interface (internal #57). The container cannot set the sysctl: nic-tuning does, and the Health page reports it missing.
+  - Why: without it the DNAT'd packet (LAN source to 127.0.0.1) is dropped as a martian; it must be the `all` scope. But it also exposes every loopback-only service (Squid's 3140, AdGuard's API, the dashboard app) to a LAN host sending to 127.x, so `localnet_guard` restores the guard on every non-`lo` interface. The container cannot set the sysctl: nic-tuning does, and the Health page reports it missing.
   - Where: `nic-tuning/optigate-nic-tuning.sh`; `sni-router/entrypoint.sh` (`localnet_guard` chain, start-up warning); `controller/sni_router_sync.py` `_check_relay_prerequisites()`.
   - Test: `tests/test_haproxy_conf_regressions.py::test_entrypoint_drops_lan_packets_addressed_to_loopback`, `tests/test_haproxy_conf_regressions.py::test_route_localnet_warning_checks_the_all_scope`, `tests/test_sni_router_relay_prerequisites.py::test_reports_route_localnet_off`.
-- **`tcp-request content accept` is the last content rule in the frontend.**
-  - Why: `accept` is terminal; when it came first the `set-dst` and `set-var` rules never ran and the direct backend had no destination.
+- **`tcp-request content accept` comes after every `set-dst` and `set-var` rule in the frontend, and only the `reject` for a missing ClientHello follows it.**
+  - Why: `accept` is terminal; when it came first the `set-dst` and `set-var` rules never ran and the direct backend had no destination. What passes it has no readable site name yet; relaying that let any connection that started more than 5 s late skip every rule.
   - Where: `sni-router/haproxy.cfg.template` `frontend sni_router_in`.
-  - Test: none for the ordering (`tests/test_haproxy_conf_regressions.py::test_recovers_original_destination_in_the_frontend` checks the `set-dst` lines only).
+  - Test: `tests/test_haproxy_conf_regressions.py::test_the_destination_and_name_are_kept_before_a_hello_is_accepted`, `tests/test_haproxy_conf_regressions.py::test_a_connection_without_a_complete_hello_is_closed_not_relayed`.
 - **The domain list is replaced in one versioned ACL transaction and mirrored to a file on sni-router's volume.**
-  - Why: there is never a moment with the list half built (internal #37), and a restarted HAProxy starts with the last list instead of an empty one, which would relay bump domains directly.
+  - Why: there is never a moment with the list half built, and a restarted HAProxy starts with the last list instead of an empty one, which would relay bump domains directly.
   - Where: `controller/sni_router_sync.py` `_reconcile_acl_file()`; `sni-router/entrypoint.sh` (never truncates an existing list).
   - Test: `tests/test_controller_sni_router_sync.py::test_sync_once_replaces_the_live_acl_in_one_versioned_commit_never_a_clear`, `tests/test_controller_sni_router_sync.py::test_sync_once_writes_atomic_file_with_the_same_patterns`.
+- **A hand-written site pattern may hold only what all three regex engines read alike; an older one that doesn't fit is left out, not refused on restore.**
+  - Why: HAProxy refuses its whole list, and its next start, over one pattern it can't read, and the DNS App skips a rule it can't build, which opens the site. The check lists what is allowed: 4,000 random accepted patterns matched the same names in Python, PCRE2 and .NET. A repeated group is refused too: `(a*)*b` runs the backtracking engines into their limits. A restore keeps such a rule, so an old backup stays usable; Health and Events name it.
+  - Where: `common/portable_regex.py` `PortableRegex`; `dashboard/services/patterns.py` `parse_domain_pattern()`; `controller/sni_router_sync.py` `_record_left_out()`.
+  - Test: `tests/test_portable_regex.py::test_what_one_program_would_read_differently_is_refused`, `tests/test_controller_sni_router_sync.py::test_a_rule_haproxy_cannot_read_is_left_out_and_reported_once`.
 - **The HAProxy admin socket is a Unix socket on its own volume.**
   - Why: with host networking a TCP admin port would be reachable by every process on the box, and the runtime API can disable servers.
   - Where: `sni-router/haproxy.cfg.template` `stats socket`; `docker-compose.yml` `optigate_sni_router_run`.
   - Test: `tests/test_haproxy_conf_regressions.py::test_admin_socket_is_unix_not_tcp_and_restricted_to_root`.
-- **The stats-page login is a `userlist` in a second config file, and a bad one never stops routing.**
-  - Why: a `stats auth` line in a second file loses its frontend context, a second `frontend` of the same name is a fatal duplicate, and an empty file is fatal too ("unable to find userlist"). A login file HAProxy rejects is set aside so HAProxy starts with an unusable (fail-closed) stats login instead of taking down every bump device's HTTPS; changes apply by graceful reload (internal #132).
-  - Where: `sni-router/entrypoint.sh`; `dashboard/sni_router_config_sync.py`.
-  - Test: `tests/test_haproxy_conf_regressions.py::test_stats_frontend_authenticates_via_a_userlist_not_a_bare_stats_auth_line`, `tests/test_haproxy_conf_regressions.py::test_stats_auth_bootstrap_declares_a_userlist_not_a_truly_empty_file`, `tests/test_haproxy_conf_regressions.py::test_entrypoint_never_lets_a_bad_stats_login_stop_haproxy_starting`.
+- **sni-router's stats page has its own password, made at every start.**
+  - Why: it used the admin password, so the page was a place to guess it without a limit and over plain HTTP, and the dashboard wrote a file that root's HAProxy loaded. A new password at every start needs no hand-off and nothing stored; whoever may read it can run `docker compose exec`.
+  - Where: `sni-router/entrypoint.sh`.
+  - Test: `tests/test_haproxy_conf_regressions.py::test_the_stats_page_has_its_own_password_made_at_every_start_gh823`, `tests/test_haproxy_conf_regressions.py::test_haproxy_loads_nothing_another_container_can_write_gh463`.
 - **sni-router uses Debian's `haproxy` package, not a Docker Hub image.**
   - Why: `usesrc clientip` needs HAProxy built with Linux TPROXY support, confirmed on the Debian package; the official images were never shown to work.
   - Where: `sni-router/Dockerfile`.
@@ -388,7 +429,7 @@ The complete cross-cutting catalogue of decisions that look wrong, arbitrary or 
 
 - **Interception is a separate compose profile with no defaults for the interface or the gateway.**
   - Why: ARP-spoofing a real LAN must be a human decision. `arp-worker` exits with an empty `-iface`; the controller refuses `--db-path` without `--gateway-ip`/`--gateway-mac`; `setup.sh` writes the variables but never starts the profile. Without the profile nothing reaches the filtering tiers and every controller-driven sync stops.
-  - Where: `docker-compose.yml` `profiles: ["interception"]`; `phase3/arp-worker/cmd/pp-arp-worker/main.go`; `controller/main.py` `main()`.
+  - Where: `docker-compose.yml` `profiles: ["interception"]`; `phase3/arp-worker/cmd/pp-arp-worker/main.go`; `controller/controller_arguments.py` `ControllerArguments.parse()`.
   - Test: `tests/test_setup_script.py::test_every_variable_without_a_default_is_written_by_setup`.
 - **The controller always runs with `--full-duplex`.**
   - Why: without it the worker poisons only the device's view of the gateway; the gateway answers devices directly, the box never sees replies, conntrack stays at SYN_SENT and forwarded connections fail intermittently.
@@ -396,10 +437,10 @@ The complete cross-cutting catalogue of decisions that look wrong, arbitrary or 
   - Test: none for the compose flag (`tests/test_controller_desired_state.py::test_full_duplex_flag_passed_through` covers the plumbing).
 - **The ARP worker fails open when its lease lapses.**
   - Why: if the controller stops heartbeating (5 missed 2 s cycles by default), the worker sends corrective ARP, drops the generation and reports `lease_expired` with `entering_repair_only_mode`; the Health page shows repair-only (amber), not fail-open (red). A late heartbeat does not revive it; only a new `replace_targets` does.
-  - Where: `phase3/arp-worker/internal/worker/lease.go` `LeaseMonitor`; `phase3/arp-worker/cmd/pp-arp-worker/main.go` `onLeaseExpired()`; `controller/main.py` `run_cycle()`.
+  - Where: `phase3/arp-worker/internal/worker/lease.go` `LeaseMonitor`; `phase3/arp-worker/cmd/pp-arp-worker/main.go` `onLeaseExpired()`; `controller/worker_link.py` `ReconcileCycle`.
   - Test: Go `TestLeaseMonitor_LateHeartbeatDoesNotReviveExpiredLease` (`internal/worker/lease_test.go`); `tests/test_controller_run_cycle.py::test_lease_expired_fault_reports_repair_only_not_fail_open`.
 - **The worker re-verifies the gateway with a real ARP exchange on every generation and validates every target itself.**
-  - Why: a wrong gateway MAC (a controller bug, or a rogue spoofer feeding it) must never be poisoned on, so the neighbour cache is not trusted and a mismatch rejects the generation. Targets that are the gateway, the box itself, broadcast, multicast or off-subnet are refused (internal #95).
+  - Why: a wrong gateway MAC (a controller bug, or a rogue spoofer feeding it) must never be poisoned on, so the neighbour cache is not trusted and a mismatch rejects the generation. Targets that are the gateway, the box itself, broadcast, multicast or off-subnet are refused.
   - Where: `phase3/arp-worker/cmd/pp-arp-worker/main.go` `HandleReplaceTargets()`; `internal/worker/worker.go` `ResolveGateway()`; `internal/worker/safety.go` `ValidateTargets()`.
   - Test: Go `TestHandleReplaceTargets_RejectsTheGenerationOnGatewayMACMismatch` (`cmd/pp-arp-worker/main_test.go`), `TestValidateTargets_RejectsGatewaySelfBroadcastMulticastBypass` (`internal/worker/safety_test.go`).
 - **Every ARP frame the worker sends carries the box's own Ethernet source MAC.**
@@ -407,27 +448,31 @@ The complete cross-cutting catalogue of decisions that look wrong, arbitrary or 
   - Where: `phase3/arp-worker/internal/arpio/mdlayher_adapter.go` `Reply`; `internal/worker/worker.go` `RunResponder()`.
   - Test: none.
 - **Only the controller may reach the worker's socket.**
-  - Why: the worker accepts any peer with the configured UID (`SO_PEERCRED`, `-controller-uid`, 0 by default), so `optigate_run` is mounted only by `arp-worker` and `controller`, and sni-router's admin socket has its own volume so root HAProxy never sees it (internal #92).
+  - Why: the worker accepts any peer with the configured UID (`SO_PEERCRED`, `-controller-uid`, 0 by default), so `optigate_run` is mounted only by `arp-worker` and `controller`, and sni-router's admin socket has its own volume so root HAProxy never sees it.
   - Where: `docker-compose.yml` volumes; `phase3/arp-worker/internal/ipc/peercred_unix.go`.
   - Test: none.
 - **The controller sends no raw packets; it nudges the kernel with a UDP datagram.**
-  - Why: it runs with every capability dropped except `CHOWN` and `DAC_OVERRIDE` (internal #83). A datagram to a closed port (39999) makes the kernel ARP for the target, and discovery records the result. Active scan, network sweep, gateway keepalive, held-move checks and nftables-manager's unseen-sender nudges all use this.
+  - Why: it runs with every capability dropped except `CHOWN` and `DAC_OVERRIDE`. A datagram to a closed port (39999) makes the kernel ARP for the target, and discovery records the result. Active scan, new-device lookup, network sweep, gateway keepalive, held-move checks and nftables-manager's unseen-sender nudges all use this.
   - Where: `controller/active_scan.py` `nudge()`.
   - Test: `tests/test_controller_active_scan.py::test_nudge_sends_one_udp_datagram_to_the_target_ip`.
+- **A device arp-worker has no target for is looked up as soon as it asks for the router.**
+  - Why: a new device sends its traffic straight to the router, so only its ARP question reaches the box; until the hourly sweep it was unfiltered, and a child could repeat that with a new private MAC. The request can be forged, so it is never answered or recorded: it only makes the controller nudge the address, within limits.
+  - Where: `phase3/arp-worker/internal/worker/strangers.go`; `controller/newcomers.py`.
+  - Test: `tests/test_controller_newcomers.py`; `strangers_test.go`.
 - **The controller keeps the kernel's own neighbour entry for the gateway resolved.**
   - Why: after a power-cut reboot the box had no entry for the router for over an hour and forwarding failed for every intercepted device; the worker's raw-socket verification never touches the kernel table.
   - Where: `controller/gateway_keepalive.py`.
   - Test: `tests/test_controller_gateway_keepalive.py::test_run_loop_nudges_immediately_on_start`.
 - **A healthy socket is not a healthy pipeline.**
   - Why: with the LAN interface down every ARP send fails while the IPC socket works; after `ARP_SEND_FAILURE_THRESHOLD` (3) consecutive send failures the controller reports `fail_open`. A failed heartbeat also triggers a reconnect, because with unchanged desired state `run_cycle()` never touches the socket.
-  - Where: `controller/main.py` `run()`, `run_cycle()`.
+  - Where: `controller/main.py` `ControlLoop`; `controller/worker_link.py` `WorkerLink`, `ReconcileCycle`.
   - Test: `tests/test_controller_run_cycle.py::test_sustained_arp_send_failures_report_fail_open_even_though_the_socket_is_fine`.
 - **Each subsystem owns its own health columns, and only one thread writes the controller's.**
   - Why: the controller, nftables-manager and sni-router share the singleton `interception_runtime` row, so each writes only its own column group; the heartbeat thread records problems for the main loop instead of writing `mode` itself, so two threads never race on it.
-  - Where: `controller/health.py`; `controller/main.py` `run()` (`heartbeat_repair_only`); `phase3/nftables-manager/internal/dbsource/sqlite.go`.
+  - Where: `controller/health.py`; `controller/worker_link.py` `WorkerLink.report_repair_only()`; `phase3/nftables-manager/internal/dbsource/sqlite.go`.
   - Test: `tests/test_controller_run_cycle.py::test_successful_cycle_reports_healthy`.
 - **The controller and nftables-manager share policy through the database, not IPC.**
-  - Why: the controller recomputes `desired_policy_json` every cycle; nftables-manager reads it on its own interval, applies per-set diffs in one atomic transaction, and rebuilds a wiped table every cycle (internal #48). On SIGTERM it deletes its table so the box returns to plain forwarding.
+  - Why: the controller recomputes `desired_policy_json` every cycle; nftables-manager reads it on its own interval, applies per-set diffs in one atomic transaction, and rebuilds a wiped table every cycle. On SIGTERM it deletes its table so the box returns to plain forwarding.
   - Where: `controller/policy_state.py`; `phase3/nftables-manager/cmd/pp-nftables-manager/main.go`; `internal/nft/knftables_adapter.go` `RepairBaseline()`, `Teardown()`.
   - Test: Go `TestRepairBaseline_RebuildsAWipedTableAndLeavesAnIntactOneAlone`, `TestTeardown_RemovesTheTableEnsureBaselineCreated` (`internal/nft/fault_test.go`); `tests/test_controller_run_cycle.py::test_unchanged_desired_state_still_writes_policy_and_health_but_skips_the_worker`.
 - **Set names and class precedence must match between Python and Go.**
@@ -435,23 +480,27 @@ The complete cross-cutting catalogue of decisions that look wrong, arbitrary or 
   - Where: `common/policy_class.py`; `controller/policy_state.py`; `phase3/nftables-manager/internal/policy/conflict.go` `ResolveConflicts()`.
   - Test: `tests/test_policy_class.py::test_to_set_name`; Go `TestResolveConflicts_QuarantineWinsOverAuthenticatedAndUnauthenticated`, `TestResolveConflicts_BumpDroppedWithoutAuthenticated` (`internal/policy/conflict_test.go`).
 - **Open connections are flushed when a device's filtering gets stricter.**
-  - Why: NAT rules see only a connection's first packet and `ct mark` lasts for the connection's life, so an open session (DoT to a public resolver, for one) kept bypassing the new rules (internal #93). nftables cannot delete a tracked connection, so the `conntrack` CLI does; becoming less restricted flushes nothing.
+  - Why: NAT rules see only a connection's first packet and `ct mark` lasts for the connection's life, so an open session (DoT to a public resolver, for one) kept bypassing the new rules. nftables cannot delete a tracked connection, so the `conntrack` CLI does; becoming less restricted flushes nothing.
   - Where: `phase3/nftables-manager/internal/nft/conntrack.go` `FlushConntrackForReclassifiedDevices()`.
   - Test: Go `TestFlushConntrackForReclassifiedDevices_OnlyFlushesUnauthenticatedAndQuarantineAdditions` (`internal/nft/conntrack_test.go`).
 - **Forwarded traffic is marked `ct mark 0x1` and accepted in Docker's `DOCKER-USER` chain.**
   - Why: Docker's FORWARD policy drops forwarded packets. The mark is set in `prerouting` and read at the forward hook in another table, which only a connection mark survives.
-  - Where: `knftables_adapter.go` `baselineRules()`, `ensureDockerUserException()`.
+  - Where: `knftables_adapter.go` `baselineRules()`, `dockerUserRule`; `phase3/gocommon/dockeruser` `Exception`, which tunnel-manager uses for its own rule too.
   - Test: Go `TestBaselineRules_MarkForwardableTraffic`, `TestEnsureDockerUserException_InsertsExactlyOneAcceptRule_AgainstFake` (`internal/nft/fault_test.go`).
 - **Bump devices' UDP 443 is dropped.**
   - Why: QUIC cannot be bumped, so it would carry HTTPS past Squid; dropping it forces the TCP fallback that sni-router sees. DNS-tier devices keep QUIC.
   - Where: `knftables_adapter.go` `baselineRules()`.
   - Test: Go `TestBaselineRules_DropsQUICForBumpDevices` (`internal/nft/fault_test.go`).
+- **Bump devices are refused HTTPS on 2053, 2083, 2087, 2096 and 8443.**
+  - Why: only port 443 is redirected, and Cloudflare answers every site's HTTPS on these by default, past every rule. Other ports stay open: games and calls use them, and few sites answer there.
+  - Where: `phase3/gocommon/ports` `AlternateHTTPS`; `knftables_adapter.go` `containRules`; tunnel-manager `plan.go` `forwardRules()`.
+  - Test: Go `TestContainRules_RefuseDecryptedDevicesHTTPSOnOtherPorts` (`internal/nft/fault_test.go`).
 - **Bump devices' traffic to the box's own address is not redirected to Squid.**
-  - Why: the block page and `optigate.home` live on the box's port 80; through Squid they showed the wrong identity, and DNS-rewritten hard-deny visits were killed by Squid's forgery check with no Report row. The address comes from `DASHBOARD_URL`.
-  - Where: `knftables_adapter.go` `baselineRules()` (self-IP `return` rules), `SelfIPFromDashboardURL()`.
+  - Why: the block page and `optigate.home` live on the box's port 80; through Squid they showed the wrong identity, and DNS-rewritten hard-deny visits were killed by Squid's forgery check with no Activity row. The address comes from `DASHBOARD_URL`.
+  - Where: `knftables_adapter.go` `baselineRules()` (self-IP `return` rules), `phase3/gocommon/boxaddr` `FromDashboardURL()`.
   - Test: Go `TestBaselineRules_SelfIPExceptionComesBeforeTheRedirectItGuards` (`internal/nft/fault_test.go`).
 - **New LAN senders that belong to no set are recorded and nudged.**
-  - Why: a device that changes address is still redirected to the box under its old one, its new address is in no set, and the kernel never resolves it; recording it in `unseen_v4` and nudging it lets the rtnetlink listener record the move within seconds (internal #131). The gateway is left out.
+  - Why: a device that changes address is still redirected to the box under its old one, its new address is in no set, and the kernel never resolves it; recording it in `unseen_v4` and nudging it lets the rtnetlink listener record the move within seconds. The gateway is left out.
   - Where: `phase3/nftables-manager/internal/nft/unseen.go`.
   - Test: Go `TestUnseenRule_OnlyRecordsLANSendersInNoPolicySet`, `TestUnseenRule_LeavesTheGatewayOut` (`internal/nft/unseen_test.go`).
 - **Masquerading intercepted traffic is opt-in.**
@@ -471,11 +520,11 @@ The complete cross-cutting catalogue of decisions that look wrong, arbitrary or 
   - Where: `controller/readiness.py` `wait_for_worker()`, `wait_for_adguard()`.
   - Test: `tests/test_controller_readiness.py::test_wait_for_worker_gives_up_and_raises_after_timeout`, `tests/test_controller_readiness.py::test_wait_for_adguard_gives_up_and_returns_false_after_timeout_without_raising`.
 - **Events record failures and recovery transitions only, from in-memory state.**
-  - Why: logging successes would bury real failures. The "currently failing" flag lives in a closure, so a restart resets it and a fresh process's first success is not a recovery. The rtnetlink listener and the heartbeat have no recovery rows (no discrete cycle; Health already shows the worker's state). An identical error is stored once per 10 minutes and the table is capped at 5,000 rows, because failed-login rows are attacker-controlled (internal #97).
-  - Where: `common/system_events.py` `failure_recovery_callbacks()`, `log_event()`; `controller/main.py` `_events()`.
+  - Why: logging successes would bury real failures. The "currently failing" flag lives in a closure, so a restart resets it and a fresh process's first success is not a recovery. The rtnetlink listener and the heartbeat have no recovery rows (no discrete cycle; Health already shows the worker's state). An identical error is stored once per 10 minutes and the table is capped at 5,000 rows, because failed-login rows are attacker-controlled.
+  - Where: `common/system_events.py` `failure_recovery_callbacks()`, `log_event()`; `controller/background_tasks.py` `LoopEvents`.
   - Test: `tests/test_system_events.py::test_failure_recovery_callbacks_logs_recovery_only_after_a_failure`, `tests/test_system_events.py::test_an_identical_repeated_error_is_logged_once_per_window`, `tests/test_system_events.py::test_log_event_prunes_back_down_to_the_cap`.
 - **The Health page treats a silent subsystem as down.**
-  - Why: a crashed process cannot write its own failure. Every report stamps `last_reported_at`, and a subsystem not heard from in 30 s (90 s for sni-router) is shown stale and counted as down (internal #119).
+  - Why: a crashed process cannot write its own failure. Every report stamps `last_reported_at`, and a subsystem not heard from in 30 s (90 s for sni-router) is shown stale and counted as down.
   - Where: `dashboard/services/health.py` `is_stale()`, `HEALTH_STALE_AFTER_SECONDS`, `SNI_ROUTER_STALE_AFTER_SECONDS`.
   - Test: `tests/test_api_health.py::test_a_stale_report_is_flagged_and_counts_as_down`, `tests/test_api_health.py::test_sni_router_goes_stale_after_90_seconds_not_30`.
 - **The Health page shows `docker compose` commands instead of start/stop buttons.**
@@ -491,7 +540,7 @@ The complete cross-cutting catalogue of decisions that look wrong, arbitrary or 
   - Test: none.
 - **`DASHBOARD_URL` is one setting with many consumers and should name the box by a literal IPv4 address.**
   - Why: it feeds Squid's `deny_info`, starts the block-page server, is the `$dnsrewrite` target for denied names and the `optigate.home` answer, gives nftables-manager the self-address exception, and adds a Watch-page origin. AdGuard's rewrites need an address, so a hostname quietly disables those features.
-  - Where: `docker-compose.yml`; `common/optigate_rewrite.py` `parse_block_page_ip()`; `knftables_adapter.go` `SelfIPFromDashboardURL()`; `common/household_origins.py` `HouseholdOrigins` (the admin dashboard's port).
+  - Where: `docker-compose.yml`; `common/optigate_rewrite.py` `parse_block_page_ip()`; `phase3/gocommon/boxaddr` `FromDashboardURL()`; `common/household_origins.py` `HouseholdOrigins` (the admin dashboard's port).
   - Test: `tests/test_controller_block_page_ip.py::test_none_for_a_real_hostname`, `tests/test_authz_youtube.py::test_dashboard_url_host_is_also_a_watch_origin`.
 - **Conntrack runs in liberal mode without checksum validation.**
   - Why: the box receives and re-sends every intercepted packet on one interface; strict window tracking and checksum offload marked legitimate packets `invalid`, which carry no `ct mark` and were dropped by Docker's FORWARD policy (stalled downloads). `nf_conntrack` is loaded early so the sysctls exist when they are applied.
@@ -521,7 +570,7 @@ The complete cross-cutting catalogue of decisions that look wrong, arbitrary or 
   - Where: `proxy/Dockerfile`, `dashboard/Dockerfile`, `controller/Dockerfile`; `tests/conftest.py` builds the same flat `sys.path`.
   - Test: none.
 - **A module both the dashboard and the controller import lives in `common/`, never in both directories, and controller-only imports inside it stay lazy.**
-  - Why: both images copy `common/*.py` and their own `*.py` into one `/app`, so a same-named file silently overwrites the other. `common/category_fetch.py` imports `periodic` inside `run_loop()` because `controller/periodic.py` is not in the dashboard image.
+  - Why: both images copy `common/*.py` and their own `*.py` into one `/app`, so a same-named file silently overwrites the other.
   - Where: `controller/Dockerfile`; `common/category_fetch.py` `run_loop()`.
   - Test: none.
 - **There is no migration framework; `_migrate()` adds missing columns idempotently under `BEGIN IMMEDIATE`.**
@@ -529,27 +578,27 @@ The complete cross-cutting catalogue of decisions that look wrong, arbitrary or 
   - Where: `common/db.py` `_migrate()`, `_migrate_locked()`.
   - Test: `tests/test_db_migration_concurrency.py::test_two_connections_racing_the_same_missing_column_never_crash`.
 - **Connections are autocommit; multi-statement writes use `db.transaction()`.**
-  - Why: with `isolation_level=None` each statement commits on its own, and a delete-then-reinsert save that failed half way stayed half applied (internal #75).
+  - Why: with `isolation_level=None` each statement commits on its own, and a delete-then-reinsert save that failed half way stayed half applied.
   - Where: `common/db.py` `get_conn()`, `transaction()`.
   - Test: `tests/test_api_schedules.py::test_update_saves_everything_at_once`, `tests/test_api_schedules.py::test_update_refusals_change_nothing`.
 - **The access log dedupes for 5 minutes on (username, domain, allowed, series_id, path without its query).**
-  - Why: one page load would otherwise write dozens of rows. Including the path means the path-less SNI-layer row never hides the later, richer HTTP-layer row; `series_id` compares with the null-safe `IS`; `device_id` and `ip_address` are stored but are not part of the key. Back-filled rows dedupe around their own timestamp (internal #123).
+  - Why: one page load would otherwise write dozens of rows. Including the path means the path-less SNI-layer row never hides the later, richer HTTP-layer row; `series_id` compares with the null-safe `IS`; `device_id` and `ip_address` are stored but are not part of the key. Back-filled rows dedupe around their own timestamp. A Watch-page search differs only in its query, so it asks for the query to count (`match_query`).
   - Where: `common/logging_util.py` `write_access()`.
-  - Test: `tests/test_logging_dedupe.py::test_path_bearing_call_is_not_suppressed_by_a_prior_path_less_entry`, `tests/test_logging_dedupe.py::test_path_differing_only_by_query_string_is_deduped`.
+  - Test: `tests/test_logging_dedupe.py::test_path_bearing_call_is_not_suppressed_by_a_prior_path_less_entry`, `tests/test_logging_dedupe.py::test_path_differing_only_by_query_string_is_deduped`, `tests/test_logging_dedupe.py::test_a_caller_may_count_the_query_gh823`.
 - **Every table and every setting key is either backed up or explicitly excluded.**
   - Why: a backup is a configuration export, not a database copy, and a new table or setting silently missing from it was a real gap. A restore is a full replace that re-runs the pattern migrations and the binding relink; the backup zip carries the CA key so devices need not trust a new CA.
   - Where: `common/backup.py` `SETTINGS_ALLOWLIST`, `EXCLUDED_SETTINGS`.
   - Test: `tests/test_backup.py::test_every_table_is_backed_up_or_deliberately_excluded`, `tests/test_backup.py::test_every_setting_is_backed_up_or_deliberately_excluded`.
 - **Seeding runs on every proxy start and never brings back what an admin deleted.**
-  - Why: `INSERT OR IGNORE` alone re-added deleted starter domains, Crunchyroll path rules and starter categories (internal #63). Seeded lists are recorded in settings and deleted category names are remembered; Crunchyroll's infrastructure domains are `protected` and cannot be deleted from the dashboard.
+  - Why: `INSERT OR IGNORE` alone re-added deleted starter domains, Crunchyroll path rules and starter categories. Seeded lists are recorded in settings and deleted category names are remembered; Crunchyroll's infrastructure domains are `protected` and cannot be deleted from the dashboard.
   - Where: `defaults/seed_defaults.py` `seed()`, `_seed_new_items()`; `common/db.py` `get_deleted_category_names()`.
   - Test: `tests/test_seed_idempotent.py::test_seed_does_not_resurrect_a_deleted_ai_domain_or_crunchyroll_path`, `tests/test_seed_idempotent.py::test_seed_does_not_resurrect_an_explicitly_deleted_default_category`, `tests/test_api_domains.py::test_builtin_and_protected_domains_cannot_be_deleted`.
 - **`proxy` and `dashboard` run as the same uid (13, Debian's `proxy`), and the CA key is owner-only.**
-  - Why: both write the SQLite file and its WAL sidecars, and a root-owned file gives "attempt to write a readonly database"; the proxy entrypoint chowns `/config` on every start and the dashboard waits for it through `depends_on`. The key is created and repaired as mode 600 (internal #66).
+  - Why: both write the SQLite file and its WAL sidecars, and a root-owned file gives "attempt to write a readonly database"; the proxy entrypoint chowns `/config` on every start and the dashboard waits for it through `depends_on`. The key is created and repaired as mode 600.
   - Where: `proxy/entrypoint.sh`; `dashboard/Dockerfile` `USER proxy`.
   - Test: `tests/test_api_settings.py::test_ca_upload`.
 - **A container that opens the database as root keeps `CAP_CHOWN`.**
-  - Why: SQLite deletes `-wal`/`-shm` when the last connection closes and the next opener recreates them. A root opener hands the new files to the database's owner with `fchown()` and ignores a failure, so without `CAP_CHOWN` they stay `root:root` mode 644 and every uid-13 process (dashboard, Squid's helpers) gets "attempt to write a readonly database" until something chowns them. The controller lost the capability with internal #83 and this happened whenever `proxy`, `dashboard` and `controller` were recreated together (smoke-test VM, 2026-10-09): the proxy entrypoint's seeding closes the last connection, the controller opens next, and the dashboard exited four times before the files were proxy-owned again. With the capability: no restarts in four rounds. `nftables-manager` keeps Docker's default set, which includes it. The proxy entrypoint's chown is a repair at proxy start, not the guarantee.
+  - Why: SQLite deletes `-wal`/`-shm` when the last connection closes and the next opener recreates them. A root opener hands the new files to the database's owner with `fchown()` and ignores a failure, so without `CAP_CHOWN` they stay `root:root` mode 644 and every uid-13 process (dashboard, Squid's helpers) gets "attempt to write a readonly database" until something chowns them. The controller lost the capability with internal #83 and this happened whenever `proxy`, `dashboard` and `controller` were recreated together: the proxy entrypoint's seeding closes the last connection, the controller opens next, and the dashboard exited four times before the files were proxy-owned again. With the capability: no restarts in four rounds. `nftables-manager` keeps Docker's default set, which includes it. The proxy entrypoint's chown is a repair at proxy start, not the guarantee.
   - Where: `docker-compose.yml` `controller` `cap_add: CHOWN`.
   - Test: `tests/test_db_sidecar_ownership.py::test_every_container_that_opens_the_database_runs_as_its_owner_or_as_root_with_chown`.
 
@@ -560,7 +609,7 @@ The complete cross-cutting catalogue of decisions that look wrong, arbitrary or 
   - Where: `dashboard/Dockerfile`.
   - Test: `tests/test_dashboard_dockerfile.py::test_every_local_dashboard_module_that_is_imported_is_copied_into_the_image`.
 - **Admins sign in with a server-side session only; every write also passes an Origin/Referer check, and API writes need a CSRF header and JSON-only bodies.**
-  - Why: the `og_session` cookie is HttpOnly and SameSite=Strict; writes need `X-CSRF-Token` and `application/json` (multipart for uploads), which a cross-site form cannot send, and no CORS preflight is answered. The Origin check is the outer layer for every route, including the public `/blocked/request-approval`. The classic interface's HTTP Basic auth (which browsers attach to cross-site form posts) was removed with it in SPA step 20c, so there is one sign-in path, one limiter wiring and a real sign-out.
+  - Why: the `og_session` cookie is HttpOnly and SameSite=Strict; writes need `X-CSRF-Token` and `application/json` (multipart for uploads), which a cross-site form cannot send, and no CORS preflight is answered. The Origin check is the outer layer for every route, including the public `/blocked/request-approval`. The classic interface's HTTP Basic auth (which browsers attach to cross-site form posts) was removed with it, so there is one sign-in path, one limiter wiring and a real sign-out.
   - Where: `dashboard/dashboard.py` `_reject_cross_origin_writes()`; `dashboard/webapi/guards.py`; `dashboard/webapi/auth.py`.
   - Test: `tests/test_api_foundation.py::test_cross_origin_write_is_blocked_by_the_existing_origin_check`, `tests/test_api_foundation.py::test_write_without_json_content_type_is_refused_before_auth_is_even_checked`, `tests/test_api_auth.py::test_a_write_without_the_csrf_header_is_refused`, `tests/test_api_auth.py::test_basic_auth_opens_nothing_even_with_the_right_password`.
 - **Sessions store only a hash of their token and end when the admin password changes.**
@@ -568,11 +617,11 @@ The complete cross-cutting catalogue of decisions that look wrong, arbitrary or 
   - Where: `dashboard/admin_sessions.py`.
   - Test: `tests/test_api_auth.py::test_only_a_hash_of_the_session_token_is_stored`, `tests/test_api_settings.py::test_new_password_keeps_this_session_and_ends_the_others`.
 - **Login rate limiting is in memory and per process.**
-  - Why: a LAN-only appliance accepts losing lockout state on restart. The admin sign-in has one limiter (5 attempts per 60 s per IP); the captive portal has its own per-IP and per-account limiters, so one surface never spends another's budget. Only sign-in attempts count, never a signed-out read.
-  - Where: `common/rate_limit.py`; `dashboard/dashboard.py` `_ADMIN_LOGIN_LIMITER`; `dashboard/captive_portal_server.py`.
+  - Why: a LAN-only appliance accepts losing lockout state on restart. The admin sign-in has two budgets (5 attempts per 60 s per IP, and 10 per 15 minutes for the account from any address, counting only guesses that named it), shared with every admin-password re-check; the captive portal has its own per-IP and per-account limiters, so one surface never spends another's budget. Only sign-in attempts count, never a signed-out read. A limiter holds only keys with a recent failure. An attempt is counted before its password check and given back when the password was right, so guesses sent together can't all pass.
+  - Where: `common/rate_limit.py`; `dashboard/webapi/sign_in_limits.py` (`dashboard/dashboard.py` `_ADMIN_SIGN_IN_LIMITS`); `dashboard/captive_portal_server.py`.
   - Test: `tests/test_api_auth.py::test_signed_out_requests_never_count_against_the_limit_or_log_an_event`, `tests/test_captive_portal_server.py::test_an_account_is_rate_limited_across_source_ips`.
 - **Business logic lives in `dashboard/services/`, which keeps the classic wording.**
-  - Why: two admin UIs had to behave identically while both ran (SPA steps 09 to 20); the API is still a thin layer over it. A service function takes a connection, never imports Flask, owns its transaction, and returns a `Notice` or raises `ServiceError` whose `text` is plain English (the classic flash wording) and whose `code` the SPA translates. Every code needs English text in `spa/src/i18n/locales/en/server.json`; access-log reasons need `report.json`.
+  - Why: two admin UIs had to behave identically while both ran; the API is still a thin layer over it. A service function takes a connection, never imports Flask, owns its transaction, and returns a `Notice` or raises `ServiceError` whose `text` is plain English (the classic flash wording) and whose `code` the SPA translates. Every code needs English text in `spa/src/i18n/locales/en/server.json`; access-log reasons need `report.json`.
   - Where: `dashboard/services/__init__.py`; `dashboard/services/result.py`.
   - Test: `tests/test_i18n_server_codes.py::test_every_server_message_code_has_an_english_translation`, `tests/test_i18n_server_codes.py::test_every_report_reason_has_an_english_label`.
 - **The API and Watch blueprints are built fresh for every app.**
@@ -592,7 +641,7 @@ The complete cross-cutting catalogue of decisions that look wrong, arbitrary or 
   - Where: `dashboard/dashboard_tls.py`; `docker-compose.yml`; `dashboard-tls/haproxy.cfg`.
   - Test: `tests/test_dashboard_tls_front.py::test_compose_keeps_the_ca_key_out_of_dashboard_tls`, `tests/test_dashboard_tls_front.py::test_internal_hops_use_private_unix_sockets_with_the_client_address`.
 - **`/blocked` and its Request approval button are unauthenticated and touch only the requester's own denial.**
-  - Why: the person who was blocked is the one clicking. The page attaches to the newest denied row from the same source IP in the last 30 s (household-wide it picked other devices' back-filled rows, internal #71), and the button only sets a timestamp.
+  - Why: the person who was blocked is the one clicking. The page attaches to the newest denied row from the same source IP in the last 30 s (household-wide it picked other devices' back-filled rows), and the button only sets a timestamp, within the Kids Dashboard's limits on asking (`AskLimits`). Only two page loads wait for the row at once, so the page can't take the admin app's threads.
   - Where: `dashboard/dashboard.py` `blocked()`, `request_approval()`.
   - Test: `tests/test_public_routes.py::test_blocked_page_only_attaches_the_requesting_devices_own_denial`.
 - **The DNS-tier block page answers plain HTTP only.**
@@ -600,7 +649,7 @@ The complete cross-cutting catalogue of decisions that look wrong, arbitrary or 
   - Where: `dashboard/block_page_server.py`.
   - Test: `tests/test_kids_front.py::test_port_443_refuses_every_name_but_the_certificates_own` (port 443 answers OptiGate's own name only, through `kids-tls`).
 - **Approve refuses what no grant can fix, and keeps the kid's request pending.**
-  - Why: reasons in `UNAPPROVABLE_REASONS` (blocked shapes, failed lookups, YouTube reasons, `outside_lan`) are refused before the request flag is cleared (internal #115). A `path_not_allowed` row opens a path review prefilled with the plain path, because a pre-converted pattern was escaped twice (internal #70).
+  - Why: reasons in `UNAPPROVABLE_REASONS` (blocked shapes, failed lookups, YouTube reasons, `outside_lan`) are refused before the request flag is cleared. A `path_not_allowed` row opens a path review prefilled with the plain path, because a pre-converted pattern was escaped twice.
   - Where: `dashboard/services/report.py` `approve()`.
   - Test: `tests/test_api_report.py::test_unapprovable_keeps_the_request_pending`, `tests/test_api_report.py::test_path_not_allowed_goes_to_review_with_the_query_stripped`.
 - **Work that must happen without the interception profile runs inside the dashboard.**
@@ -609,26 +658,26 @@ The complete cross-cutting catalogue of decisions that look wrong, arbitrary or 
   - Test: none.
 - **The dashboard cannot call the controller; requests travel as settings rows, and notices say when a change waits for a loop.**
   - Why: there is no IPC between them. "Run now" buttons write a timestamp the controller consumes, AdGuard-side changes wait for the next sync, and the notice warns when the interception profile is not running.
-  - Where: `dashboard/services/settings.py` `run_network_sweep()`; `dashboard/services/youtube.py` `request_sync()`; `dashboard/services/adguard_apply.py` `apply_note()`.
+  - Where: `dashboard/services/settings_cards.py` `NetworkCard.run_sweep()`; `dashboard/services/youtube.py` `request_sync()`; `dashboard/services/dns_apply.py` `apply_note()`.
   - Test: `tests/test_controller_yt_sync.py::test_run_now_is_consumed_once`.
 - **HTML is never cached, and every response forbids framing.**
-  - Why: an admin tool showing live allow/block state must never show a stale page; `frame-ancestors 'none'` blocks clickjacking (internal #74). Routes with their own stricter CSP (SPA, Watch page) keep it.
+  - Why: an admin tool showing live allow/block state must never show a stale page; `frame-ancestors 'none'` blocks clickjacking. Routes with their own stricter CSP (SPA, Watch page) keep it.
   - Where: `dashboard/dashboard.py` `_no_store_html()`.
   - Test: `tests/test_api_foundation.py::test_pages_of_the_new_interface_are_never_cached_but_static_files_can_be`, `tests/test_api_foundation.py::test_every_kind_of_response_forbids_framing`, `tests/test_public_routes.py::test_blocked_page_is_sent_no_store_and_can_never_be_framed`.
 - **Secrets are write-only through the API.**
-  - Why: the admin password hash, AdGuard password, session secret, CA key and YouTube API key are never returned to a browser; only a full backup carries the CA key, AdGuard password and YouTube API key, and only inside its passphrase-encrypted `secrets.enc` (internal #176, [backup encryption](../security/backup-encryption.md)).
-  - Where: `dashboard/services/settings.py`; `dashboard/services/youtube.py`.
+  - Why: the admin password hash, session secret, CA key, YouTube API key and the other stored secrets are never returned to a browser; only a full backup carries the CA key and the stored secrets, and only inside its passphrase-encrypted `secrets.enc` ([backup encryption](../security/backup-encryption.md)).
+  - Where: `dashboard/services/settings_*.py`; `dashboard/services/youtube.py`.
   - Test: `tests/test_api_no_secrets.py::test_no_parameterless_get_endpoint_returns_a_secret`, `tests/test_api_youtube.py::test_view_never_contains_the_key_and_reports_defaults`.
 - **CSV exports neutralize formulas.**
-  - Why: a label or domain starting with `=`, `+`, `-` or `@` would run as a formula when the file is opened in a spreadsheet (internal #114).
+  - Why: a label or domain starting with `=`, `+`, `-` or `@` would run as a formula when the file is opened in a spreadsheet.
   - Where: `dashboard/services/csvexport.py`.
   - Test: `tests/test_api_users.py::test_csv_export_guards_formulas`, `tests/test_api_devices.py::test_csv_uses_binding_last_seen_and_is_formula_safe`.
 - **Back links, old-classic-address redirects and post-login destinations are built from fixed tables, never taken from the request.**
-  - Why: a `from=` or `next` parameter must not become an open redirect (internal #133).
+  - Why: a `from=` or `next` parameter must not become an open redirect.
   - Where: `dashboard/services/backlinks.py`; `dashboard/services/ui_links.py`; `spa/src/auth/safeNext.ts`.
   - Test: `tests/test_ui_links.py::test_only_known_query_keys_are_carried_and_flash_keys_never_are`; `spa/src/auth/safeNext.test.ts`.
 - **The classic interface is gone; its page addresses redirect for good.**
-  - Why: the SPA replaced every classic page (internal #135); the owner retired the classic interface after a soak with the SPA as the default (SPA step 20: 20a 2026-10-02, 20b 2026-10-08, 20c 2026-10-15). Bookmarks, history and an installed app's start address still use the old addresses, so each answers a 302 (not 301, which a browser keeps forever) to the same page in the admin app, built from a fixed table so it can't be an open redirect. There is no classic fallback for a missing SPA build any more; `/app/` says the build is missing.
+  - Why: the SPA replaced every classic page; the classic interface was then removed, before 2.0. Bookmarks, history and an installed app's start address still use the old addresses, so each answers a 302 (not 301, which a browser keeps forever) to the same page in the admin app, built from a fixed table so it can't be an open redirect. There is no classic fallback for a missing SPA build any more; `/app/` says the build is missing.
   - Where: `dashboard/dashboard.py` `classic_page_moved()`; `dashboard/services/ui_links.py`.
   - Test: `tests/test_classic_redirects.py`, `tests/test_ui_links.py`.
 
@@ -666,8 +715,8 @@ The complete cross-cutting catalogue of decisions that look wrong, arbitrary or 
 ## YouTube
 
 - **The integration is off by default and changes nothing while off.**
-  - Why: owner decision. With `yt_enabled` unset there is no DNS rule, no embed `domains` row, no proxy check and no API call; approvals and per-person choices are kept, so switching it back on restores them.
-  - Where: `common/integration_registry.py` `enabled()`; `common/yt_policy.py` `effective_stage()`, `sync_embed_domain()`; `controller/adguard_sync.py` `build_youtube_stage_rules()`; `controller/yt_sync.py`.
+  - Why: with `yt_enabled` unset there is no DNS rule, no embed `domains` row, no proxy check and no API call; approvals and per-person choices are kept, so switching it back on restores them.
+  - Where: `common/integration_registry.py` `enabled()`; `common/yt_policy.py` `effective_stage()`, `sync_embed_domain()`; `controller/dns_rules.py` `EmbeddedPlayerRules`; `controller/yt_sync.py`.
   - Test: `tests/test_yt_policy.py::test_the_embed_domain_exists_only_while_the_integration_is_on_and_used`, `tests/test_controller_yt_dns_rules.py::test_nothing_while_the_household_switch_is_off_even_for_a_switched_on_person`, `tests/test_authz_youtube.py::test_embeds_are_left_alone_while_the_household_switch_is_off`, `tests/test_api_youtube.py::test_turning_the_integration_off_undoes_everything_but_keeps_choices_and_approvals`.
 - **Only `www.youtube-nocookie.com` is ever decrypted.**
   - Why: the YouTube and YouTube Kids apps pin certificates (and Android apps ignore user CAs), so decrypting any host they use breaks them; the embedded player's host is not one of theirs. The Watch page loads OptiGate's copy of the IFrame API from `/watch/yt/`, so a switched-on device never needs `www.youtube.com`.
@@ -678,21 +727,21 @@ The complete cross-cutting catalogue of decisions that look wrong, arbitrary or 
   - Where: `proxy/authz_helper.py` `decide()` (`yt_policy.EMBED_HOST`); `common/yt_policy.py` `ensure_embed_domain()`.
   - Test: `tests/test_yt_policy.py::test_ensure_embed_domain_creates_then_repairs_the_row`.
 - **The embed domain is excluded from the bump-domain DNS deny.**
-  - Why: every device must keep resolving it or embedded videos on ordinary websites break; `build_youtube_stage_rules()` decides its DNS per person.
-  - Where: `controller/adguard_sync.py` `_build_domain_deny_rules()`.
+  - Why: every device must keep resolving it or embedded videos on ordinary websites break; `dns_rules.EmbeddedPlayerRules` (`build_embedded_player_rules()`) decides its DNS per person.
+  - Where: `controller/dns_rules.py` `DomainDenyRules`.
   - Test: `tests/test_controller_yt_dns_rules.py::test_the_embed_domain_never_gets_a_bump_hard_deny_but_other_bump_domains_still_do`.
-- **For a switched-on person DNS denies exactly three YouTube host names: never a wildcard, never a YouTube Kids host.**
-  - Why: the YouTube Kids app uses `s.youtube.com`, so a `youtube.com` suffix rule would break it, and the integration may only affect YouTube itself. The embed host is added when the device is not bump-eligible (no check possible) or YouTube is blocked for the person right now.
-  - Where: `common/yt_policy.py` `SITE_HOSTS`, `dns_deny_hosts()`; `controller/adguard_sync.py` `_exact_hosts_rule()`.
+- **For a switched-on person DNS denies exactly six YouTube host names: never a wildcard, never a YouTube Kids host.**
+  - Why: the YouTube Kids app uses `s.youtube.com`, so a `youtube.com` suffix rule would break it, and the integration may only affect YouTube itself. YouTube Music (`music.youtube.com`) and the embedded player's other addresses (`youtube.googleapis.com`, and `www.youtubeeducation.com` for schools) are named because all three play any video without the proxy's check. The embed host is added when the device is not bump-eligible (no check possible) or YouTube is blocked for the person right now.
+  - Where: the YouTube entry's `Embed.site_hosts` and `Embed.dns_deny_hosts()` (`common/integration_registry.py`); `controller/dns_rules.py` `EmbeddedPlayerRules`.
   - Test: `tests/test_controller_yt_dns_rules.py::test_a_switched_on_persons_device_is_denied_exactly_youtubes_hosts`.
 - **Categories, schedules and domain rules still decide whether YouTube is available.**
   - Why: the integration decides how YouTube is watched; existing rules decide whether. "No YouTube during School" denies the embed host at DNS and the Watch page refuses to play. The proxy never calls `yt_block`, because DNS enforces it.
-  - Where: `common/yt_block.py` `youtube_blocked_now()`, `block_reason()`.
+  - Where: `common/yt_block.py` `block_reason()`; for DNS, `controller/dns_rules.py` `EmbeddedPlayerRules` (`SitePolicy.first_block()`).
   - Test: `tests/test_controller_yt_dns_rules.py::test_a_schedule_blocks_the_player_only_while_it_is_active`, `tests/test_watch_api.py::test_blocked_while_a_category_blocks_youtube_for_the_kid`.
 - **The integration applies per person; device stages and legacy stage values are ignored.**
-  - Why: shared devices are out of scope (internal #150), so `devices.youtube_stage` is not read and a device with no person is never affected; a stored `off`, `kids` or `app` from the removed stages means "not switched on", since no CHECK can enforce the value on a migrated database.
+  - Why: shared devices are out of scope, so a device has no stage of its own (`devices.youtube_stage` was dropped) and a device with no person is never affected; a stored `off`, `kids` or `app` from the removed stages means "not switched on", since no CHECK can enforce the value on a migrated database.
   - Where: `common/yt_policy.py` `effective_stage()`, `normalize_stage()`.
-  - Test: `tests/test_authz_youtube.py::test_a_devices_own_stage_is_not_read`, `tests/test_controller_yt_dns_rules.py::test_a_legacy_stage_value_is_treated_as_not_switched_on`.
+  - Test: `tests/test_yt_policy.py::test_only_the_persons_switch_counts_never_a_legacy_stage`, `tests/test_controller_yt_dns_rules.py::test_a_legacy_stage_value_is_treated_as_not_switched_on`.
 - **The embed page request is the gate; stats requests are detection.**
   - Why: `/embed/<id>` must carry a Referer from a Watch-page origin and pass `decide_video()`; playlist parameters and unknown shapes are denied because they could load other videos. Blocking stats would not stop playback, so they are allowed and an unapproved id is logged `yt_unapproved_play` from the cache only, never spending quota.
   - Where: `proxy/authz_helper.py` `_decide_youtube()`; `common/yt_urls.py` `classify()`.
@@ -703,7 +752,7 @@ The complete cross-cutting catalogue of decisions that look wrong, arbitrary or 
   - Test: `tests/test_watch_api.py::test_watch_page_has_its_own_csp_and_referrer_policy`.
 - **The player host is exempt from SafeSearch for devices that may play.**
   - Why: AdGuard's SafeSearch answers the embed host with YouTube's Restricted Mode address, which refuses many parent-approved videos. The exemption is `dnstype=A|AAAA` so the HTTPS-record strip stays in force, and every embed is still checked by the proxy.
-  - Where: `controller/adguard_sync.py` `_embed_safesearch_exempt_rule()`.
+  - Where: `controller/dns_rules.py` `EmbeddedPlayerRules` (only for an integration whose `Embed.safe_search_exempt` is set).
   - Test: `tests/test_controller_yt_dns_rules.py::test_a_device_the_watch_page_plays_on_is_exempt_from_safe_search_for_the_player_host`.
 - **The household block list beats every approval, and unknown video kinds fail closed.**
   - Why: a blocked channel or video is denied even when approved; a Short needs both the person's and the channel's Shorts option; a video not yet known to be a Short or a regular video is allowed only where both kinds are.
@@ -719,7 +768,7 @@ The complete cross-cutting catalogue of decisions that look wrong, arbitrary or 
   - Test: none.
 - **The Watch API trusts the source IP, never the request body.**
   - Why: it is unauthenticated like `/blocked`. The viewer is the device behind the address, every answer is limited to that person's approvals, titles shown to parents come from OptiGate's own tables, and only switched-on, bump-eligible, not-currently-blocked viewers get content.
-  - Where: `dashboard/services/youtube_watch.py` `resolve_viewer()`, `require_curated()`; `dashboard/watch_page.py`.
+  - Where: `dashboard/services/watch_viewer.py` `resolve_viewer()`, `require_curated()` (shared by every integration's Watch section); `dashboard/services/youtube_watch.py`; `dashboard/watch_page.py`.
   - Test: `tests/test_watch_api.py::test_requests_use_stored_titles_never_the_body_and_dedupe`, `tests/test_watch_api.py::test_a_device_without_bump_gets_nothing`.
 - **The catalogue sync never prunes approved content and refreshes metadata within YouTube's 30-day limit.**
   - Why: YouTube's API policy limits how long fetched data may be kept (refreshed after 25 days); approved channels and videos must survive pruning; videos YouTube no longer returns are marked not embeddable.
@@ -733,7 +782,7 @@ The complete cross-cutting catalogue of decisions that look wrong, arbitrary or 
   - Where: `proxy/authz_helper.py` `_decide_crunchyroll()`; `common/cr_urls.py`; `common/series_resolve.py`; `common/cr_api.py`.
   - Test: `tests/test_helpers_protocol.py::test_authz_crunchyroll_watch_page_resolves_series_and_checks_approval`.
 - **Browsing is open; watching is gated.**
-  - Why: owner policy: a kid may browse any show page, episode list and "up next" feed and ask for approval; only watch pages and playback need an approved show.
+  - Why: a kid may browse any show page, episode list and "up next" feed and ask for approval; only watch pages and playback need an approved show.
   - Where: `proxy/authz_helper.py` `_decide_crunchyroll()` (`SERIES_PAGE`, `UP_NEXT`, `CMS_OBJECTS` allowed).
   - Test: `tests/test_helpers_protocol.py::test_authz_crunchyroll_series_page_always_allowed`, `tests/test_helpers_protocol.py::test_authz_crunchyroll_up_next_always_allowed`.
 - **Unrecognized guarded shapes fail closed.**
@@ -770,7 +819,7 @@ The complete cross-cutting catalogue of decisions that look wrong, arbitrary or 
 - **Files that run inside Linux containers keep LF line endings.**
   - Why: a CRLF `entrypoint.sh` fails with "bad interpreter".
   - Where: `.gitattributes`.
-  - Test: CI's `shell` job (`bash -n` on every shell script).
+  - Test: CI's `shell` job (`sh -n` or `bash -n`, by shebang, on every shell script).
 - **The Docker build context excludes `.env`, `docs/`, `tests/` and host build outputs.**
   - Why: secrets must never reach the build daemon, and images copy explicit paths only.
   - Where: `.dockerignore`.

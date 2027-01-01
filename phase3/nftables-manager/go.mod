@@ -3,7 +3,6 @@ module github.com/J1nx888/parental_proxy/phase3/nftables-manager
 go 1.25.0
 
 require (
-	github.com/coreos/go-systemd/v22 v22.7.0
 	github.com/florianl/go-nfqueue/v2 v2.1.0
 	golang.org/x/net v0.57.0
 	modernc.org/sqlite v1.57.0
@@ -11,6 +10,7 @@ require (
 )
 
 require (
+	github.com/coreos/go-systemd/v22 v22.7.0 // indirect
 	github.com/dustin/go-humanize v1.0.1 // indirect
 	github.com/google/go-cmp v0.7.0 // indirect
 	github.com/google/nftables v0.3.0 // indirect
@@ -26,3 +26,9 @@ require (
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.11.0 // indirect
 )
+
+// The Go code the services share (gocommon/README.md), built from this
+// checkout: each image is built with phase3/ as its context.
+require github.com/J1nx888/parental_proxy/phase3/gocommon v0.0.0-00010101000000-000000000000
+
+replace github.com/J1nx888/parental_proxy/phase3/gocommon => ../gocommon

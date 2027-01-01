@@ -4,13 +4,14 @@ the internal design notes)."""
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 
 import pytest
 
-import adguard_sync
 import authz_helper
 import crunchyroll_defaults
 import db
+import dns_rules
 import integration_registry as registry
 import integration_switch as switch
 import sni_helper
@@ -72,14 +73,24 @@ def _configuration(conn) -> dict:
     return domains
 
 
+def _json(rules) -> list[dict]:
+    return [rule.to_json() for rule in rules]
+
+
+def _player_rules(conn) -> list[dict]:
+    devices = dns_rules.EligibleDevices.load(conn)
+    return _json(dns_rules.EmbeddedPlayerRules(conn, devices, datetime.now(timezone.utc)).rules())
+
+
 def _what_the_rest_of_the_system_sees(conn) -> dict:
     """The domain tables, the DNS rules built from them, and sni-router's
     list: what "off" must leave identical to "never installed"."""
+    devices = dns_rules.EligibleDevices.load(conn)
     return {
         "configuration": _configuration(conn),
-        "bump_deny_rules": adguard_sync.build_rules(conn),
-        "splice_deny_rules": adguard_sync.build_splice_deny_rules(conn),
-        "ech_strip_rules": adguard_sync.build_ech_strip_rules(conn),
+        "bump_deny_rules": _json(dns_rules.DomainDenyRules(conn, devices, "bump").rules()),
+        "splice_deny_rules": _json(dns_rules.DomainDenyRules(conn, devices, "splice").rules()),
+        "ech_strip_rules": _json(dns_rules.EchStripRules(devices).rules()),
         "sni_router_patterns": sni_router_sync._fetch_bump_or_splice_patterns(conn),
         "stash": conn.execute("SELECT COUNT(*) AS c FROM integration_stash").fetchone()["c"],
     }
@@ -148,6 +159,82 @@ def test_off_is_identical_to_never_installed(conn, key):
     assert seen.pop("stash") == 1 and never.pop("stash") == 0  # the only difference: what is kept for later
     assert seen == never
     assert switch.owned_domain_ids(conn, key) == []
+
+
+def _off_equals_never_for_an_embedded_player(conn, key):
+    kid = _user(conn)
+    never = {**_what_the_rest_of_the_system_sees(conn),
+             "player_rules": _player_rules(conn)}
+
+    _on(conn, key)
+    with db.transaction(conn):
+        switch.set_person(conn, key, kid, True)
+    on = _what_the_rest_of_the_system_sees(conn)
+    assert registry.get(key).decrypted.domain_pattern in on["configuration"]
+
+    # Off for the household, or on for nobody: as if never installed, and
+    # nothing kept aside (an embedded player has no stash).
+    with db.transaction(conn):
+        switch.set_person(conn, key, kid, False)
+    assert {**_what_the_rest_of_the_system_sees(conn),
+            "player_rules": _player_rules(conn)} == never
+    with db.transaction(conn):
+        switch.set_person(conn, key, kid, True)
+    _off(conn, key)
+    assert {**_what_the_rest_of_the_system_sees(conn),
+            "player_rules": _player_rules(conn)} == never
+    # Who is switched on is kept for next time.
+    assert conn.execute("SELECT user_id FROM integration_people WHERE integration = ?", (key,)).fetchone()[0] == kid
+
+
+def test_an_embedded_player_switched_off_is_identical_to_never_installed(conn, monkeypatch):
+    """The standing test for an integration watched through an embedded
+    player whose people are integration_people rows (internal #152), shown on a
+    made-up one so it runs without any integration folder."""
+    from test_integration_registry import _with_example_player
+    _with_example_player(monkeypatch)
+    assert switch.switches_people("exampletv") and not switch.manages_rows("exampletv")
+    _off_equals_never_for_an_embedded_player(conn, "exampletv")
+
+
+def test_a_site_of_its_own_switched_off_is_identical_to_never_installed(conn, monkeypatch):
+    """The same standing test for an integration used on its own site,
+    whose host is decrypted while it is on for someone (internal #140, A2)."""
+    from test_integration_registry import _with_example_site
+    _with_example_site(monkeypatch)
+    assert switch.switches_people("examplechat") and not switch.manages_rows("examplechat")
+    _off_equals_never_for_an_embedded_player(conn, "examplechat")
+
+
+def test_a_site_row_exists_exactly_while_the_integration_is_on_and_someone_is_switched_on(conn, monkeypatch):
+    from test_integration_registry import _with_example_site
+
+    example = _with_example_site(monkeypatch)
+    rows = lambda: conn.execute(  # noqa: E731
+        "SELECT pattern, mode, kind, is_global, protected, note FROM domains WHERE pattern = ?",
+        (example.site.domain_pattern,)).fetchall()
+
+    switch.set_enabled(conn, "examplechat", True)
+    assert rows() == [], "on, but nobody is switched on"
+    kid = _user(conn)
+    switch.set_person(conn, "examplechat", kid, True)
+    assert [tuple(r) for r in rows()] == [(r"chat\.example\.com", "bump", "generic", 1, 1, "ExampleChat's site")]
+    switch.set_person(conn, "examplechat", kid, False)
+    assert rows() == [], "nobody left"
+    switch.set_person(conn, "examplechat", kid, True)
+    switch.set_enabled(conn, "examplechat", False)
+    assert rows() == [], "household switch off"
+
+
+@pytest.mark.parametrize("key", [e.key for e in registry.all_integrations() if switch.switches_people(e.key)])
+def test_every_embedded_player_switched_off_is_identical_to_never_installed(conn, key):
+    """...and on each one the registry has (an integration folder's)."""
+    _off_equals_never_for_an_embedded_player(conn, key)
+
+
+def test_youtube_is_switched_on_its_own_page_not_here():
+    assert not switch.switches_people(registry.YOUTUBE)
+    assert switch.manages_rows(CR)
 
 
 def test_off_the_proxy_treats_crunchyroll_as_a_site_it_has_never_heard_of(conn):
@@ -232,7 +319,7 @@ def test_a_stashed_assignment_to_someone_since_removed_is_skipped(conn):
     assert _configuration(conn)[crunchyroll_defaults.DOMAIN_PATTERN]["users"] == []
 
 
-def test_a_row_the_admin_added_while_it_was_off_is_kept_as_theirs_until_switched_on(conn):
+def test_a_row_the_admin_added_while_it_was_off_stays_theirs(conn):
     _on(conn)
     _off(conn)
     conn.execute(
@@ -242,8 +329,8 @@ def test_a_row_the_admin_added_while_it_was_off_is_kept_as_theirs_until_switched
     assert switch.owned_domain_ids(conn, CR) == []
     _on(conn)
     row = conn.execute("SELECT mode, note, protected FROM domains WHERE pattern = ?", (r"vimeo\.com",)).fetchone()
-    # The live row wins over the stashed one; it becomes one of the integration's rows.
-    assert (row["mode"], row["note"], row["protected"]) == ("bump", "mine", 1)
+    # The live row wins over the stashed one, and stays the parent's (internal #823).
+    assert (row["mode"], row["note"], row["protected"]) == ("bump", "mine", 0)
     assert len(_configuration(conn)) == DEFAULT_ROWS
 
 
@@ -268,6 +355,55 @@ def test_a_default_added_in_a_later_release_arrives_once_and_a_deleted_rule_stay
     _off(conn)
     _on(conn)
     assert _configuration(conn) == rows
+
+
+def _given_the_retired_rules(conn) -> int:
+    """An install from before internal #463: the broad rules are live and recorded."""
+    cr = _cr_id(conn)
+    conn.executemany("INSERT OR IGNORE INTO domain_paths (domain_id, pattern) VALUES (?, ?)",
+                     [(cr, pattern) for pattern in crunchyroll_defaults.RETIRED_PATHS])
+    recorded = set(json.loads(db.get_setting(conn, crunchyroll_defaults.SEEDED_PATHS_SETTING)))
+    recorded -= {crunchyroll_defaults.STATIC_FILE_PATH, r"^/v1/"}
+    db.set_setting(conn, crunchyroll_defaults.SEEDED_PATHS_SETTING,
+                   json.dumps(sorted(recorded | set(crunchyroll_defaults.RETIRED_PATHS))))
+    return cr
+
+
+@pytest.mark.parametrize("through_stash", [False, True], ids=["live", "stashed"])
+def test_a_retired_rule_is_replaced_once_and_one_the_admin_adds_back_stays(conn, through_stash):
+    """internal #463: `/v1/` anywhere and any path ending in an extension were
+    blanket allows; they give way to anchored rules, live or stashed."""
+    _on(conn)
+    _given_the_retired_rules(conn)
+    if through_stash:
+        _off(conn)
+        _on(conn)
+    else:
+        with db.transaction(conn):
+            switch.reconcile(conn, CR)  # what every proxy start does
+
+    paths = _configuration(conn)[crunchyroll_defaults.DOMAIN_PATTERN]["paths"]
+    assert not set(crunchyroll_defaults.RETIRED_PATHS) & set(paths)
+    assert {crunchyroll_defaults.STATIC_FILE_PATH, r"^/v1/"} <= set(paths)
+
+    conn.execute("INSERT INTO domain_paths (domain_id, pattern) VALUES (?, ?)", (_cr_id(conn), r"/v1/"))
+    with db.transaction(conn):
+        switch.reconcile(conn, CR)
+    assert r"/v1/" in _configuration(conn)[crunchyroll_defaults.DOMAIN_PATTERN]["paths"]
+
+
+@pytest.mark.parametrize("path, allowed", [
+    ("/build/app.js", True),
+    ("/content/v2/cms/episodes/GX1?locale=a.json", False),
+    ("/content/v2/cms/objects.json", False),
+    ("/v1/track", True),
+    ("/content/v2/cms/episodes/GX1/v1/", False),
+], ids=["static_file", "extension_in_query", "content_api_json", "leading_v1", "v1_inside"])
+def test_the_narrowed_rules_allow_only_what_they_say(path, allowed):
+    import re
+
+    rules = [re.compile(rule, re.IGNORECASE) for rule in crunchyroll_defaults.CRUNCHYROLL_PATHS]
+    assert any(rule.search(path) for rule in rules) is allowed
 
 
 # ---- one person's switch ----
@@ -312,6 +448,7 @@ def test_upgrade_with_approved_shows_switches_it_on_for_everyone(conn):
     _as_before_the_switch_existed(conn)
     before = _configuration(conn)
 
+    conn.execute("PRAGMA user_version = 0")  # an older database
     db.init_db(conn)
 
     assert registry.enabled(conn, CR) is True
@@ -325,6 +462,7 @@ def test_upgrade_with_only_the_seeded_domain_row_switches_it_on_too(conn):
     kid = _user(conn)
     _on(conn)
     _as_before_the_switch_existed(conn)
+    conn.execute("PRAGMA user_version = 0")  # an older database
     db.init_db(conn)
     assert registry.enabled(conn, CR) is True
     assert registry.people_switched_on(conn, CR) == [kid]
@@ -380,3 +518,35 @@ def test_a_restore_without_its_rows_switches_it_off_and_keeps_this_installs_stas
     assert _configuration(conn) == {}
     _on(conn)
     assert _configuration(conn)[crunchyroll_defaults.DOMAIN_PATTERN]["note"] == "kept"
+
+
+# ---- an embedded player's domain row ----
+
+def test_a_player_row_exists_exactly_while_the_integration_is_on_and_someone_is_switched_on(conn, monkeypatch):
+    from test_integration_registry import _with_example_player
+
+    example = _with_example_player(monkeypatch)
+    rows = lambda: conn.execute(  # noqa: E731
+        "SELECT pattern, mode, kind, is_global, protected, note FROM domains WHERE pattern = ?",
+        (example.embed.domain_pattern,)).fetchall()
+
+    assert switch.sync_embed_domain(conn, "exampletv") is False and rows() == []
+    db.set_setting(conn, "exampletv_enabled", "1")
+    assert switch.sync_embed_domain(conn, "exampletv") is False, "on, but nobody is switched on"
+    conn.execute("INSERT INTO integration_people (integration, user_id) VALUES ('exampletv', ?)", (_user(conn),))
+    assert switch.sync_embed_domain(conn, "exampletv") is True
+    assert [tuple(r) for r in rows()] == [(r"player\.example\.com", "bump", "generic", 1, 1, "ExampleTV's player")]
+
+    conn.execute("UPDATE domains SET mode = 'splice', is_global = 0 WHERE pattern = ?", (example.embed.domain_pattern,))
+    assert switch.sync_embed_domain(conn, "exampletv") is True
+    assert tuple(rows()[0])[1:5] == ("bump", "generic", 1, 1), "repaired"
+
+    db.set_setting(conn, "exampletv_enabled", "0")
+    assert switch.sync_embed_domain(conn, "exampletv") is False and rows() == []
+    assert conn.execute("SELECT COUNT(*) FROM domains WHERE pattern = ?",
+                        (registry.get(registry.YOUTUBE).embed.domain_pattern,)).fetchone()[0] == 0, "YouTube's untouched"
+
+
+def test_an_integration_without_a_player_has_no_player_row(conn):
+    with pytest.raises(ValueError):
+        switch.sync_embed_domain(conn, CR)

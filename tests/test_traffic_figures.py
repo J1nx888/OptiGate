@@ -8,7 +8,8 @@ import pytest
 
 import db
 import traffic_counts
-from services import filters, report
+from services import filters, report, traffic_figures
+from services.time_range import TimeRange
 from services.traffic_figures import TrafficFigures
 from traffic_counts import ALLOWED, OWN_RULE, SYSTEM, UNWANTED
 
@@ -35,15 +36,21 @@ def _log(conn, domain, reason, ts, *, username="kid1", device_id=None, allowed=0
     conn.commit()
 
 
-def _figures(conn, *, days=7, target=None, **filters_kw) -> dict:
-    f = report.ReportFilters(target=target, status=filters_kw.get("status", ""), days=days,
+def _figures(conn, *, period="7d", target=None, now=NOW, **filters_kw) -> dict:
+    args = {"range": period} if isinstance(period, str) else period
+    f = report.ReportFilters(target=target, status=filters_kw.get("status", ""),
+                             period=TimeRange.from_args(args, NEW_YORK, now),
                              show_routine=filters_kw.get("show_routine", False),
                              show_native_blocks=filters_kw.get("show_native_blocks", False))
-    return TrafficFigures(conn, f, NEW_YORK, now=NOW).to_json()
+    return TrafficFigures(conn, f).to_json()
 
 
 def _day(figures, date) -> dict:
-    return next(d for d in figures["daily"] if d["date"] == date)
+    """The bar of a local day."""
+    return next(
+        b for b in figures["bars"]
+        if datetime.fromisoformat(b["start"].replace("Z", "+00:00")).astimezone(NEW_YORK).date().isoformat() == date
+    )
 
 
 @pytest.fixture
@@ -81,7 +88,7 @@ def test_nothing_is_shown_before_the_first_count(conn):
     assert figures["unwanted"] == {"count": 0, "regular": 0, "pct": None}
     assert figures["own_rules"] == {"count": 0}
     assert figures["by_rule"] == [] and figures["top_unwanted"] == []
-    assert len(figures["daily"]) == 7 and len(figures["hours"]) == 24
+    assert len(figures["bars"]) == 8 and len(figures["hours"]) == 24
 
 
 # ---- unwanted traffic ----
@@ -117,8 +124,60 @@ def test_counts_from_before_the_period_are_left_out(conn):
     _count(conn, "2026-10-01T15", UNWANTED, 50)
     _count(conn, "2026-10-10T15", UNWANTED, 2)
 
-    assert _figures(conn, days=7)["unwanted"]["count"] == 2
-    assert _figures(conn, days=14)["unwanted"]["count"] == 52
+    assert _figures(conn, period="7d")["unwanted"]["count"] == 2
+    assert _figures(conn, period="14d")["unwanted"]["count"] == 52
+
+
+# ---- the period, by the hour (internal #254) ----
+
+def test_last_24_hours_is_the_hours_before_now_not_today(conn):
+    # NOW is noon in New York, 16:00 UTC: the 24 hours start at 16:00 UTC on the 9th.
+    _count(conn, "2026-10-09T15", UNWANTED, 1)
+    _count(conn, "2026-10-09T16", UNWANTED, 10)
+    _count(conn, "2026-10-10T03", UNWANTED, 100)
+
+    figures = _figures(conn, period="24h")
+
+    assert figures["unwanted"]["count"] == 110
+    assert figures["unit"] == "hour"
+    assert figures["from"] == "2026-10-09T16:00:00Z"
+    assert sum(b["unwanted"] for b in figures["bars"]) == 110
+
+
+def test_last_hour_is_counted_by_the_whole_hours_it_touches(conn):
+    _count(conn, "2026-10-10T14", UNWANTED, 1)
+    _count(conn, "2026-10-10T15", UNWANTED, 10)
+    _count(conn, "2026-10-10T16", UNWANTED, 100)
+
+    # 12:20 PM in New York: the hour runs from 15:20 UTC.
+    figures = _figures(conn, period="1h", now=datetime(2026, 10, 10, 12, 20, tzinfo=NEW_YORK))
+
+    assert figures["from"] == "2026-10-10T15:00:00Z"
+    assert figures["unit"] == "hour"
+    assert [b["unwanted"] for b in figures["bars"]] == [10, 100]
+    assert [b["partial"] for b in figures["bars"]] == [False, True]
+    assert figures["bars"][-1]["end"] == "2026-10-10T16:20:00Z"
+
+
+def test_a_custom_range_counts_only_the_hours_it_touches(conn):
+    # 09:15 to 10:45 in New York is 13:15 to 14:45 UTC.
+    _count(conn, "2026-10-09T12", UNWANTED, 1)
+    _count(conn, "2026-10-09T13", UNWANTED, 10)
+    _count(conn, "2026-10-09T14", UNWANTED, 100)
+    _count(conn, "2026-10-09T15", UNWANTED, 1000)
+    _log(conn, "crunchyroll.com", "show_not_approved", "2026-10-09T14:59:00Z")
+    _log(conn, "crunchyroll.com", "show_not_approved", "2026-10-09T15:00:00Z")
+    _log(conn, "ads.example", "dns_native_filter_deny", "2026-10-09T13:05:00Z")
+    _log(conn, "late-ads.example", "dns_native_filter_deny", "2026-10-09T15:05:00Z")
+
+    figures = _figures(conn, period={"range": "custom", "from": "2026-10-09T09:15", "to": "2026-10-09T10:45"})
+
+    assert figures["unwanted"]["count"] == 110
+    assert figures["own_rules"] == {"count": 1}
+    assert figures["top_unwanted"] == [{"domain": "ads.example", "count": 1}]
+    assert figures["from"] == "2026-10-09T13:00:00Z"
+    assert [(b["start"], b["end"]) for b in figures["bars"]] == [
+        ("2026-10-09T13:00:00Z", "2026-10-09T14:00:00Z"), ("2026-10-09T14:00:00Z", "2026-10-09T15:00:00Z")]
 
 
 # ---- blocked by the household's own rules ----
@@ -254,3 +313,69 @@ def test_only_the_busiest_rules_are_listed(conn):
 
     assert [r["name"] for r in by_rule] == [f"Category {i:02d}" for i in range(8)]
     assert traffic_counts.HOUR_LENGTH == 13
+
+
+# ---- lookups and devices (internal #500) ----
+
+def test_lookups_are_every_dns_lookup_by_outcome_without_the_proxys_blocks(conn):
+    _count(conn, "2026-10-10T15", ALLOWED, 880)
+    _count(conn, "2026-10-10T15", UNWANTED, 120, name="AdGuard DNS filter")
+    _count(conn, "2026-10-10T15", OWN_RULE, 50, name="Games")
+    _count(conn, "2026-10-10T15", SYSTEM, 300)
+    _log(conn, "crunchyroll.com", "show_not_approved", "2026-10-10T15:10:00Z")
+
+    figures = _figures(conn)
+
+    assert figures["lookups"] == {"count": 1350, "allowed": 880, "unwanted": 120, "own_rules": 50, "system": 300}
+    assert figures["own_rules"] == {"count": 51}
+    today = _day(figures, TODAY)
+    assert (today["lookups"], today["blocked"], today["own_rules"]) == (1350, 470, 51)
+
+
+def test_busiest_devices_most_lookups_first_with_their_blocks(conn, people):
+    _count(conn, "2026-10-10T15", ALLOWED, 90, device_id=people["phone"])
+    _count(conn, "2026-10-10T15", OWN_RULE, 10, device_id=people["phone"], name="Games")
+    _count(conn, "2026-10-10T15", ALLOWED, 300, device_id=people["tv"])
+    _count(conn, "2026-10-10T15", SYSTEM, 5, device_id=people["tv"])
+    _count(conn, "2026-10-10T15", ALLOWED, 40)
+
+    assert _figures(conn)["devices"] == [
+        {"device_id": people["tv"], "name": "TV", "lookups": 305, "blocked": 5},
+        {"device_id": people["phone"], "name": "Phone", "lookups": 100, "blocked": 10},
+        {"device_id": None, "name": None, "lookups": 40, "blocked": 0},
+    ]
+
+
+def test_busiest_devices_follow_the_person_and_the_period(conn, people):
+    _count(conn, "2026-10-10T15", ALLOWED, 90, device_id=people["phone"])
+    _count(conn, "2026-10-01T15", ALLOWED, 999, device_id=people["phone"])
+    _count(conn, "2026-10-10T15", ALLOWED, 300, device_id=people["tv"])
+
+    devices = _figures(conn, target=_target(conn, "user", "users", people["alex"]))["devices"]
+
+    assert devices == [{"device_id": people["phone"], "name": "Phone", "lookups": 90, "blocked": 0}]
+
+
+def test_only_the_busiest_devices_are_listed(conn):
+    for i in range(traffic_figures.DEVICE_LIMIT + 2):
+        device = conn.execute(
+            "INSERT INTO devices (mac_address, created_at) VALUES (?, ?)", (f"aa:bb:cc:00:00:{i:02d}", db.now_iso()),
+        ).lastrowid
+        _count(conn, "2026-10-10T15", ALLOWED, 100 + i, device_id=device)
+
+    devices = _figures(conn)["devices"]
+
+    assert len(devices) == traffic_figures.DEVICE_LIMIT
+    assert devices[0]["name"] == f"aa:bb:cc:00:00:{traffic_figures.DEVICE_LIMIT + 1:02d}"
+
+
+def test_lookups_of_removed_devices_join_the_row_without_a_device(conn, people):
+    _count(conn, "2026-10-10T15", ALLOWED, 40)
+    _count(conn, "2026-10-10T15", ALLOWED, 7, device_id=900)
+    _count(conn, "2026-10-10T15", UNWANTED, 3, device_id=901)
+    _count(conn, "2026-10-10T15", ALLOWED, 5, device_id=people["tv"])
+
+    assert _figures(conn)["devices"] == [
+        {"device_id": None, "name": None, "lookups": 50, "blocked": 3},
+        {"device_id": people["tv"], "name": "TV", "lookups": 5, "blocked": 0},
+    ]

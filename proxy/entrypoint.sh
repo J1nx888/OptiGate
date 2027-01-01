@@ -73,15 +73,16 @@ if [ ! -f "$SSL_DIR/ca_cert.pem" ] || [ ! -f "$SSL_DIR/ca_key.pem" ]; then
     -addext "keyUsage=critical,keyCertSign,cRLSign" )
 fi
 
-# Initialize Squid's SSL certificate cache database if this is the first run.
-# Unlike /var/spool/squid and /var/log/squid, the squid-openssl package does
-# not pre-create /var/lib/squid itself -- security_file_certgen -c creates
-# ssl_db but not a missing parent, so it fails with "Cannot create
-# /var/lib/squid/ssl_db" on a fresh container without this.
+# Build Squid's SSL certificate cache afresh at every start. It is only a
+# cache of minted leaf certificates, and one left half-written by a killed
+# Squid makes security_file_certgen crash at every start after, which a
+# `docker compose restart proxy` (the container's files kept) never
+# repaired. Unlike /var/spool/squid and /var/log/squid, the squid-openssl
+# package does not pre-create /var/lib/squid itself -- security_file_certgen
+# -c creates ssl_db but not a missing parent.
 mkdir -p /var/lib/squid
-if [ ! -d /var/lib/squid/ssl_db ]; then
-  /usr/lib/squid/security_file_certgen -c -s /var/lib/squid/ssl_db -M 4MB
-fi
+rm -rf /var/lib/squid/ssl_db
+/usr/lib/squid/security_file_certgen -c -s /var/lib/squid/ssl_db -M 4MB
 chown -R proxy:proxy /var/lib/squid "$SSL_DIR" "$CONFIG_DIR" 2>/dev/null || true
 # Every start, not just at generation: repairs a key an earlier version
 # created at the default 0644 (internal #66). Squid and the dashboard both run as
@@ -103,11 +104,13 @@ if [ -n "${DASHBOARD_URL:-}" ]; then
   BLOCKED_URL=$(
 $AS_PROXY python3 -c 'import sys; sys.path.insert(0, "/opt/optigate"); import db; from household_origins import HouseholdOrigins; print(HouseholdOrigins.for_household(db.get_conn()).blocked_page)' 2>/dev/null || true
   )
+  # The address goes into squid.conf: only a plain URL's characters (internal #463).
   case "$BLOCKED_URL" in
+    *[!a-z0-9.:/-]*) BLOCKED_URL="${DASHBOARD_URL}/blocked" ;;
     https://*.home/blocked) ;;
     *) BLOCKED_URL="${DASHBOARD_URL}/blocked" ;;
   esac
-  echo "deny_info ${BLOCKED_URL} authz_allowed" >> /etc/squid/squid.conf
+  echo "deny_info ${BLOCKED_URL} authz_refused" >> /etc/squid/squid.conf
 fi
 
 exec squid -N -f /etc/squid/squid.conf

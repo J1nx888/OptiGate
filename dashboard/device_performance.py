@@ -21,7 +21,7 @@ import threading
 import time
 from pathlib import Path
 
-import db
+from periodic import CarriedState, PeriodicTask
 import system_events
 
 log = logging.getLogger("device_performance")
@@ -324,26 +324,6 @@ def start(
 ) -> threading.Thread:
     """Runs check_once() every `interval` seconds on a daemon thread with its own
     DB connection. A failed check is logged and retried next cycle."""
-    stop = stop_event or threading.Event()
-
-    def _loop() -> None:
-        conn = None
-        state = None
-        try:
-            while True:
-                try:
-                    if conn is None:
-                        conn = db.get_conn()
-                    state = check_once(conn, state, path)
-                except Exception:
-                    log.exception("device health check failed -- retrying next cycle")
-                if stop.wait(interval):
-                    break
-        finally:
-            if conn is not None:
-                conn.close()
-
-    thread = threading.Thread(target=_loop, name="device-performance", daemon=True)
-    thread.stop_event = stop  # type: ignore[attr-defined]
-    thread.start()
-    return thread
+    check = CarriedState(lambda conn, state: check_once(conn, state, path))
+    return PeriodicTask.in_background(interval, check, thread_name="device-performance",
+                                      failure="check failed -- retrying next cycle", stop_event=stop_event)

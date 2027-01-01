@@ -1,8 +1,8 @@
 """Global Always Allow entries and their groups (the internal planning notes §2e). Moved
 from dashboard.py's adguard-allowlist and allowlist-groups routes with the
 same checks and wording. Every write is one transaction; the group logic
-itself stays in common/allowlist_groups.py. Changes only reach AdGuard via
-controller/adguard_sync.py, so each notice carries apply_note() as its
+itself stays in common/allowlist_groups.py. Changes only reach the DNS
+server through controller/dns_policy.py, so each notice carries apply_note() as its
 follow-up."""
 from __future__ import annotations
 
@@ -12,8 +12,8 @@ import allowlist_groups
 import db
 import matching
 from services import patterns
-from services.access import AccessSelection
-from services.adguard_apply import apply_note
+from services.access import AccessLinks, AccessSelection
+from services.dns_apply import apply_note
 from services.pausing import STALE_SELECTION_MESSAGE
 from services.result import Notice, ServiceError, not_found
 
@@ -41,45 +41,15 @@ def _with_note(conn, notice: Notice) -> Notice:
     return Notice(notice.code, notice.text, notice.params, notice.level, followup=apply_note(conn))
 
 
-def scope_json(conn, is_global, table_suffix: str, key_column: str, key) -> dict:
-    """Who an entry or group applies to, as data: {"is_global", "users",
-    "groups", "devices"} (names), read from user_/group_/device_<suffix>.
-    The SPA renders "Everyone", the names, or "Not granted to anyone yet"."""
-    def names(sql):
-        return [r[0] for r in conn.execute(sql, (key,))]
-    return {
-        "is_global": bool(is_global),
-        "users": names(f"SELECT u.display_name FROM user_{table_suffix} a JOIN users u ON u.id = a.user_id "
-                       f"WHERE a.{key_column} = ?"),
-        "groups": names(f"SELECT g.name FROM group_{table_suffix} a JOIN groups g ON g.id = a.group_id "
-                        f"WHERE a.{key_column} = ?"),
-        "devices": names(f"SELECT COALESCE(d.label, d.mac_address) FROM device_{table_suffix} a "
-                         f"JOIN devices d ON d.id = a.device_id WHERE a.{key_column} = ?"),
-    }
+ENTRY_ACCESS = AccessLinks("adguard_allowlist", "allowlist_id", "user_adguard_allowlist", "group_adguard_allowlist",
+                           "device_adguard_allowlist")
+GROUP_ACCESS = AccessLinks("allowlist_groups", "allowlist_group_id", "user_allowlist_groups", "group_allowlist_groups",
+                           "device_allowlist_groups")
 
 
-def _entry_json(conn, entry) -> dict:
-    return {"id": entry["id"], **patterns.pattern_json(entry["pattern"]), "note": entry["note"],
-            "scope": scope_json(conn, entry["is_global"], "adguard_allowlist", "allowlist_id", entry["id"])}
-
-
-def overview(conn) -> dict:
-    """The Domains page's Global Always Allow card: groups (by name) with
-    their members, then the entries in no group."""
-    entries = conn.execute("SELECT * FROM adguard_allowlist ORDER BY pattern").fetchall()
-    groups = []
-    for grp in conn.execute("SELECT * FROM allowlist_groups ORDER BY name").fetchall():
-        groups.append({
-            "id": grp["id"], "name": grp["name"],
-            "scope": scope_json(conn, grp["is_global"], "allowlist_groups", "allowlist_group_id", grp["id"]),
-            "members": [{"id": e["id"], **patterns.pattern_json(e["pattern"]), "note": e["note"]}
-                        for e in entries if e["allowlist_group_id"] == grp["id"]],
-        })
-    return {
-        "groups": groups,
-        "ungrouped": [_entry_json(conn, e) for e in entries if e["allowlist_group_id"] is None],
-        "group_names": [g["name"] for g in groups],
-    }
+def group_names(conn) -> list[str]:
+    """What the add form offers as a group."""
+    return [row["name"] for row in conn.execute("SELECT name FROM allowlist_groups ORDER BY name")]
 
 
 def add_entry(conn, *, pattern: str, is_regex: bool, note: str, group_name: str,
@@ -126,13 +96,13 @@ def add_entry(conn, *, pattern: str, is_regex: bool, note: str, group_name: str,
                 where = f" (group “{group_name}”)"
     except sqlite3.IntegrityError as exc:
         if "UNIQUE" in str(exc):
-            raise ServiceError("allowlist.add.already_present", f"{stored!r} is already in Global Always Allow.",
+            raise ServiceError("allowlist.add.already_present", f"{stored!r} is already always allowed.",
                                params={"pattern": stored}, status=409, field="pattern") from exc
         raise _stale(exc) from exc
     shown = _shown(stored)
     return _with_note(conn, Notice(
         "allowlist.add.done" if not where else "allowlist.add.done_in_group",
-        f"Added {shown} to Global Always Allow{where}.",
+        f"{shown} is now always allowed{where}.",
         {"pattern": shown, "group": group_name} if where else {"pattern": shown},
     ))
 
@@ -157,7 +127,7 @@ def delete_entry(conn, entry_id) -> Notice:
         conn.execute("DELETE FROM adguard_allowlist WHERE id = ?", (entry_id,))
         _drop_group_if_empty(conn, row["allowlist_group_id"])
     shown = _shown(row["pattern"])
-    return _with_note(conn, Notice("allowlist.delete.done", f"Removed {shown} from Global Always Allow.",
+    return _with_note(conn, Notice("allowlist.delete.done", f"{shown} is no longer always allowed.",
                                    {"pattern": shown}))
 
 
@@ -196,7 +166,7 @@ def update_entry(conn, entry_id, *, pattern: str, is_regex: bool, note: str) -> 
         except sqlite3.IntegrityError as exc:
             if "UNIQUE" in str(exc):
                 raise ServiceError("allowlist.update.already_present",
-                                   f"{stored!r} is already in Global Always Allow.",
+                                   f"{stored!r} is already always allowed.",
                                    params={"pattern": stored}, status=409, field="pattern") from exc
             raise
     else:
@@ -285,7 +255,7 @@ def update_group_access(conn, group_id, access: AccessSelection) -> Notice:
         raise _stale(exc) from exc
     return _with_note(conn, Notice(
         "allowlist_groups.access.done",
-        f"Updated who this applies to, for all {count} domain{'' if count == 1 else 's'}.", {"count": count},
+        f"Updated who this applies to, for all {count} site{'' if count == 1 else 's'}.", {"count": count},
     ))
 
 
@@ -297,6 +267,6 @@ def delete_group(conn, group_id) -> Notice:
         count = allowlist_groups.delete_group_and_entries(conn, grp["id"])
     return _with_note(conn, Notice(
         "allowlist_groups.delete.done",
-        f"Removed the group {grp['name']} and its {count} domain{'' if count == 1 else 's'} from Global Always Allow.",
+        f"Removed the group {grp['name']} and its {count} site{'' if count == 1 else 's'}.",
         {"name": grp["name"], "count": count},
     ))

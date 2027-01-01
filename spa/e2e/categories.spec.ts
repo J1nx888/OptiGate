@@ -1,6 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
 
-import { apiPost, expectNoA11yViolations, runTag } from './helpers';
+import { apiPost, expectNoA11yViolations, openMenu, runTag } from './helpers';
 
 /** The toast an action shows, then closed (see users.spec.ts). */
 async function expectNotice(page: Page, text: string | RegExp) {
@@ -24,23 +24,22 @@ test('categories: manual category, add domains, search, remove, block for a kid,
     password: 'e2e-kid-password',
   });
 
-  if (isMobile) await page.getByRole('button', { name: 'Open menu' }).click();
-  await page
-    .getByRole('navigation', { name: 'Main navigation' })
-    .getByRole('link', { name: 'Categories' })
-    .click();
-  await expect(page).toHaveURL(/\/app\/categories$/);
+  const menu = await openMenu(page, isMobile);
+  await menu.getByRole('link', { name: 'Rules' }).click();
+  await page.getByRole('tab', { name: 'Categories' }).click();
+  await expect(page).toHaveURL(/\/app\/rules\?tab=categories$/);
 
   const add = page.getByRole('form', { name: 'Add a category' });
+  await page.getByRole('button', { name: 'Add a category' }).click();
   await add.getByRole('textbox', { name: 'Name' }).fill(name);
   await add.getByRole('button', { name: 'Add category' }).click();
   await expectNotice(page, `Added ${name}.`);
   const row = page.getByRole('row', { name: new RegExp(name) });
-  await expect(row).toContainText('Manual only');
+  await expect(row).toContainText('Not blocked yet');
   await expectNoA11yViolations(page);
 
   // Its page: one domain, then a pasted list.
-  await row.getByRole('link', { name: 'Manage' }).click();
+  await row.getByRole('link', { name: `Open ${name}` }).click();
   await expect(page).toHaveURL(/\/app\/categories\/\d+$/);
   await expect(page.getByRole('heading', { name })).toBeVisible();
   const one = page.getByRole('form', { name: 'Add domain' });
@@ -69,7 +68,7 @@ test('categories: manual category, add domains, search, remove, block for a kid,
 
   // Block it for the kid.
   const blocked = page.getByRole('form', { name: 'Blocked for' });
-  await blocked.getByRole('combobox', { name: 'Users' }).click();
+  await blocked.getByRole('combobox', { name: 'Children' }).click();
   await page.getByRole('option', { name: `Cat ${p}` }).click();
   await blocked.getByRole('button', { name: 'Save' }).click();
   await expectNotice(page, 'Access updated.');
@@ -105,15 +104,19 @@ test('categories: manual category, add domains, search, remove, block for a kid,
 
   // The lookup finds it from the list page, then delete the category.
   await page.getByRole('link', { name: /All categories/ }).click();
-  await expect(page).toHaveURL(/\/app\/categories$/);
-  await expect(row).toContainText('Per-user/group/device');
-  const lookup = page.getByRole('search', { name: 'Find a domain across categories' });
-  await lookup.getByRole('textbox', { name: 'Domain' }).fill(`www.casino-${p}.example`);
+  await expect(page).toHaveURL(/\/app\/rules\?tab=categories$/);
+  await expect(row).toContainText('Always blocked');
+  await expect(row).toContainText(`Cat ${p}`);
+  await page.getByRole('button', { name: /^Find a site in the categories/ }).click();
+  const lookup = page.getByRole('search', { name: 'Find a site in the categories' });
+  await lookup.getByRole('textbox', { name: 'Site' }).fill(`www.casino-${p}.example`);
   await lookup.getByRole('button', { name: 'Search' }).click();
   await expect(page).toHaveURL(/domain=www\.casino/);
   await expect(page.getByRole('list', { name: /Categories listing/ })).toContainText(name);
-  await row.getByRole('button', { name: 'Delete' }).click();
+  await row.getByRole('link', { name: `Open ${name}` }).click();
+  await page.getByRole('button', { name: 'Delete' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
   await expectNotice(page, 'Category removed.');
+  await expect(page).toHaveURL(/\/app\/rules\?tab=categories$/);
   await expect(row).toBeHidden();
 });

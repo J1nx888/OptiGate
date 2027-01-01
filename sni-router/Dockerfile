@@ -1,4 +1,4 @@
-FROM debian:bookworm-slim
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 
 # The sed below forces the base image's apt sources to HTTPS -- see
 # controller/Dockerfile's own comment on this same fix for the full story
@@ -15,7 +15,7 @@ FROM debian:bookworm-slim
 # images) as a plain file copy of a standard root bundle, not a
 # relaxation of TLS verification -- the real ca-certificates package
 # below then installs/reconciles it properly via apt for everything after.
-COPY --from=python:3.12-slim /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --from=python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 #
 # haproxy: Debian bookworm's own package (2.6.12 as of this writing), NOT
 # a `haproxy:*` Docker Hub image. Confirmed live 2026-09-19 on the

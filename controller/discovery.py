@@ -46,7 +46,7 @@ _TRUSTED_STATES = {"REACHABLE", "STALE", "DELAY", "PROBE", "PERMANENT", "NOARP"}
 # The subset the kernel has actually verified. The rest (STALE -- including
 # entries made from any received ARP request -- and DELAY/PROBE, still being
 # checked) are recorded as unconfirmed: they can't move a binding (internal #61).
-_CONFIRMED_STATES = {"REACHABLE", "PERMANENT", "NOARP"}
+CONFIRMED_STATES = {"REACHABLE", "PERMANENT", "NOARP"}
 
 
 def parse_ip_neigh_output(output: str, lan_iface: str | None = None) -> list[tuple[str, str, str]]:
@@ -142,7 +142,7 @@ def keep_one_confirmed_ip_per_mac(
     """
     confirmed: dict[str, list[str]] = {}
     for ip, mac, state in entries:
-        if state in _CONFIRMED_STATES:
+        if state in CONFIRMED_STATES:
             confirmed.setdefault(mac, []).append(ip)
     drop: set[tuple[str, str]] = set()
     for mac, ips in confirmed.items():
@@ -175,7 +175,7 @@ def snapshot_once(conn: sqlite3.Connection, lan_iface: str | None = None) -> int
     entries = parse_ip_neigh_output(run_ip_neigh_show(), lan_iface)
     seen_confirmed: dict[str, int] = {}
     for _ip, mac, state in entries:
-        if state in _CONFIRMED_STATES:
+        if state in CONFIRMED_STATES:
             seen_confirmed[mac] = seen_confirmed.get(mac, 0) + 1
     if any(n > 1 for n in seen_confirmed.values()):
         try:
@@ -188,7 +188,7 @@ def snapshot_once(conn: sqlite3.Connection, lan_iface: str | None = None) -> int
         }
         entries = keep_one_confirmed_ip_per_mac(entries, active_ip, ages)
     for ip, mac, state in entries:
-        identity.record_binding(conn, mac, ip, source="snapshot", confirmed=state in _CONFIRMED_STATES)
+        identity.record_binding(conn, mac, ip, source="snapshot", confirmed=state in CONFIRMED_STATES)
     return len(entries)
 
 
@@ -220,18 +220,7 @@ def run_loop(interval: float, on_error=None, on_success=None, lan_iface: str | N
     in treating one bad cycle as a reason to log and retry next
     interval, not a reason to stop discovering devices entirely.
     """
-    state: dict[str, sqlite3.Connection] = {}
-
-    def task() -> None:
-        conn = state.get("conn")
-        if conn is None:
-            import db  # local import: mirrors _build_db_backed_provider's own lazy `import db`
-
-            conn = db.get_conn()
-            db.init_db_once(conn)
-            state["conn"] = conn
-        snapshot_once(conn, lan_iface)
-
-    pt = PeriodicTask(interval, task, on_error=on_error, on_success=on_success, thread_name="discovery-snapshot")
-    pt.start()
-    return pt
+    return PeriodicTask.with_connection(
+        interval, lambda conn: snapshot_once(conn, lan_iface),
+        thread_name="discovery-snapshot", on_error=on_error, on_success=on_success,
+    )

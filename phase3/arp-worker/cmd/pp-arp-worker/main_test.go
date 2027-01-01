@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"net"
 	"testing"
@@ -190,7 +191,7 @@ func TestHandleReplaceTargets_RejectsTheGenerationOnGatewayMACMismatch(t *testin
 			{IP: "192.168.1.21", MAC: "aa:bb:cc:dd:ee:22"},
 		},
 	})
-	assertGenerationRejected(t, reply, "gateway_unverified")
+	assertGenerationRejected(t, reply, "gateway_changed")
 }
 
 // TestHandleReplaceTargets_RejectsAMalformedGatewayWithAFault covers the
@@ -205,3 +206,51 @@ func TestHandleReplaceTargets_RejectsAMalformedGatewayWithAFault(t *testing.T) {
 	})
 	assertGenerationRejected(t, reply, "gateway_malformed")
 }
+
+// TestHandleHeartbeat_ReportsWhoAskedForTheGateway: once, and not at all
+// when nobody did.
+func TestHandleHeartbeat_ReportsWhoAskedForTheGateway(t *testing.T) {
+	h := newTestHandler(t)
+	h.HandleReplaceTargets(ipc.ReplaceTargets{
+		V: ipc.ProtocolVersion, Op: "replace_targets", Generation: 1,
+		Gateway: ipc.Target{IP: "192.168.1.1", MAC: testGatewayMAC.String()},
+	})
+	t.Cleanup(h.worker.Shutdown)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	asks := func(ip string) worker.ARPRequest {
+		return worker.ARPRequest{
+			TargetIP: net.ParseIP("192.168.1.1"), RequesterIP: net.ParseIP(ip),
+			RequesterMAC: net.HardwareAddr{0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0x90}, Broadcast: true,
+		}
+	}
+	h.worker.RunResponder(ctx, &requestList{
+		cancel: cancel, reqs: []worker.ARPRequest{asks("192.168.1.90"), asks("203.0.113.9")},
+	})
+
+	first := h.HandleHeartbeat(ipc.Heartbeat{Sequence: 1})[0].(ipc.HeartbeatAck).UnknownRequesters
+	if len(first) != 1 || first[0] != (ipc.Target{IP: "192.168.1.90", MAC: "aa:bb:cc:dd:ee:90"}) {
+		t.Errorf("reported %v, want only the device on this network", first)
+	}
+	if again := h.HandleHeartbeat(ipc.Heartbeat{Sequence: 2})[0].(ipc.HeartbeatAck).UnknownRequesters; len(again) != 0 {
+		t.Errorf("reported again: %v", again)
+	}
+}
+
+// requestList is an ARP listener that hears each request once, then ends the responder.
+type requestList struct {
+	reqs   []worker.ARPRequest
+	cancel context.CancelFunc
+}
+
+func (l *requestList) ReadRequest() (worker.ARPRequest, error) {
+	if len(l.reqs) == 0 {
+		l.cancel()
+		return worker.ARPRequest{}, errors.New("no more requests")
+	}
+	next := l.reqs[0]
+	l.reqs = l.reqs[1:]
+	return next, nil
+}
+
+func (l *requestList) Close() error { return nil }

@@ -17,7 +17,7 @@ const COMPILED = (patterns as DiagnosticPattern[]).map((p) => ({
 /** A diagnostic message written by another module or process (device
  *  warnings, IPv6 findings, host-tuning effects, sni-router problems, the
  *  Events messages built from them), localised through the lookup table in
- *  diagnosticPatterns.json (owner decision Q3, the internal planning notes §5d). Named
+ *  diagnosticPatterns.json (the owner's decision). Named
  *  groups become placeholders; a group called `message` is itself
  *  translated ("Cleared: <warning>"). Unknown text -- e.g. a raw exception
  *  message -- comes back unchanged. `t` must be the `health` namespace's. */

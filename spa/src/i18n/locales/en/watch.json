@@ -20,7 +20,12 @@
       "schedule": "YouTube isn't available right now because it is blocked by the {{name}} schedule. Try again later, or ask a parent.",
       "category": "YouTube isn't available right now because the {{name}} category is blocked for you. Ask a parent.",
       "domain": "YouTube isn't available right now because it is blocked by a rule a parent set. Ask a parent."
-    }
+    },
+    "no_sections": "Nothing on this page is turned on for you. Ask a parent."
+  },
+  "sections": {
+    "label": "What to watch",
+    "youtube": "YouTube"
   },
   "search": {
     "label": "Search",
@@ -57,12 +62,25 @@
     "showing_one": "{{count}} video shown",
     "showing_other": "{{count}} videos shown"
   },
+  "live_off": {
+    "note": "Live streams are off for this channel.",
+    "check": "Check for live streams",
+    "checking": "Checking…",
+    "none": "No live or upcoming streams right now.",
+    "ask": "Ask to watch",
+    "allowed": "You can watch this",
+    "all_hint": "Want every live stream from this channel, not just one?",
+    "ask_all": "Ask for all live streams",
+    "asked_all": "Asked for all live streams"
+  },
   "channel": {
     "back": "All channels",
     "loading": "Loading {{title}}…",
     "empty": "There are no videos here yet.",
     "not_synced": "OptiGate is still fetching this channel's videos. Try again in a few minutes.",
-    "live": "Live and coming up"
+    "live": "Live and coming up",
+    "videos": "Videos",
+    "lists": "This channel's videos"
   },
   "video": {
     "watch": "Watch",
@@ -83,6 +101,7 @@
   "player": {
     "close": "Close",
     "failed": "This video can't play right now.",
+    "restricted_mode": "YouTube's Restricted Mode is turned on for this device, so this video can't play. Ask a parent to turn it off.",
     "loading": "Loading the video…",
     "description": "About this video",
     "see_description": "Description ↓"
@@ -93,7 +112,8 @@
     "status": {
       "pending": "Waiting for a parent",
       "approved": "Approved",
-      "declined": "Not now"
+      "declined": "Not now",
+      "expired": "Missed: the stream has passed"
     },
     "note": "Note from a parent: {{note}}",
     "jump_waiting_one": "My requests ({{count}} waiting)",
@@ -114,7 +134,9 @@
     "removed_hint": "Only you can see this list.",
     "kind": {
       "channel": "Channel",
-      "video": "Video"
+      "video": "Video",
+      "stream": "Live stream",
+      "live": "All live streams"
     },
     "put_back": "Put back",
     "put_back_named": "Put back {{title}}",

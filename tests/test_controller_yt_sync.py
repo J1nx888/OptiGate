@@ -8,6 +8,7 @@ import db
 import yt_api
 import yt_policy
 import yt_sync
+from periodic import RunNowRequest
 
 CH = "UC_x5XG1OV2P6uZZ5FSM9Ttw"
 OLD = "2000-01-01T00:00:00Z"
@@ -239,7 +240,7 @@ def test_a_failing_channel_is_recorded_and_reported_after_the_others_sync(conn, 
 
 
 def test_run_now_is_consumed_once(conn):
-    state = {"last_run_now": ""}
+    run_now = RunNowRequest(yt_policy.SYNC_RUN_NOW_SETTING, "")
     db.set_setting(conn, yt_policy.SYNC_RUN_NOW_SETTING, "2026-10-02T20:00:00Z")
-    assert yt_sync._run_now_requested(conn, state) is True
-    assert yt_sync._run_now_requested(conn, state) is False
+    assert run_now.consume(conn) is True
+    assert run_now.consume(conn) is False

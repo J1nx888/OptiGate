@@ -8,7 +8,7 @@ from services import ui_links
 
 
 @pytest.mark.parametrize("classic,spa", [
-    ("/", "/app/report"),
+    ("/", "/app/home"),
     ("/report", "/app/report"),
     ("/users", "/app/users"),
     ("/users/3", "/app/users/3"),
@@ -23,7 +23,7 @@ from services import ui_links
     ("/devices", "/app/devices"),
     ("/devices/7", "/app/devices/7"),
     ("/groups/8", "/app/groups/8"),
-    ("/integrations", "/app/integrations/crunchyroll"),
+    ("/integrations", "/app/integrations"),
     ("/integrations/crunchyroll", "/app/integrations/crunchyroll"),
     ("/integrations/youtube", "/app/integrations/youtube"),
     ("/health", "/app/health"),

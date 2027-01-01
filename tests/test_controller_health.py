@@ -94,7 +94,7 @@ def test_report_repair_only_sets_mode_and_reason(conn):
 # database is locked, with several containers hitting the shared DB at
 # once) must never propagate out of these functions -- most dangerously
 # when called from an except block already handling some OTHER failure
-# (controller/main.py's run_cycle()), where the second exception would
+# (controller/worker_link.py's ReconcileCycle), where the second exception would
 # have nowhere to go and would kill the entire caller. None of these
 # three functions may ever raise, regardless of what the connection does.
 # ============================================================

@@ -1,27 +1,31 @@
 {
   "main_navigation": "Main navigation",
-  "open_menu": "Open menu",
+  "quick_navigation": "Quick navigation",
+  "more": "More",
   "toggle_sidebar": "Toggle sidebar width",
   "collapse": "Collapse",
-  "report": "Report",
-  "users": "Users",
-  "domains": "Domains",
+  "home": "Home",
+  "report": "Activity",
+  "alerts": "Alerts",
+  "users": "Children",
+  "devices": "Devices",
+  "rules": "Rules",
+  "sites": "Sites",
+  "filters": "Filters",
   "categories": "Categories",
   "schedules": "Schedules",
-  "devices": "Devices",
-  "integrations": "Integrations",
+  "integrations": "All integrations",
   "crunchyroll": "Crunchyroll",
   "youtube": "YouTube",
+  "away_from_home": "Away from home",
   "integration_on": "On",
   "integration_off": "Off",
-  "health": "Health",
   "events": "Events",
-  "settings": "Settings",
   "back": {
     "all": "← {{label}}",
     "to": "← Back to {{noun}} {{name}}",
     "nouns": {
-      "user": "user",
+      "user": "child",
       "group": "group",
       "device": "device",
       "schedule": "schedule",
@@ -31,29 +35,6 @@
       "allowlist": "Global Allow entry"
     }
   },
-  "settings_general": "General",
-  "settings_security": "Security",
-  "settings_filtering": "Filtering",
-  "settings_network": "Network",
-  "settings_troubleshooting": "Troubleshooting address",
-  "settings_devices": "Devices",
-  "settings_backup": "Backup & restore",
-  "health_overview": "Overview",
-  "health_interception": "Interception",
-  "health_host": "Host & network",
-  "titles": {
-    "settings_general": "Settings · General",
-    "settings_security": "Settings · Security",
-    "settings_filtering": "Settings · Filtering",
-    "settings_network": "Settings · Network",
-    "settings_troubleshooting": "Settings · Troubleshooting address",
-    "settings_devices": "Settings · Devices",
-    "settings_backup": "Settings · Backup & restore",
-    "health_overview": "Health · Overview",
-    "health_interception": "Health · Interception",
-    "health_host": "Health · Host & network",
-    "events": "Health · Events"
-  },
   "health_alert": {
     "problems_one": "{{count}} thing needs fixing",
     "problems_other": "{{count}} things need fixing",
@@ -61,5 +42,68 @@
     "warnings_other": "{{count}} things worth a look"
   },
   "youtube_alert_one": "{{count}} YouTube request waiting",
-  "youtube_alert_other": "{{count}} YouTube requests waiting"
+  "youtube_alert_other": "{{count}} YouTube requests waiting",
+  "interception_off": {
+    "until": "Filtering is off: nothing is being filtered. It turns back on at {{until}}.",
+    "until_on": "Filtering is off: nothing is being filtered until it's turned back on.",
+    "open": "Open Health"
+  },
+  "safety_findings": {
+    "text_one": "{{count}} new safety alert on {{label}}.",
+    "text_other": "{{count}} new safety alerts on {{label}}.",
+    "open": "See the alerts on {{label}}"
+  },
+  "safety_alerts": {
+    "degraded": "Safety scanning on {{label}} is only partly working: all-files access was switched off on the phone, so hidden folders can't be checked.",
+    "no_permission": "Safety scanning on {{label}} isn't working: the app has no access to the phone's photos and videos.",
+    "open": "Open {{label}}",
+    "acknowledge": "Acknowledge",
+    "acknowledge_for": "Acknowledge the safety scanning alert for {{label}}"
+  },
+  "checkins_stopped": {
+    "text": "{{label}} stopped checking in: the last check-in was at {{time}}, though its VPN is still on. Changes you make here won't reach it until it checks in again. If it doesn't, unlock it and tap Check in now in the OptiGate app.",
+    "open": "Open {{label}}"
+  },
+  "away_not_seen": {
+    "text_one": "{{names}} hasn't checked in. It may be off or out of signal, or its VPN was turned off.",
+    "text_other": "{{names}} haven't checked in. They may be off or out of signal, or their VPN was turned off.",
+    "open": "Open Away from home"
+  },
+  "update_available": {
+    "text": "OptiGate {{version}} is available.",
+    "open": "See the update"
+  },
+  "groups": {
+    "integrations": "Integrations",
+    "activity": "Activity"
+  },
+  "health": "Health",
+  "all_devices": "All devices",
+  "device_groups": "Groups",
+  "system": "System",
+  "settings": "Settings",
+  "whole_house": "Filtering for the whole house",
+  "settings_groups": {
+    "you": "You and this dashboard",
+    "backup-and-updates": "Backup and updates",
+    "home-network": "Your home network",
+    "many-devices": "Many devices at once",
+    "experts": "For experts"
+  },
+  "setting_look": "Look",
+  "setting_sign-in": "Your sign-in",
+  "setting_time-zone": "Time zone",
+  "setting_child-alerts": "Alerts on children's devices",
+  "setting_backup": "Backup",
+  "setting_updates": "OptiGate version",
+  "setting_dns-version": "DNS server version",
+  "setting_home-addresses": "Home addresses",
+  "setting_discovery": "Look for new devices",
+  "setting_home-names": "Names for things at home",
+  "setting_help-page": "Help page for a device without internet",
+  "setting_certificate": "Certificate",
+  "setting_import-devices": "Add devices from a file",
+  "setting_old-devices": "Remove devices not seen for long",
+  "setting_own-address": "Send traffic under OptiGate's own address",
+  "setting_interruptions": "Watch for filtering interruptions"
 }

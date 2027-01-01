@@ -6,6 +6,7 @@ import type { ReactElement } from 'react';
 import { createMemoryRouter, type RouteObject } from 'react-router';
 import { RouterProvider } from 'react-router/dom';
 
+import { mutationDefaults } from '@/api/queryClient';
 import { useAuthStore } from '@/auth/authStore';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Notifier } from '@/components/Notifier';
@@ -15,7 +16,7 @@ import { session } from './msw/handlers';
 
 export function makeTestQueryClient() {
   return new QueryClient({
-    defaultOptions: { queries: { retry: false, staleTime: 0 }, mutations: { retry: false } },
+    defaultOptions: { queries: { retry: false, staleTime: 0 }, mutations: mutationDefaults },
   });
 }
 

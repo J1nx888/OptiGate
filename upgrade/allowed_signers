@@ -1,0 +1,7 @@
+# The keys OptiGate's release tags are signed with (internal #749). A box
+# upgrades from the dashboard only to a release signed by a key listed in
+# the version it already runs. One line per key, in ssh-keygen's
+# allowed_signers format:
+#
+#   releases@optigate namespaces="git" ssh-ed25519 AAAA...
+releases@optigate namespaces="git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAID/CPDivqvcXcICOWdZ69PpQl5k3IZmwMMESE0oVVO9A

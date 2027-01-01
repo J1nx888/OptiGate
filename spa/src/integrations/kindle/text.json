@@ -1,0 +1,167 @@
+{
+  "nav": "Amazon Kindle",
+  "title": "Amazon Kindle",
+  "page": {
+    "summary": "Only books you approve",
+    "off": "Off. When on, only books you approve open.",
+    "approved": "Books",
+    "add": "Add a book",
+    "turn_on": "Turn on Kindle approvals",
+    "turn_off": "Turn off Kindle approvals",
+    "child_off": "Off. Kindle books aren't checked.",
+    "not_ready": "OptiGate can check books only on a device that has \"Single pages and shows\" on and OptiGate's certificate. read.amazon.com doesn't open on these until then:"
+  },
+  "turn_off": {
+    "title": "Turn off Amazon Kindle?",
+    "body_one": "Amazon Kindle is switched on for {{count}} person.",
+    "body_other": "Amazon Kindle is switched on for {{count}} people.",
+    "unchecked": "Their books stop being checked, and read.amazon.com opens again on devices OptiGate can't check.",
+    "kept": "Approvals, requests and who is switched on are kept for next time."
+  },
+  "turn_on": {
+    "title": "Turn on Amazon Kindle?",
+    "body": "Nothing changes until you turn it on for a child in Children.",
+    "people_none": "Nobody is switched on yet.",
+    "people_one": "{{count}} person switched on before is checked again at once.",
+    "people_other": "{{count}} people switched on before are checked again at once.",
+    "others": "Everyone else's Kindle books are not affected."
+  },
+  "setup_help": {
+    "back": "← Back to Amazon Kindle",
+    "title": "How to set up Amazon Kindle",
+    "intro": "You choose which Kindle books a child may read at read.amazon.com in Chrome.",
+    "nothing_given": "Nothing is given to OptiGate: no Amazon account, password or key. It asks Amazon only for a book's title, by its ID.",
+    "step1": {
+      "title": "Step 1: turn it on",
+      "turn_on": "On the Amazon Kindle page, choose Turn on in Setup. Nothing changes for anyone yet.",
+      "people": "In Children, turn it on for each child. See why names the devices the reader won't open on."
+    },
+    "step2": {
+      "title": "Step 2: approve a book",
+      "find": "For a book you already have: open your Kindle library, open the book and copy the address.",
+      "library_link": "Open your Kindle library",
+      "shop": "For any other: find the Kindle edition on Amazon and copy the address of its page.",
+      "store_link": "Open Amazon's Kindle books",
+      "paste": "Choose Add a book and paste it. The book's ID works too: the ten characters after asin= or /dp/.",
+      "check": "The title fills in. Check or change it, and tick who the book is for.",
+      "add": "Choose Approve.",
+      "hint": "A paperback and another edition have their own IDs. Approve the Kindle edition the child's Amazon account has."
+    },
+    "step3": {
+      "title": "Step 3: on the child's device",
+      "open": "In Chrome, open the book from My Content on the Kids Dashboard, or go to read.amazon.com.",
+      "sign_in": "Sign in to Amazon there, as usual.",
+      "ask": "If a book isn't approved, the child can ask. Requests show on the Amazon Kindle page and in Activity."
+    },
+    "notes": {
+      "title": "Good to know",
+      "app": "The Kindle app can't download or sync books for the child. Books already downloaded there stay readable until you remove them from the device (Remove download, in the app).",
+      "unchecked": "On a device OptiGate can't check (\"Single pages and shows\" is off), read.amazon.com doesn't open at all.",
+      "library": "Amazon's library still shows every title and cover. Only opening a book is checked.",
+      "refused": "An approved book's sample opens too, but not inside other websites. Notes and highlights (the notebook) and manga don't open.",
+      "loaded": "When you remove an approval, pages already loaded (about 12) can still be read.",
+      "schedules": "Your schedules still decide when read.amazon.com opens."
+    }
+  },
+  "requests": {
+    "title_for": "Title for {{title}} (optional)",
+    "about": "Book.",
+    "about_sample": "Sample of a book.",
+    "approve_named": "Approve {{title}} for {{name}}"
+  },
+  "people": {
+    "approved_count_one": "{{count}} book approved",
+    "approved_count_other": "{{count}} books approved"
+  },
+  "books": {
+    "hint": "Open a book in your Kindle library and paste its link, or the link of a Kindle edition on Amazon, or its ID. Each edition needs its own approval. OptiGate asks Amazon only for the title.",
+    "library": "Open your Kindle library",
+    "unnamed": "Book {{asin}}",
+    "no_title": "No title yet",
+    "link": "Amazon link or book ID",
+    "link_placeholder": "https://read.amazon.com/?asin=B0TESTBK0E",
+    "title_field": "Title",
+    "for_whom": "Approve for",
+    "remove": "Remove",
+    "remove_for": "Remove the approval for {{title}}",
+    "remove_title": "Remove the approval for {{title}}?",
+    "remove_body": "{{names}} can't open it anymore. If it's open now, pages already loaded (about 12) can still be read.",
+    "approve": "Approve",
+    "title_of": "the title of {{title}}",
+    "id": "Book ID {{asin}}"
+  },
+  "kids": {
+    "recent": {
+      "unnamed": "A Kindle book",
+      "book": "Kindle book · not one you're allowed yet",
+      "sample": "Kindle sample · not one you're allowed yet"
+    },
+    "request": {
+      "approved": "Open it from My Content"
+    },
+    "tile": {
+      "note": "Read your books in Chrome. You can open the ones a parent said yes to.",
+      "count": "Books a parent has said yes to: {{count}}"
+    }
+  },
+  "server": {
+    "kindle": {
+      "access": {
+        "required": "Choose who this is approved for."
+      },
+      "book": {
+        "approved": "Approved {{title}} for {{names}}.",
+        "bad_link": "That isn't a link to a book on Amazon, or a book ID.",
+        "not_found": "That book no longer exists.",
+        "not_kindle": "That isn't the Kindle edition ({{binding}}). Copy the Kindle edition's link.",
+        "removed": "Removed the approval for {{title}}. Pages already loaded can still be read.",
+        "saved": "Saved {{title}}.",
+        "short_link": "Short links don't hold the book's ID. Open it and copy the long address."
+      },
+      "disabled": "Turn on Amazon Kindle first.",
+      "enable": {
+        "off": "Amazon Kindle is off. Nothing about it is changed for anyone; approvals are kept.",
+        "on": "Amazon Kindle is on. Switch it on for the people whose books you approve."
+      },
+      "person": {
+        "not_found": "That person no longer exists.",
+        "saved": "Saved Amazon Kindle for {{name}}."
+      },
+      "report": {
+        "needs_person": "Kindle books are approved for a person, not a device.",
+        "no_book": "This refusal doesn't name a Kindle book; there's nothing to approve.",
+        "nobody_on": "Amazon Kindle isn't switched on for anyone."
+      },
+      "request": {
+        "already_decided": "That request was already answered.",
+        "bad_action": "That isn't a way to answer this request.",
+        "declined": "Declined {{title}}.",
+        "not_found": "That request no longer exists."
+      }
+    }
+  },
+  "report": {
+    "reasons": {
+      "kd_book_approved": "You approved this Kindle book for this person.",
+      "kd_book_not_approved": "This Kindle book isn't approved for this person.",
+      "kd_sample_not_approved": "This is a sample of a Kindle book that isn't approved for this person.",
+      "kd_bad_request": "It wasn't clear which Kindle book this was.",
+      "kd_unknown_path": "This part of Amazon's reader is never allowed."
+    },
+    "unapprovable": {
+      "kd_bad_request": "OptiGate couldn't tell which book this was for; there's nothing to approve.",
+      "kd_unknown_path": "OptiGate doesn't know this part of Amazon's reader; there's nothing to approve."
+    }
+  },
+  "setup": {
+    "how": "How to set it up",
+    "steps": "3 steps",
+    "read": "Read",
+    "effect_books": "For the children you turn it on for, only approved books and their samples open at read.amazon.com. A refused one shows in Activity, and they can ask.",
+    "effect_library": "Amazon's library still shows every title and cover.",
+    "effect_app": "It's checked in Chrome. The Kindle app can't download books for them. Books already downloaded there stay readable until removed.",
+    "effect_unchecked": "If OptiGate can't check one of their devices (\"Single pages and shows\" is off), read.amazon.com doesn't open there at all.",
+    "effect_countries": "Amazon's reader sites for other countries don't open on their devices.",
+    "effect_others": "Nobody else is affected."
+  }
+}

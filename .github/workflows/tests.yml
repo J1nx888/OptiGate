@@ -12,12 +12,25 @@ name: Tests
 # Where the jobs run is the repository variable CI_RUNNER: a self-hosted
 # runner label (optigate-ci, .github/self-hosted-runner/start.sh) costs no
 # GitHub-hosted minutes; unset, they run on ubuntu-latest. Jobs for a
-# self-hosted runner wait in the queue until that machine is up.
+# self-hosted runner wait in the queue until that machine is up. The public
+# repository always uses ubuntu-latest, whatever CI_RUNNER says: a stranger's
+# pull request must never run on a machine inside the home network.
+#
+# A push or pull request that changes only Markdown files skips this
+# workflow; docs.yml runs the tests that read them. No shipped code reads a
+# .md file, and docs/security/decrypt_backup.py is not Markdown, so it
+# still runs the suite.
 on:
   push:
     branches: [main]
+    paths-ignore: ["**.md"]
   pull_request:
+    paths-ignore: ["**.md"]
   workflow_dispatch:
+
+# Read-only token: no job writes to the repository (internal #463).
+permissions:
+  contents: read
 
 # A newer push to the same branch replaces a run that is still waiting or
 # running, so a queue that built up while the runner was off costs one run.
@@ -27,7 +40,7 @@ concurrency:
 
 jobs:
   pytest:
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.repository == 'J1nx888/OptiGate' && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -37,21 +50,40 @@ jobs:
 
       - name: Install dependencies
         run: |
-          pip install -r requirements-dev.txt
-          pip install -r dashboard/requirements.txt
+          pip install --require-hashes -r requirements-dev.txt
+          pip install --require-hashes -r dashboard/requirements.txt
 
       # One worker per CPU (pytest-xdist); every test has its own tmp_path,
       # so order does not matter. The 15 slowest tests are listed at the end.
       - name: Run pytest
         run: pytest -v -n auto --durations=15
 
-  # The two Go services' unit tests (internal #125). Pure-logic and knftables-Fake
+      # technitium-builder starts as root with only its compose capabilities
+      # (tests/test_technitium_builder.py). That test
+      # needs root, which this job's user isn't: it runs once more under sudo
+      # where the runner allows it, and must pass, not skip. No bytecode or
+      # cache, so root leaves nothing in the workspace. sudo drops
+      # LD_LIBRARY_PATH, which setup-python's interpreter needs for its
+      # libpython, so it is passed on with PATH.
+      - name: Builder start-up under its own capabilities (root)
+        run: |
+          if ! sudo -n true 2>/dev/null; then
+            echo "::notice::no sudo on this runner: the builder start-up test (root only) didn't run"
+            exit 0
+          fi
+          sudo -n env PATH="$PATH" LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}" PYTHONDONTWRITEBYTECODE=1 \
+            "$(command -v python)" -m pytest -p no:cacheprovider -q \
+            tests/test_technitium_builder.py -k compose_capabilities | tee /tmp/builder-root.txt
+          grep -q "1 passed" /tmp/builder-root.txt
+
+  # The two Go services' unit tests (internal #125), and the module they share with
+  # tunnel-manager (phase3/gocommon, internal #463). Pure-logic and knftables-Fake
   # tests only -- nothing here needs CAP_NET_ADMIN or a real network.
   go:
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.repository == 'J1nx888/OptiGate' && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
     strategy:
       matrix:
-        module: [phase3/arp-worker, phase3/nftables-manager]
+        module: [phase3/arp-worker, phase3/nftables-manager, phase3/gocommon]
     defaults:
       run:
         working-directory: ${{ matrix.module }}
@@ -72,25 +104,62 @@ jobs:
       - name: go test
         run: go test ./...
 
+  # The OptiGate DNS plugin's C# tests (dns-plugin/, docs/backend/dns-plugin.md):
+  # the policy engine against the contract fixture the Python compiler is
+  # tested with (tests/dns_contract/), and the Technitium adapter against the
+  # DLLs of the Technitium version the image runs. Restore uses the lock
+  # files only, like the SPA's --immutable install.
+  dotnet:
+    runs-on: ${{ github.repository == 'J1nx888/OptiGate' && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      # setup-dotnet installs into /usr/share/dotnet unless told otherwise,
+      # and the self-hosted runner's user can't write there (setup-dotnet's
+      # README). The home directory works on both kinds of runner.
+      - name: .NET install directory
+        run: echo "DOTNET_INSTALL_DIR=$HOME/.dotnet" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          global-json-file: dns-plugin/global.json
+
+      - name: Technitium reference DLLs (release archive, or a source build)
+        run: sh dns-plugin/tools/fetch-technitium-refs.sh
+
+      - name: Restore (lock files only)
+        run: dotnet restore dns-plugin/OptiGate.Dns.sln --locked-mode
+
+      - name: dotnet test
+        run: dotnet test dns-plugin/OptiGate.Dns.sln -c Release --no-restore
+
   # Syntax check for every shell script that runs in a container or on the
   # host (internal #125) -- a typo in an entrypoint otherwise shows up only as a
   # crash-looping container.
   shell:
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.repository == 'J1nx888/OptiGate' && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
+      # Each script with the shell it runs under: bash for a bash shebang,
+      # otherwise sh (dash here, as in the Debian images), so a bash-only
+      # construct in a /bin/sh script fails the check. The technitium/lib
+      # files have no shebang: /bin/sh entrypoint.sh sources them.
       - name: sh -n
         run: |
-          for f in setup.sh */entrypoint.sh nic-tuning/*.sh diagnostic-poller/*.sh .github/self-hosted-runner/*.sh; do
-            echo "checking $f"
-            bash -n "$f"
+          for f in setup.sh install.sh */entrypoint.sh nic-tuning/*.sh diagnostic-poller/*.sh .github/self-hosted-runner/*.sh dns-plugin/tools/*.sh technitium/builder/*.sh technitium/lib/*.sh safety-worker/bench/*.sh; do
+            case "$(head -n 1 "$f")" in
+              '#!'*bash*) shell=bash ;;
+              *) shell=sh ;;
+            esac
+            echo "checking $f with $shell"
+            "$shell" -n "$f"
           done
 
   # SPA: lint, format, types, unit/component tests with coverage
   # thresholds, production build (the internal planning notes).
   spa:
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.repository == 'J1nx888/OptiGate' && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
     defaults:
       run:
         working-directory: spa
@@ -101,7 +170,7 @@ jobs:
         with:
           node-version-file: spa/.nvmrc
 
-      - name: Corepack and Yarn (same setup as the dev machine, the internal planning notes)
+      - name: Corepack and Yarn (same setup as the dev machine)
         run: |
           npm config set min-release-age 7 --location=user
           npm install -g corepack
@@ -118,10 +187,10 @@ jobs:
       - run: yarn build
 
   # End-to-end: the built SPA against the real Flask app, desktop and phone,
-  # with axe accessibility checks (the internal planning notes).
+  # with axe accessibility checks (the internal planning notes). No `needs: spa`: Playwright's
+  # webServer builds the SPA itself, so the two run side by side.
   e2e:
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
-    needs: spa
+    runs-on: ${{ github.repository == 'J1nx888/OptiGate' && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
     defaults:
       run:
         working-directory: spa

@@ -14,12 +14,22 @@ exactly as they were (an edited path rule, a changed note), then adds
 any default the stash doesn't have. With no stash, switching on creates
 the defaults.
 
+A site the parent already had a rule for is lent, not replaced: the rule
+is set aside in the row and given back when the integration is switched
+off (common/site_row.py, internal #823). A default row that only names a site
+the player needs leaves the parent's rule for it alone.
+
 Rows are never both live and stashed, and reconcile() makes the tables
 match the switch whatever state it finds.
 
 Every function here writes; call them inside the caller's transaction
-(db.transaction()). YouTube is not handled here yet: its one domain row
-follows its switch through yt_policy.sync_embed_domain().
+(db.transaction()). An integration watched through an embedded player
+(integration_registry.Embed, YouTube) has one domain row, its player's
+host, which follows the switch and its people through
+sync_embed_domain() instead of the stash. set_enabled() and set_person()
+switch such an integration too when its people are rows of
+integration_people (every one but YouTube, whose page sets
+users.youtube_stage): switches_people().
 
 Stdlib only: copied into the proxy image, which has no pip.
 """
@@ -31,6 +41,7 @@ import sqlite3
 import crunchyroll_defaults
 import db
 import integration_registry
+from site_row import SiteRow
 
 STASH_VERSION = 1
 
@@ -71,6 +82,8 @@ _DEFAULT_PATHS = {
         crunchyroll_defaults.SEEDED_PATHS_SETTING,
     ),
 }
+# Default path rules an earlier release gave and this one takes back.
+_RETIRED_PATHS = {integration_registry.CRUNCHYROLL: crunchyroll_defaults.RETIRED_PATHS}
 # Who an integration restricted before it had a per-person switch.
 # Crunchyroll: everyone (a person with no approved show could watch nothing).
 _PEOPLE_BEFORE_SWITCHES_SQL = {integration_registry.CRUNCHYROLL: "SELECT id AS user_id FROM users"}
@@ -85,6 +98,20 @@ def manages_rows(key: str) -> bool:
 def _require(key: str) -> None:
     if not manages_rows(key):
         raise ValueError(f"integration_switch does not manage {key!r}")
+
+
+def switches_people(key: str) -> bool:
+    """Whether set_enabled() / set_person() switch `key` by its
+    decrypted host's domain row: an integration with an embedded player
+    or a site of its own, whose people are rows of integration_people. An
+    unknown key raises."""
+    entry = integration_registry.get(key)
+    return entry.decrypted is not None and key != integration_registry.YOUTUBE
+
+
+def _require_switchable(key: str) -> None:
+    if not (manages_rows(key) or switches_people(key)):
+        raise ValueError(f"integration_switch does not switch {key!r}")
 
 
 def owned_patterns(key: str) -> list[str]:
@@ -148,19 +175,26 @@ def check_stash(document) -> None:
 def set_enabled(conn: sqlite3.Connection, key: str, enabled: bool) -> None:
     """The household switch. Approvals and who is switched on are kept
     either way."""
-    _require(key)
+    _require_switchable(key)
     db.set_setting(conn, integration_registry.get(key).enabled_setting, "1" if enabled else "0")
-    reconcile(conn, key)
+    if manages_rows(key):
+        reconcile(conn, key)
+    else:
+        sync_embed_domain(conn, key)
 
 
 def set_person(conn: sqlite3.Connection, key: str, user_id: int, enabled: bool) -> None:
-    """One person's switch: whether the integration manages them. It does
-    not change what is decrypted."""
-    _require(key)
+    """One person's switch: whether the integration manages them. For a
+    row-managed integration it does not change what is decrypted; for an
+    embedded player or a site of its own, that host is decrypted while
+    anyone is on."""
+    _require_switchable(key)
     if enabled:
         conn.execute("INSERT OR IGNORE INTO integration_people (integration, user_id) VALUES (?, ?)", (key, user_id))
     else:
         conn.execute("DELETE FROM integration_people WHERE integration = ? AND user_id = ?", (key, user_id))
+    if switches_people(key):
+        sync_embed_domain(conn, key)
 
 
 def reconcile(conn: sqlite3.Connection, key: str) -> None:
@@ -185,8 +219,9 @@ def reconcile_all(conn: sqlite3.Connection) -> None:
 
 
 def adopt_restored_rows(conn: sqlite3.Connection, key: str, kept_user_ids: list[int]) -> None:
-    """After a backup that doesn't carry the switches (every format so
-    far) replaced the configuration: the switch follows the backup. Such a
+    """After a backup that doesn't carry the switches (formats 1-7; from
+    format 8 they are restored as they were, common/backup.py) replaced
+    the configuration: the switch follows the backup. Such a
     backup holds the integration's rows exactly when it was on where the
     backup was made, so on a clean install the restore brings back a
     working integration. The people switched on are those who were on
@@ -206,6 +241,42 @@ def adopt_restored_rows(conn: sqlite3.Connection, key: str, kept_user_ids: list[
     reconcile(conn, key)
 
 
+# ---- the decrypted host's domain row (an embedded player's or a site's) ----
+
+def _decrypted(key: str) -> integration_registry.Embed | integration_registry.Site:
+    decrypted = integration_registry.get(key).decrypted
+    if decrypted is None:
+        raise ValueError(f"{key!r} has no embedded player or site")
+    return decrypted
+
+
+def ensure_embed_domain(conn: sqlite3.Connection, key: str) -> int:
+    """Create (or repair) the decrypted host's domains row (the player's
+    or the site's): mode 'bump', for everyone, protected. Called through
+    sync_embed_domain(). Returns its id. kind stays 'generic':
+    authz_helper routes by host name
+    (integration_registry.by_decrypted_host())."""
+    embed = _decrypted(key)
+    return SiteRow(conn, embed.domain_pattern).take("bump", embed.domain_note)
+
+
+def sync_embed_domain(conn: sqlite3.Connection, key: str) -> bool:
+    """Make the decrypted host's domains row (the player's or the site's)
+    match the integration's state:
+    it exists exactly while the household switch is on and at least one
+    person is switched on, and is given back otherwise -- so with the
+    integration off (or unused) the domain list, sni-router's list and
+    what gets decrypted are what they would be without it. Returns
+    whether the row exists afterwards. Call inside the caller's
+    transaction, after changing the switch or a person."""
+    embed = _decrypted(key)
+    if integration_registry.people_switched_on(conn, key):
+        ensure_embed_domain(conn, key)
+        return True
+    SiteRow(conn, embed.domain_pattern).give_back()
+    return False
+
+
 # ---- stash and restore ----
 
 def _stash(conn: sqlite3.Connection, key: str) -> None:
@@ -221,6 +292,8 @@ def _stash(conn: sqlite3.Connection, key: str) -> None:
                 "SELECT pattern FROM domain_paths WHERE domain_id = ? ORDER BY id", (domain_id,))
         ]
         for table, column, target, name in _ASSIGNMENTS:
+            if row["own_rule"] is not None:
+                break  # they are the parent's, and stay with the parent's rule
             entry[target] = [
                 r["name"] for r in conn.execute(
                     f"SELECT t.{name} AS name FROM {table} a JOIN {target} t ON t.id = a.{column} "
@@ -234,7 +307,8 @@ def _stash(conn: sqlite3.Connection, key: str) -> None:
         "ON CONFLICT(integration) DO UPDATE SET data = excluded.data, stashed_at = excluded.stashed_at",
         (key, json.dumps({"version": STASH_VERSION, "domains": domains}, sort_keys=True), db.now_iso()),
     )
-    conn.executemany("DELETE FROM domains WHERE id = ?", [(domain_id,) for domain_id in ids])
+    for entry in domains:
+        SiteRow(conn, entry["pattern"], entry["kind"]).give_back()
 
 
 def _restore(conn: sqlite3.Connection, key: str) -> None:
@@ -243,7 +317,8 @@ def _restore(conn: sqlite3.Connection, key: str) -> None:
         return
     for entry in json.loads(row["data"])["domains"]:
         if conn.execute("SELECT 1 FROM domains WHERE pattern = ?", (entry["pattern"],)).fetchone():
-            continue  # a row with this pattern is live already: it stays as it is
+            _restore_over_a_live_row(conn, key, entry)
+            continue
         domain_id = conn.execute(
             f"INSERT INTO domains ({', '.join(_DOMAIN_COLUMNS)}) VALUES ({', '.join('?' for _ in _DOMAIN_COLUMNS)})",
             [entry[column] for column in _DOMAIN_COLUMNS],
@@ -261,20 +336,35 @@ def _restore(conn: sqlite3.Connection, key: str) -> None:
     conn.execute("DELETE FROM integration_stash WHERE integration = ?", (key,))
 
 
+def _restore_over_a_live_row(conn: sqlite3.Connection, key: str, entry: dict) -> None:
+    """The integration's own site is taken from the parent's rule. Any
+    other live row stays as it is."""
+    path_domain, _paths, _setting = _DEFAULT_PATHS.get(key, (None, (), None))
+    site = SiteRow(conn, entry["pattern"], entry["kind"])
+
+    if entry["pattern"] == path_domain and not site.is_taken():
+        site.replace_paths(site.take(entry["mode"], entry["note"]), entry["paths"])
+
+
 def _ensure_defaults(conn: sqlite3.Connection, key: str) -> None:
-    """Every default domain row exists and is protected, without touching
-    what an admin edited (mode, note). Path rules: only the ones this
+    """Every default domain row exists, without touching what an admin
+    edited (mode, note) or the parent's own rule for a site the player
+    needs. The integration's own site is always its row: a parent's rule
+    for it is set aside. Path rules: only the ones this
     install has not been given before, so a rule the admin deleted stays
-    deleted and a rule added in a later release arrives once (internal #63)."""
+    deleted and a rule added in a later release arrives once (internal #63). A
+    retired rule this install was given is removed once, so one the admin
+    adds again later stays (internal #463)."""
     path_domain, paths, record_setting = _DEFAULT_PATHS.get(key, (None, (), None))
-    had_path_domain = path_domain is not None and conn.execute(
-        "SELECT 1 FROM domains WHERE pattern = ?", (path_domain,)).fetchone() is not None
+    had_path_domain = False
     for row in _DEFAULT_DOMAINS[key]():
-        conn.execute(
-            "INSERT INTO domains (pattern, mode, kind, is_global, protected, note, created_at) "
-            "VALUES (?, ?, ?, 1, 1, ?, ?) ON CONFLICT(pattern) DO UPDATE SET protected = 1",
-            (row["pattern"], row["mode"], row["kind"], row["note"], db.now_iso()),
-        )
+        site = SiteRow(conn, row["pattern"], row["kind"])
+        if row["pattern"] == path_domain:
+            had_path_domain = site.is_taken()
+        elif not site.is_free():
+            continue
+        if not site.is_taken():
+            site.take(row["mode"], row["note"])
     if path_domain is None:
         return
     recorded = db.get_setting(conn, record_setting)
@@ -283,8 +373,15 @@ def _ensure_defaults(conn: sqlite3.Connection, key: str) -> None:
     elif recorded is not None:
         given = set(json.loads(recorded))
     else:
-        given = set(paths)  # a row from before records were kept already has every rule
+        # A row from before records were kept already has every rule, retired ones included.
+        given = set(paths) | set(_RETIRED_PATHS.get(key, ()))
     domain_id = conn.execute("SELECT id FROM domains WHERE pattern = ?", (path_domain,)).fetchone()["id"]
+    retired = given & set(_RETIRED_PATHS.get(key, ()))
+    conn.executemany(
+        "DELETE FROM domain_paths WHERE domain_id = ? AND pattern = ?",
+        [(domain_id, pattern) for pattern in retired],
+    )
+    given -= retired
     conn.executemany(
         "INSERT OR IGNORE INTO domain_paths (domain_id, pattern) VALUES (?, ?)",
         [(domain_id, pattern) for pattern in paths if pattern not in given],

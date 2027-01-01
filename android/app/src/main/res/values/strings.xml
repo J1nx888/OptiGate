@@ -1,0 +1,264 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">OptiGate</string>
+
+    <string name="not_owner_title">OptiGate isn\'t set up on this phone</string>
+    <string name="not_owner_text">A parent sets it up from a computer, with the phone on a cable and every account removed from the phone:\n\nadb shell dpm set-device-owner %1$s/.AdminReceiver\n\nThe steps are on the dashboard: the phone\'s device page, Manage this phone.</string>
+
+    <string name="setup_title">Set up OptiGate</string>
+    <string name="setup_recovery">This is the phone\'s recovery code. Keep it in the password manager and on paper. With it a parent can remove OptiGate from this phone without the box, even if the box is gone for good. Day to day, use the 6-digit parent code from the dashboard instead. It is shown only now: leaving this screen before scanning makes a new one.</string>
+    <string name="setup_confirm">Type the code from where you saved it, to check it was saved right.</string>
+    <string name="setup_confirm_wrong">That isn\'t the code shown above. Check the copy you saved, fix it, and type it again.</string>
+    <string name="setup_code_lost">Android restarted OptiGate while the scanner was open, so it made a new recovery code. Save the new code below, type it back, and scan again.</string>
+    <string name="setup_scan">Scan the code on the dashboard</string>
+    <string name="setup_scan_prompt">Scan the code from Manage this phone</string>
+    <string name="setup_enrolling">Setting up protection…</string>
+
+    <string name="status_title">OptiGate</string>
+    <string name="status_protected">Protection is on.</string>
+    <string name="status_unprotected">Protection is off.</string>
+    <string name="status_last_report">Last report to the box: %1$s</string>
+    <string name="status_never">not yet</string>
+    <string name="status_report_failed">The last report didn\'t reach the box: %1$s</string>
+    <string name="status_ca_refused">Android didn\'t install the box\'s certificate, so some websites may show a warning. Everything else works. OptiGate tries again at every check-in.</string>
+    <string name="status_update_failed">The last app update didn\'t install: %1$s</string>
+    <string name="status_check_in">Check in now</string>
+    <string name="battery_text">Battery optimization is on for OptiGate, so deep sleep can hold back its reports to the box.</string>
+    <string name="battery_button">Let OptiGate run in the background</string>
+    <string name="add_account_button">Add account</string>
+    <string name="apps_title">Your apps</string>
+    <string name="apps_waiting">Waiting for a parent</string>
+    <string name="apps_waiting_note">Paused until a parent approves it</string>
+    <string name="apps_not_approved">Not approved</string>
+    <string name="apps_not_approved_note">Removed or hidden</string>
+    <string name="apps_approved">Approved</string>
+    <string name="apps_none">No apps to approve yet.</string>
+    <string name="apps_store">Play Store</string>
+    <string name="apps_store_description">Open %1$s in the Play Store</string>
+    <string name="time_title">Today\'s time</string>
+    <plurals name="time_left">
+        <item quantity="one">%1$d minute left today</item>
+        <item quantity="other">%1$d minutes left today</item>
+    </plurals>
+    <string name="time_up">Time\'s up for today</string>
+    <string name="time_unlimited">No limit for the rest of today</string>
+    <string name="time_ask">Ask</string>
+    <string name="time_ask_description">Ask a parent for more time on %1$s</string>
+    <string name="group_heading">%1$s (%2$d)</string>
+    <plurals name="group_open">
+        <item quantity="one">%1$s, %2$d app. Show it.</item>
+        <item quantity="other">%1$s, %2$d apps. Show them.</item>
+    </plurals>
+    <plurals name="group_close">
+        <item quantity="one">%1$s, %2$d app. Hide it.</item>
+        <item quantity="other">%1$s, %2$d apps. Hide them.</item>
+    </plurals>
+    <string name="status_card_title">This phone</string>
+    <string name="setup_card_title">Finish setting up</string>
+    <string name="battery_card_title">Background reports</string>
+    <string name="parent_card_note">For a parent only.</string>
+    <string name="error_no_screen">This phone doesn\'t have that screen.</string>
+    <string name="check_in_running">Checking in with the box…</string>
+    <string name="check_in_wait">Checked in moments ago. Try again in a little while.</string>
+    <string name="check_in_done">Checked in at %1$s.</string>
+
+    <string name="finish_text">Add the child\'s Google account now, then tap Finish setup. After that, accounts can\'t be added or removed on this phone.</string>
+    <string name="finish_button">Finish setup</string>
+
+    <string name="parent_title">Parent options</string>
+    <string name="parent_code_hint">Parent code or recovery code</string>
+    <string name="parent_where">The parent code has 6 digits: it\'s on the dashboard, on this phone\'s device page, or in your authenticator app. The 20-character recovery code works too.</string>
+    <string name="parent_unlock">Unlock</string>
+    <string name="parent_wrong">That code is wrong.</string>
+    <string name="parent_checking">Checking the code…</string>
+    <string name="parent_unchecked">The code wasn\'t checked. Try again.</string>
+    <string name="parent_mistyped">That isn\'t a code: a parent code has 6 digits, a recovery code 20 letters and digits.</string>
+    <string name="parent_locked">Too many wrong codes. Try again in %1$d minutes.</string>
+    <string name="parent_accounts">Allow account changes</string>
+    <string name="parent_accounts_done">Accounts can be changed. Tap Finish setup when you\'re done.</string>
+    <string name="parent_remove">Remove management from this phone</string>
+    <string name="parent_remove_confirm">This lifts every restriction, turns off the always-on VPN and lets OptiGate be uninstalled. OptiGate on the dashboard is told if it can be reached; if not, remove management on the dashboard too.</string>
+    <string name="parent_remove_yes">Remove management</string>
+    <string name="parent_closed">That wasn\'t done: Parent options closed first. Open them and try again.</string>
+    <string name="parent_close">Close parent options</string>
+    <string name="parent_more_title">More</string>
+    <string name="bypass_title">Emergency: OptiGate is down</string>
+    <string name="bypass_note">Only for when OptiGate isn\'t working and this phone has no internet. This turns OptiGate\'s filtering off on this phone. A backup filter (Cloudflare for Families) still blocks adult and malware sites. Apps, screen time and safety scanning keep working. OptiGate logs it and tells the parents once it can be reached. If OptiGate answers but sites still don\'t load, pick a time instead of Until OptiGate is back.</string>
+    <string name="bypass_until_back">Until OptiGate is back</string>
+    <string name="bypass_1_hour">1 hour</string>
+    <string name="bypass_4_hours">4 hours</string>
+    <string name="bypass_12_hours">12 hours</string>
+    <string name="bypass_choice_description">Turn off OptiGate filtering: %1$s</string>
+    <string name="bypass_confirm_title">Turn off OptiGate filtering?</string>
+    <string name="bypass_confirm">Filtering stays off: %1$s. Meanwhile only the backup filter blocks sites. If the time runs out while OptiGate is still down, this phone has no internet again.</string>
+    <string name="bypass_confirm_yes">Turn off filtering</string>
+    <string name="bypass_started">OptiGate\'s filtering is off. The backup filter is on.</string>
+    <string name="bypass_ended">OptiGate\'s filtering is back on.</string>
+    <string name="bypass_end">Turn OptiGate filtering back on</string>
+    <string name="bypass_on_until_back">OptiGate\'s filtering is off until OptiGate is back. A parent turned it off; a backup filter is on.</string>
+    <string name="bypass_on_until">OptiGate\'s filtering is off until %1$s. A parent turned it off; a backup filter is on.</string>
+    <string name="bypass_past">Past emergencies</string>
+    <string name="bypass_past_line">%1$s to %2$s, with the %3$s, %4$s</string>
+    <string name="bypass_code_parent">parent code</string>
+    <string name="bypass_code_recovery">recovery code</string>
+    <string name="bypass_ended_box_back">ended when OptiGate was back</string>
+    <string name="bypass_ended_time_up">ended when the time ran out</string>
+    <string name="bypass_ended_on_phone">ended on this phone</string>
+    <string name="bypass_ended_dashboard">ended from the dashboard</string>
+    <string name="bypass_ended_removed">ended when management was removed</string>
+    <string name="right_now_title">Right now</string>
+    <string name="right_now_note">Works without signal. OptiGate on the dashboard hears about it at the next check-in.</string>
+    <string name="right_now_paused">A parent paused this phone.</string>
+    <string name="right_now_locked">A parent locked this phone to calls only.</string>
+    <string name="right_now_end_pause">End the pause</string>
+    <string name="right_now_unlock">Unlock</string>
+    <string name="right_now_bedtime">Bedtime until %1$s</string>
+    <string name="right_now_downtime">Downtime until %1$s</string>
+    <string name="right_now_off_30">Off 30 min</string>
+    <string name="right_now_off_60">Off 1 hour</string>
+    <string name="right_now_off_rest">Off until it ends</string>
+    <string name="right_now_off_description">Bedtime or downtime: %1$s</string>
+    <string name="right_now_screen_time_off">Bedtime and downtime are off until %1$s.</string>
+    <string name="right_now_add_title">Add time for today</string>
+    <string name="right_now_whole_phone">Whole phone</string>
+    <string name="right_now_add_15">+15 min</string>
+    <string name="right_now_add_60">+1 hour</string>
+    <string name="right_now_add_unlimited">No limit today</string>
+    <string name="right_now_add_description">%1$s for %2$s</string>
+    <string name="right_now_added">Time added for today.</string>
+    <string name="right_now_hold_ended">Ended. The phone\'s apps are back.</string>
+    <string name="right_now_single_app">Single-app mode is on: only one app and calls work.</string>
+    <string name="right_now_end_single_app">End single-app mode</string>
+    <string name="right_now_single_app_ended">Single-app mode ended.</string>
+    <string name="single_app_title">Hand over one app</string>
+    <string name="single_app_note">Pin the phone to one app before handing it to someone younger. Calls still work. It stays on until you end it with your PIN or fingerprint.</string>
+    <string name="single_app_no_lock">Set a screen lock (PIN, pattern or password) in Settings first: it\'s what ends this mode.</string>
+    <string name="single_app_choose">Choose an app</string>
+    <string name="single_app_start">Start</string>
+    <string name="single_app_start_description">Start single-app mode with %1$s</string>
+    <string name="single_app_confirm_title">Only %1$s?</string>
+    <string name="single_app_confirm">Only %1$s and calls will work, with no notifications, until you end it with your PIN or fingerprint. Back and Home show OptiGate\'s screen.</string>
+    <string name="single_app_failed">Single-app mode couldn\'t start.</string>
+    <string name="single_app_on">Only %1$s and calls work right now.</string>
+    <string name="single_app_open">Open %1$s</string>
+    <string name="single_app_call">Call</string>
+    <string name="single_app_end">End single-app mode</string>
+    <string name="single_app_parent_note">Forgot the PIN? A parent\'s code ends it too.</string>
+    <string name="single_app_parent">Parent options</string>
+    <string name="right_now_screen_time_done">Bedtime and downtime are off for now.</string>
+    <string name="cancel">Cancel</string>
+
+    <string name="removed_title">OptiGate no longer manages this phone</string>
+    <string name="removed_text">Every restriction is lifted. You can uninstall OptiGate from Settings, Apps.</string>
+
+    <string name="notice_channel">Install approvals</string>
+    <plurals name="notice_waiting_title">
+        <item quantity="one">%1$s is waiting for a parent</item>
+        <item quantity="other">%2$d apps are waiting for a parent</item>
+    </plurals>
+    <string name="notice_waiting_text">It won\'t open until a parent approves it on the dashboard.</string>
+    <plurals name="notice_removed_title">
+        <item quantity="one">%1$s was removed</item>
+        <item quantity="other">%2$d apps were removed</item>
+    </plurals>
+    <string name="notice_removed_text">A parent didn\'t approve it, so it was removed. Installing it again removes it again.</string>
+    <plurals name="notice_approved_title">
+        <item quantity="one">A parent approved %1$s</item>
+        <item quantity="other">A parent approved %2$d apps</item>
+    </plurals>
+    <string name="notice_approved_text">It opens now.</string>
+
+    <string name="screen_time_channel">Bedtime and downtime</string>
+    <string name="bedtime_title">Bedtime until %1$s</string>
+    <string name="bedtime_text">Apps are paused until then. Calls, texts and the clock still work.</string>
+    <string name="downtime_title">Downtime until %1$s</string>
+    <string name="downtime_text">Paused until then: %1$s</string>
+    <string name="downtime_only_text">Only these work until then: %1$s, and calls.</string>
+    <string name="downtime_calls_text">Only calls work until then.</string>
+
+    <string name="reminder_channel">Reminders</string>
+    <string name="reminder_title">Reminders</string>
+    <string name="reminder_note">With a sound, before bedtime or downtime starts, before downtime ends, and before a daily limit runs out.</string>
+    <plurals name="reminder_lead">
+        <item quantity="one">%1$d minute before</item>
+        <item quantity="other">%1$d minutes before</item>
+    </plurals>
+    <string name="reminder_silenced">This phone\'s settings have turned off OptiGate\'s reminders or their sound.</string>
+    <string name="reminder_settings">Open notification settings</string>
+    <plurals name="reminder_bedtime">
+        <item quantity="one">Bedtime in %1$d minute</item>
+        <item quantity="other">Bedtime in %1$d minutes</item>
+    </plurals>
+    <string name="reminder_bedtime_text">It starts at %1$s. Apps pause then; calls, texts and the clock still work.</string>
+    <plurals name="reminder_downtime">
+        <item quantity="one">Downtime in %1$d minute</item>
+        <item quantity="other">Downtime in %1$d minutes</item>
+    </plurals>
+    <string name="reminder_downtime_text">It starts at %1$s. Some apps pause then.</string>
+    <plurals name="reminder_downtime_ends">
+        <item quantity="one">Downtime ends in %1$d minute</item>
+        <item quantity="other">Downtime ends in %1$d minutes</item>
+    </plurals>
+    <string name="reminder_downtime_ends_text">It ends at %1$s.</string>
+
+    <string name="limit_channel">Daily limits</string>
+    <string name="limit_up_phone">Today\'s phone time is used up</string>
+    <string name="limit_up_phone_text">Apps are paused until midnight. Calls, texts and the clock still work.</string>
+    <string name="limit_up_app">Time\'s up for %1$s today</string>
+    <string name="limit_up_app_text">It\'s paused until midnight.</string>
+    <string name="limit_waiting">You asked a parent for more time.</string>
+    <string name="limit_declined">A parent said no for today.</string>
+    <string name="limit_ask">Ask for more time</string>
+    <plurals name="limit_warning_phone">
+        <item quantity="one">%1$d minute of phone time left today</item>
+        <item quantity="other">%1$d minutes of phone time left today</item>
+    </plurals>
+    <plurals name="limit_warning_app">
+        <item quantity="one">%2$d minute left in %1$s today</item>
+        <item quantity="other">%2$d minutes left in %1$s today</item>
+    </plurals>
+    <string name="limit_warning_text">Then it pauses until midnight, unless a parent adds time.</string>
+    <plurals name="limit_granted_phone">
+        <item quantity="one">A parent added %1$d minute</item>
+        <item quantity="other">A parent added %1$d minutes</item>
+    </plurals>
+    <plurals name="limit_granted_app">
+        <item quantity="one">A parent added %1$d minute for %2$s</item>
+        <item quantity="other">A parent added %1$d minutes for %2$s</item>
+    </plurals>
+    <string name="limit_granted_text">For today only.</string>
+    <string name="hold_channel">Paused or locked by a parent</string>
+    <string name="hold_pause_title">A parent paused this phone</string>
+    <string name="hold_pause_text">Only calls, texts, the clock and bedtime apps work until a parent ends the pause.</string>
+    <string name="hold_lock_title">A parent locked this phone</string>
+    <string name="hold_lock_text">Only calls work until a parent unlocks it. Emergency calls always work.</string>
+    <string name="limit_unlimited_phone">A parent turned off the limit for the rest of today</string>
+    <string name="limit_unlimited_app">A parent turned off the limit on %1$s for the rest of today</string>
+    <string name="limit_no_access_title">Usage access is off</string>
+    <string name="limit_no_access_text">OptiGate can\'t count screen time, so apps are paused until a parent turns usage access back on.</string>
+    <string name="limit_asked">Asked a parent for more time.</string>
+    <string name="limit_ask_refused">Couldn\'t ask: %1$s</string>
+    <string name="limit_ask_offline">Couldn\'t ask: the box can\'t be reached. Try again with signal.</string>
+    <string name="location_channel">Location sharing</string>
+    <string name="location_notice_title">Location is shared</string>
+    <string name="location_notice_text">Your parents can see where this phone is.</string>
+    <string name="channel_channel">Connection to OptiGate</string>
+    <string name="channel_notice_title">Connected to OptiGate</string>
+    <string name="channel_notice_text">Your parents’ changes reach this phone right away.</string>
+    <string name="message_channel">Messages from parents</string>
+    <string name="message_title">Message from %1$s</string>
+    <string name="messages_card_title">Messages</string>
+    <string name="messages_from">From %1$s, %2$s</string>
+    <string name="messages_copy">Copy</string>
+    <string name="messages_copy_description">Copy the message from %1$s</string>
+    <string name="messages_copied">Message copied</string>
+    <string name="messages_clip_label">Message from a parent</string>
+    <string name="status_location_shared">Location is shared: your parents can see where this phone is.</string>
+
+    <string name="error_box">The box refused: %1$s</string>
+    <string name="error_clock">The phone\'s clock and the box\'s clock are more than 5 minutes apart. Turn on automatic date and time on the phone and try again. If that doesn\'t help, the box\'s clock is wrong.</string>
+    <string name="error_network">The box couldn\'t be reached. Is the phone on the home Wi-Fi?</string>
+    <string name="error_other">Something went wrong: %1$s</string>
+    <string name="text_screen_label">OptiGate safety: texts and searches</string>
+    <string name="text_screen_description">A parent turned on safety scanning. OptiGate reads the conversations open in Google Messages and its message notifications, to check sent and received texts, and the searches made in Chrome and the Google app once they are submitted. It reads only those apps, and never what is being typed.</string>
+</resources>

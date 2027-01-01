@@ -1,0 +1,58 @@
+{
+  "bump_deny_rules": [],
+  "youtube_player_rules": [
+    {
+      "action": "deny",
+      "block_page": true,
+      "clients": [
+        "192.168.1.200"
+      ],
+      "match": {
+        "exact": [
+          "m.youtube.com",
+          "music.youtube.com",
+          "www.youtube.com",
+          "www.youtubeeducation.com",
+          "youtube.com",
+          "youtube.googleapis.com"
+        ]
+      },
+      "report": null
+    },
+    {
+      "action": "deny",
+      "block_page": true,
+      "clients": [
+        "192.168.1.201",
+        "192.168.1.202"
+      ],
+      "match": {
+        "exact": [
+          "m.youtube.com",
+          "music.youtube.com",
+          "www.youtube-nocookie.com",
+          "www.youtube.com",
+          "www.youtubeeducation.com",
+          "youtube.com",
+          "youtube.googleapis.com"
+        ]
+      },
+      "report": null
+    },
+    {
+      "action": "bypass",
+      "clients": [
+        "192.168.1.200"
+      ],
+      "match": {
+        "exact": [
+          "www.youtube-nocookie.com"
+        ]
+      },
+      "qtypes": [
+        "A",
+        "AAAA"
+      ]
+    }
+  ]
+}

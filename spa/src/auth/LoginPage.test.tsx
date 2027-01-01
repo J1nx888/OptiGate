@@ -12,7 +12,7 @@ import { LoginPage } from './LoginPage';
 const routes = [
   { path: '/login', element: <LoginPage /> },
   { path: '/users', element: <h1>Users stand-in</h1> },
-  { path: '/report', element: <h1>Report stand-in</h1> },
+  { path: '/home', element: <h1>Home stand-in</h1> },
 ];
 
 describe('LoginPage', () => {
@@ -26,6 +26,8 @@ describe('LoginPage', () => {
           csrf_token: 't',
           expires_at: '2026-10-06T00:00:00Z',
           idle_timeout_seconds: 43200,
+          remote: false,
+          admin_phone: null,
         });
       }),
     );
@@ -45,6 +47,8 @@ describe('LoginPage', () => {
           csrf_token: 't',
           expires_at: '2026-10-06T00:00:00Z',
           idle_timeout_seconds: 43200,
+          remote: false,
+          admin_phone: null,
         }),
       ),
     );
@@ -52,7 +56,7 @@ describe('LoginPage', () => {
     await userEvent.type(screen.getByLabelText('Username'), 'admin');
     await userEvent.type(screen.getByLabelText('Password'), 'secret');
     await userEvent.click(screen.getByRole('button', { name: 'Sign in' }));
-    expect(await screen.findByRole('heading', { name: 'Report stand-in' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Home stand-in' })).toBeInTheDocument();
   });
 
   it('shows the translated server message for wrong credentials', async () => {

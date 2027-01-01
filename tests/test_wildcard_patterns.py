@@ -123,6 +123,7 @@ def test_the_startup_migration_escapes_legacy_patterns(conn):
             (p, db.now_iso()),
         )
 
+    conn.execute("PRAGMA user_version = 0")  # an older database
     db.init_db(conn)
 
     assert conn.execute("SELECT pattern FROM adguard_allowlist").fetchone()[0] == r"[a-z0-9_-]*\.fbcdn\.net"
@@ -145,6 +146,7 @@ def test_the_startup_migration_anchors_a_stale_homepage_path_rule(conn):
     for domain_id, pattern in ((stale, "^/"), (stale, r"^/comics/one\-comic"), (both, "^/"), (both, "^/$")):
         conn.execute("INSERT INTO domain_paths (domain_id, pattern) VALUES (?, ?)", (domain_id, pattern))
 
+    conn.execute("PRAGMA user_version = 0")  # an older database
     db.init_db(conn)
 
     def rules(domain_id):

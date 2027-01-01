@@ -5,6 +5,8 @@ from __future__ import annotations
 from flask import Response, jsonify
 
 from services import schedules
+from services.screen_time import APP_MODES, MAX_APPS as MAX_PHONE_APPS
+from services.screen_time import ScreenTime
 from services.timefmt import household_tz_name
 from webapi import context, payload, responses
 
@@ -31,6 +33,7 @@ def register(bp) -> None:
             context.conn(), name=body.text("name", max_len=200), windows=_windows(body),
             time_zone=body.text("time_zone", max_len=64, default="UTC"), lockout_all=body.flag("lockout_all"),
             is_fallback=body.flag("is_fallback"),
+            access=None if body.raw("access") is None else body.access(),
         )
         return responses.notice(notice, status=201, id=schedule_id)
 
@@ -65,7 +68,16 @@ def register(bp) -> None:
     @bp.get("/schedules/<int:schedule_id>")
     def get_schedule(schedule_id: int):
         conn = context.conn()
-        return jsonify(schedules.detail(conn, schedule_id, household_tz_name(conn)))
+        detail = schedules.detail(conn, schedule_id, household_tz_name(conn))
+        return jsonify({**detail, "phone_apps": ScreenTime(conn).schedule_view(schedule_id)})
+
+    @bp.put("/schedules/<int:schedule_id>/apps")
+    def put_schedule_apps(schedule_id: int):
+        conn = context.conn()
+        body = payload.json_body()
+        packages = body.text_list("packages", max_items=MAX_PHONE_APPS)
+        mode = body.choice("mode", (*APP_MODES, None))
+        return responses.notice(ScreenTime(conn).set_schedule_apps(schedule_id, packages, mode))
 
     @bp.put("/schedules/<int:schedule_id>")
     def put_schedule(schedule_id: int):

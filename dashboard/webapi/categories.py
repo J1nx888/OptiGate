@@ -4,6 +4,7 @@ from __future__ import annotations
 from flask import Response, jsonify, request
 
 from services import categories, pagination
+from services.kid_home import SiteAddress
 from webapi import context, payload, responses
 from webapi.errors import ApiError
 
@@ -23,10 +24,8 @@ def register(bp) -> None:
         if not domain:
             raise ApiError(400, "validation.required", "domain is required.", params={"field": "domain"},
                            field="domain")
-        if len(domain) > 253:
-            raise ApiError(400, "validation.too_long", "domain is too long (253 characters max).",
-                           params={"field": "domain"}, field="domain")
-        return jsonify({"domain": domain, "results": categories.lookup(context.conn(), domain)})
+        host = SiteAddress(domain).host  # a pasted web address counts as its site
+        return jsonify({"domain": host, "results": categories.lookup(context.conn(), host)})
 
     @bp.post("/categories")
     def create_category():

@@ -11,6 +11,8 @@ DB these tests set up.
 from __future__ import annotations
 
 import http.client
+import threading
+import time
 from urllib.parse import urlencode
 
 import pytest
@@ -159,6 +161,17 @@ def test_successful_login_authenticates_the_device_and_shows_success(server, con
     row = conn.execute("SELECT is_authenticated, user_id FROM devices WHERE id = ?", (device_id,)).fetchone()
     assert row["is_authenticated"] == 1
     assert row["user_id"] == user_id
+
+
+def test_a_child_signing_in_on_a_device_without_an_owner_gives_it_one(server, conn):
+    identity.record_binding(conn, MAC_A, IP_1, source="rtnetlink")
+    conn.execute("UPDATE devices SET needs_owner = 1 WHERE mac_address = ?", (MAC_A,))
+    user_id = _add_user(conn, "kid1", "correcthorse")
+
+    _post(server, "kid1", "correcthorse")
+
+    row = conn.execute("SELECT user_id, needs_owner FROM devices WHERE mac_address = ?", (MAC_A,)).fetchone()
+    assert (row["user_id"], row["needs_owner"]) == (user_id, 0)
 
 
 def test_login_matches_username_case_insensitively(server, conn):
@@ -580,6 +593,48 @@ def test_portal_and_block_page_handlers_time_out_idle_connections():
 
 
 
+def test_guesses_sent_together_are_checked_five_times_at_most_and_two_at_once_gh823(server, conn, monkeypatch):
+    identity.record_binding(conn, MAC_A, IP_1, source="rtnetlink")
+    _add_user(conn, "kid1", "correcthorse")
+    lock = threading.Lock()
+    running, most_at_once, checked = 0, 0, 0
+
+    def slow_check(_password, _encoded):
+        nonlocal running, most_at_once, checked
+        with lock:
+            running, checked = running + 1, checked + 1
+            most_at_once = max(most_at_once, running)
+        time.sleep(0.1)
+        with lock:
+            running -= 1
+        return False
+
+    monkeypatch.setattr(captive_portal_server.auth, "verify_password", slow_check)
+    pages: list[str] = []
+    threads = [threading.Thread(target=lambda: pages.append(_post(server, "kid1", "wrong")[1])) for _ in range(12)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert checked == captive_portal_server._MAX_ATTEMPTS
+    assert most_at_once == captive_portal_server._PASSWORD_CHECKS_AT_ONCE
+    assert sum("too many attempts" in page.lower() for page in pages) == 12 - checked
+
+
+def test_right_passwords_never_use_up_the_limit_and_leave_wrong_ones_counted(server, conn):
+    identity.record_binding(conn, MAC_A, IP_1, source="rtnetlink")
+    _add_user(conn, "kid1", "correcthorse")
+    for _ in range(captive_portal_server._MAX_ATTEMPTS - 1):
+        _post(server, "kid1", "wrong")
+
+    for _ in range(captive_portal_server._ACCOUNT_MAX_ATTEMPTS):
+        assert "signed in" in _post(server, "kid1", "correcthorse")[1].lower()
+
+    _post(server, "kid1", "wrong")
+    assert "too many attempts" in _post(server, "kid1", "correcthorse")[1].lower()
+
+
 def test_an_account_is_rate_limited_across_source_ips(server, conn):
     """internal #79: the per-IP limit alone let a device rotate IPs for
     unlimited guesses at one account. Simulated by resetting the per-IP
@@ -596,6 +651,15 @@ def test_an_account_is_rate_limited_across_source_ips(server, conn):
 
     assert "too many attempts" in body.lower()
     assert conn.execute("SELECT is_authenticated FROM devices WHERE mac_address = ?", (MAC_A,)).fetchone()[0] == 0
+
+
+def test_blank_logins_and_made_up_names_hold_no_memory_in_the_account_limiter_gh463(server, conn):
+    identity.record_binding(conn, MAC_A, IP_1, source="rtnetlink")
+    for n in range(captive_portal_server._MAX_ATTEMPTS - 1):
+        _post(server, f"nobody-{n}-" + "x" * 1000, "")
+        _post(server, f"stranger-{n}", "wrong")
+
+    assert captive_portal_server._ACCOUNT_LIMITER.key_count() == 0
 
 
 def test_admin_check_hashes_even_for_a_wrong_username(monkeypatch):
@@ -631,7 +695,7 @@ def test_login_page_shows_this_devices_ip_and_mac_for_a_parent(server, conn):
     _, body, _ = _get(server)
     assert IP_1 in body
     assert MAC_A in body
-    assert "Devices awaiting login" in body
+    assert "New on the network" in body
 
 
 def test_login_page_says_when_the_mac_is_not_known_yet(server):

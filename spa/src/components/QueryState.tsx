@@ -9,7 +9,8 @@ import { useServerText } from '@/i18n/useServerText';
 
 import { FullPageSpinner } from './FullPageSpinner';
 
-/** Loading / error / content for one query. */
+/** Loading / error / content for one query. A refresh that fails leaves
+ *  what is loaded, and anything typed in it, under the error. */
 export function QueryState<T>({
   query,
   children,
@@ -20,20 +21,22 @@ export function QueryState<T>({
   const { t } = useTranslation();
   const serverText = useServerText();
   if (query.isPending) return <FullPageSpinner />;
-  if (query.isError) {
-    const error = ApiError.from(query.error);
-    return (
-      <Alert
-        severity="error"
-        action={
-          <Button color="inherit" size="small" onClick={() => void query.refetch()}>
-            {t('actions.retry')}
-          </Button>
-        }
-      >
-        {serverText(error)}
-      </Alert>
-    );
-  }
-  return <>{children(query.data)}</>;
+  return (
+    <>
+      {query.isError && (
+        <Alert
+          severity="error"
+          sx={{ mb: query.data === undefined ? 0 : 2 }}
+          action={
+            <Button color="inherit" size="small" onClick={() => void query.refetch()}>
+              {t('actions.retry')}
+            </Button>
+          }
+        >
+          {serverText(ApiError.from(query.error))}
+        </Alert>
+      )}
+      {query.data !== undefined && children(query.data)}
+    </>
+  );
 }

@@ -1,17 +1,16 @@
 """common/site_policy.py (internal #174): is a site blocked for one device right
-now by the household's own rules. The parity tests at the end build the
-controller's real DNS rules for the same data and require the same
+now by the household's own rules. The parity tests at the end compile the
+controller's real DNS policy for the same data and require the same
 answer for every device and host."""
 from __future__ import annotations
 
-import re
 from datetime import datetime, timezone
 
 import pytest
 
-import adguard_sync
 import db
 import identity
+from compiled_policy import CompiledPolicy
 from site_policy import Block, SitePolicy
 
 ZONE = "America/New_York"
@@ -184,8 +183,8 @@ def test_always_allow_for_the_exact_entry_lifts_the_block_for_that_person_only(h
 
 
 def test_a_category_entry_that_is_also_a_managed_domain_follows_the_domains_grants(household, conn):
-    """build_category_deny_rules() leaves a device out when the pattern is
-    a managed domain it was given."""
+    """The category's DNS deny spares a device when the pattern is a
+    managed domain it was given (dns_rules.CategoryExceptions)."""
     assert _block(conn, ALEX_IP, "chess.example") is None
     assert _block(conn, SAM_IP, "chess.example") == Block("domain")
 
@@ -212,6 +211,21 @@ def test_no_socket_is_opened_to_answer(household, conn, monkeypatch):
     assert _block(conn, ALEX_IP, "unlisted.example") is None
 
 
+def test_a_service_on_several_hosts_reports_the_first_blocked_one_in_order(household, conn):
+    """first_block() is the "is this service blocked right now, and why"
+    every curated integration asks over its own host list."""
+    sam = _row(conn, SAM_IP)
+    policy = SitePolicy(conn)
+
+    assert policy.first_block(sam, ["unlisted.example", "private.example", "video.example"], DURING_SCHOOL) == Block(
+        "domain")
+    assert policy.first_block(sam, ["unlisted.example", "video.example", "private.example"], DURING_SCHOOL).kind == (
+        "schedule")
+    assert policy.first_block(sam, ["unlisted.example", "video.example"], AFTER_SCHOOL) is None
+    assert policy.first_block(sam, [], DURING_SCHOOL) is None
+    assert policy.first_block(None, ["private.example"]) is None
+
+
 def test_youtubes_own_block_check_follows_the_same_rules(household, conn):
     """yt_block asks SitePolicy: a category entry that is also a managed
     domain given to the person does not block YouTube, as the DNS rule
@@ -232,57 +246,87 @@ def test_youtubes_own_block_check_follows_the_same_rules(household, conn):
 
 # ---- parity with the controller's rules ----
 
-def _denied_by_the_rules(rules: list[str], ip: str, host: str) -> bool:
-    """Whether the controller's deny rules stop `host` for the device at
-    `ip`. Its allow rules here only free hosts from AdGuard's own lists."""
-    for rule in rules:
-        is_allow, body, client_ips, _ = adguard_sync._split_rule(rule)
-
-        if is_allow or not re.search(body, host):
-            continue
-
-        if client_ips is None or ip in client_ips:
-            return True
-
-    return False
-
-
-def _rules(conn, now):
-    return (
-        adguard_sync.build_rules(conn)
-        + adguard_sync.build_splice_deny_rules(conn)
-        + adguard_sync.build_category_deny_rules(conn, now=now)
-    )
+def _policy(conn, tmp_path, now) -> CompiledPolicy:
+    """The DNS policy for the household at `now`: whether it blocks a host for
+    a device is the OptiGate DNS App's whole decision order."""
+    return CompiledPolicy(conn, tmp_path, now)
 
 
 @pytest.mark.parametrize("now", [DURING_SCHOOL, AFTER_SCHOOL], ids=["during school", "after school"])
-def test_the_answer_is_the_one_the_controllers_dns_rules_give(household, conn, now):
-    rules = _rules(conn, now)
-    assert rules, "the fixture must produce rules to compare with"
+def test_the_answer_is_the_one_the_controllers_dns_policy_gives(household, conn, tmp_path, now):
+    policy = _policy(conn, tmp_path, now)
+    assert policy.policy["rules"] and policy.policy["categories"], "the fixture must produce rules to compare with"
 
     for ip in (ALEX_IP, SAM_IP, DEN_IP):
         for host in HOSTS:
-            by_rules = _denied_by_the_rules(rules, ip, host)
+            by_rules = policy.blocks(ip, host)
             by_policy = SitePolicy(conn).block(_row(conn, ip), host, now) is not None
 
             assert by_policy == by_rules, f"{host} for {ip}: rules say {by_rules}, SitePolicy says {by_policy}"
 
 
-def test_parity_holds_under_a_parents_shift(household, conn):
+def test_parity_holds_under_a_parents_shift(household, conn, tmp_path):
     free_time = _one(conn, "INSERT INTO schedules (name, time_zone, created_at) VALUES ('Free time', ?, ?)",
                      (ZONE, _now()))
     _one(conn, "INSERT INTO schedule_overrides (schedule_id, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
          (free_time, household["sam"], "2026-10-09T16:00:00Z", "2026-10-09T18:00:00Z"))
-    rules = _rules(conn, DURING_SCHOOL)
+    policy = _policy(conn, tmp_path, DURING_SCHOOL)
 
     for host in HOSTS:
         by_policy = SitePolicy(conn).block(_row(conn, SAM_IP), host, DURING_SCHOOL) is not None
-        assert by_policy == _denied_by_the_rules(rules, SAM_IP, host), host
+        assert by_policy == policy.blocks(SAM_IP, host), host
 
 
-def test_the_parity_check_itself_sees_blocks_and_passes(household, conn):
+def test_parity_holds_on_a_holiday_and_the_holiday_lifts_the_school_block(household, conn, tmp_path):
+    """internal #276: Friday 9 October as a Saturday for Sam, so School is off."""
+    holiday = _one(conn, "INSERT INTO holidays (name, day_type, is_global, created_at) VALUES ('Day off', 'sat', 0, ?)",
+                   (_now(),))
+    _one(conn, "INSERT INTO holiday_dates (holiday_id, start_date, end_date, created_at) "
+               "VALUES (?, '2026-10-09', '2026-10-09', ?)", (holiday, _now()))
+    _one(conn, "INSERT INTO holiday_users (holiday_id, user_id) VALUES (?, ?)", (holiday, household["sam"]))
+    policy = _policy(conn, tmp_path, DURING_SCHOOL)
+
+    assert _block(conn, SAM_IP, "video.example") is None
+
+    for ip in (ALEX_IP, SAM_IP, DEN_IP):
+        for host in HOSTS:
+            by_policy = SitePolicy(conn).block(_row(conn, ip), host, DURING_SCHOOL) is not None
+            assert by_policy == policy.blocks(ip, host), f"{host} for {ip}"
+
+
+def test_the_parity_check_itself_sees_blocks_and_passes(household, conn, tmp_path):
     """Guards the comparison: it must find both answers in the fixture."""
-    rules = _rules(conn, DURING_SCHOOL)
-    answers = {_denied_by_the_rules(rules, ip, host) for ip in (ALEX_IP, SAM_IP, DEN_IP) for host in HOSTS}
+    policy = _policy(conn, tmp_path, DURING_SCHOOL)
+    answers = {policy.blocks(ip, host) for ip in (ALEX_IP, SAM_IP, DEN_IP) for host in HOSTS}
 
     assert answers == {True, False}
+
+
+# ---- what the Rules page says of a site's own rule, held to the DNS policy (internal #771) ----
+
+def test_a_never_checked_site_blocks_nobody_and_who_it_names_is_spared_by_a_category(household, conn, tmp_path):
+    video = conn.execute("SELECT id FROM categories WHERE name = 'Video'").fetchone()["id"]
+    site = _domain(conn, r"films\.example", mode="trusted")
+    _one(conn, "INSERT INTO user_domains (user_id, domain_id) VALUES (?, ?)", (household["alex"], site))
+    before = _policy(conn, tmp_path / "before", DURING_SCHOOL)
+    assert [before.blocks(ip, "films.example") for ip in (ALEX_IP, SAM_IP, DEN_IP)] == [False, False, False]
+
+    _one(conn, "INSERT INTO category_domains (category_id, pattern, source, created_at) "
+               r"VALUES (?, 'films\.example', 'subscription', ?)", (video, _now()))
+    for person in ("alex", "sam"):
+        _one(conn, "INSERT INTO category_users (category_id, user_id) VALUES (?, ?)", (video, household[person]))
+    listed = _policy(conn, tmp_path / "listed", DURING_SCHOOL)
+    assert [listed.blocks(ip, "films.example") for ip in (ALEX_IP, SAM_IP)] == [False, True]
+    assert _block(conn, ALEX_IP, "films.example") is None
+    assert _block(conn, SAM_IP, "films.example") == Block("category", "Video", "Video")
+
+
+@pytest.mark.parametrize("always_allowed", ["private.example", "www.private.example"])
+def test_a_site_with_a_rule_of_its_own_still_follows_it_when_always_allowed(household, conn, tmp_path, always_allowed):
+    entry = _one(conn, "INSERT INTO adguard_allowlist (pattern, created_at) VALUES (?, ?)",
+                 (always_allowed.replace(".", r"\."), _now()))
+    _one(conn, "INSERT INTO user_adguard_allowlist (user_id, allowlist_id) VALUES (?, ?)", (household["sam"], entry))
+    policy = _policy(conn, tmp_path, DURING_SCHOOL)
+
+    assert policy.blocks(SAM_IP, always_allowed) and not policy.blocks(ALEX_IP, always_allowed)
+    assert _block(conn, SAM_IP, always_allowed) == Block("domain")

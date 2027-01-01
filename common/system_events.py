@@ -3,9 +3,9 @@
 admin has something to look at from the dashboard's own Events page
 instead of needing `docker compose logs` and SSH access.
 
-Every long-running periodic loop in `controller/main.py` (AdGuard sync,
+Every long-running periodic loop in `controller/background_tasks.py` (DNS policy, Technitium sync,
 category subscription fetch, active ARP scan, discovery, ...) reports a
-failure via `controller/periodic.py`'s `PeriodicTask` `on_error`
+failure via `common/periodic.py`'s `PeriodicTask` `on_error`
 callback, and its `on_success` hook reports the failure->success
 "recovery" transition. This module gives those a persistent,
 dashboard-visible home without inventing a second error-reporting

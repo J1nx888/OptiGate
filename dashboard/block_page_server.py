@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""A tiny, dependency-free HTTP server for the AdGuard-side friendly
+"""A tiny, dependency-free HTTP server for the DNS-side friendly
 block page.
 
 Why this is a SEPARATE server from the main Flask dashboard, and why
 it only ever helps for plain HTTP:
 
-`controller/adguard_sync.py` can point a hard-denied domain's DNS
-answer at this machine's LAN IP via AdGuard's `$dnsrewrite` modifier
+The OptiGate DNS App answers a hard-denied name with this machine's
+LAN IP (policy.json's block_page_ip)
 instead of the default 0.0.0.0. A browser that was told "crunchyroll.com
 is at <this box>" then connects here directly, on whatever port it
 wanted -- port 80 for a plain `http://` request, port 443 for
@@ -21,9 +21,9 @@ giving that trust ONLY to devices an admin deliberately opted in).
 Terminating TLS here anyway would show every non-bump device a
 "your connection is not private" certificate warning for every hard-
 denied HTTPS domain -- objectively worse than today's plain connection
-failure (see `dashboard.py`'s `SETTINGS_BODY` card on `block_page_mode`,
-which defaults Squid's own equivalent choice to "just fail the
-connection" for exactly this reason). So: a blocked domain on port 443
+failure (see the Settings page's block-page choice, `block_page_mode` in
+dashboard/services/settings_filtering.py, which defaults Squid's own
+equivalent choice to "just fail the connection" for exactly this reason). So: a blocked domain on port 443
 is refused during the TLS handshake, before any certificate is shown.
 Port 80 gets a real page.
 
@@ -42,8 +42,8 @@ here (unlike /blocked) -- that would need a reactive UI wired to this
 specific write path.
 
 This module writes to access_log itself (see `_respond()` below), so an
-AdGuard-side block -- including splice-tier enforcement from
-`controller/adguard_sync.py`'s `build_splice_deny_rules()` -- is visible
+DNS-side block -- including splice-tier enforcement from
+`controller/dns_rules.py`'s `DomainDenyRules` -- is visible
 on the Report page like any other block. Identity is resolved the same
 way the Squid helpers do (`common/device_identity.py`'s
 `resolve_device()`/`resolve_user_for_device()`), from the requesting
@@ -60,14 +60,16 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-import adguard_report_sync
 import db
 from ca_download import CaDownload
+from dns_layout import MAX_NAME_LENGTH
 import device_identity
+import dns_report_sync
 import logging_util
 from household_origins import HouseholdOrigins
 from kids_front import KidsFront
 from landing_page import LandingPage
+from rate_limit import RateLimiter
 from services.kid_home import KidsDashboardLink
 
 log = logging.getLogger("dashboard.block_page_server")
@@ -107,7 +109,16 @@ _KIDS_LINK = """\
 <p><a href='{kids_url}'>Open the Kids Dashboard</a> to see why and ask a parent.</p>
 <p>Security warning? <a href='{help_url}'>Open the Troubleshooting Page</a>.</p>"""
 
+# How many Activity rows one address may add here: a device can ask for any
+# number of made-up names under a blocked site (internal #823). A real one adds a
+# handful a day.
+MAX_ROWS_PER_WINDOW = 100
+ROWS_WINDOW_SECONDS = 60 * 60
+
+
 class _BlockPageHandler(BaseHTTPRequestHandler):
+    rows_added = RateLimiter(MAX_ROWS_PER_WINDOW, ROWS_WINDOW_SECONDS)
+
     # Reachable by any LAN device; without a timeout an idle connection
     # held its thread forever (internal #80).
     timeout = 15
@@ -124,25 +135,37 @@ class _BlockPageHandler(BaseHTTPRequestHandler):
     def _client_ip(self) -> str:
         return self.client_address[0]
 
+    def _requested_path(self) -> str | None:
+        """The path asked for; None when the request's address is malformed."""
+        try:
+            return urlsplit(self.path).path
+        except ValueError:
+            return None
+
     def _log_block(self, host: str) -> None:
         """Record this hit in access_log, same as the Squid helpers do --
         see this module's own docstring for why. A fresh connection per
         request (this is a low-traffic, one-off HTTP server, not a
         long-lived process with a pooled connection) -- same pattern
         captive_portal_server.py already uses for the same reason."""
+        # Longer than any DNS name, so no lookup led here: a Host header someone made up.
+        if len(host) > MAX_NAME_LENGTH or not self.rows_added.try_acquire(self._client_ip()):
+            return
+
         conn = None
+        added = False
         try:
             conn = db.get_conn()
             # Only a host OptiGate itself blocks is a real "blocked" row
             # (internal #121). Anything reaching port 80 used to be logged as an
             # approvable dns_tier_denied row -- a parent typing the box's
             # own address, port scanners, arbitrary Host headers.
-            if not adguard_report_sync._is_managed_hard_deny(conn, host):
+            if not dns_report_sync.ManagedHardDeny(conn).covers(host):
                 return
             device = device_identity.resolve_device(conn, self._client_ip())
             user = device_identity.resolve_user_for_device(conn, device) if device is not None else None
             user_id, username, device_id = device_identity.log_identity_fields(device, user)
-            logging_util.log_access(
+            added = logging_util.log_access(
                 conn, user_id=user_id, username=username, domain=host, path=None,
                 allowed=False, reason="dns_tier_denied", device_id=device_id,
                 ip_address=self._client_ip(),
@@ -158,6 +181,8 @@ class _BlockPageHandler(BaseHTTPRequestHandler):
             # helper failure).
             log.warning("failed to log block-page hit for %s", host, exc_info=True)
         finally:
+            if not added:
+                self.rows_added.release(self._client_ip())
             if conn is not None:
                 conn.close()
 
@@ -236,7 +261,7 @@ class _BlockPageHandler(BaseHTTPRequestHandler):
             # posture as everywhere else in this handler -- falls back to
             # the ordinary blocked-page response below.
             log.warning("failed to read optigate hostname setting", exc_info=True)
-        if self._is_this_box(host, optigate_host) and urlsplit(self.path).path == CaDownload.PATH:
+        if self._is_this_box(host, optigate_host) and self._requested_path() == CaDownload.PATH:
             self._send_certificate(send_body)
             return
 
@@ -248,7 +273,7 @@ class _BlockPageHandler(BaseHTTPRequestHandler):
             return
 
         # A paused or locked-out device has every name answered with this
-        # box (controller/adguard_sync.py, QuarantineAnswers), so whatever
+        # box (controller/dns_rules.py, HeldDeviceRules), so whatever
         # site it asked for, the answer is why nothing works: not that
         # this one site is blocked.
         page = self._landing_page(optigate_host) if optigate_host else None
@@ -307,7 +332,7 @@ class _BlockPageHandler(BaseHTTPRequestHandler):
     def _redirect_to_the_kids_app(self, hostname: str) -> bool:
         """The Kids Dashboard and the Watch page are HTTPS only: over
         plain http their addresses lead to the HTTPS ones."""
-        path = urlsplit(self.path).path
+        path = self._requested_path()
 
         if path not in KidsFront.PAGES:
             return False
@@ -345,11 +370,17 @@ def start(host: str = "0.0.0.0", port: int = 80) -> ThreadingHTTPServer:
 
 
 def _optigate_hostname() -> str:
-    conn = db.get_conn()
+    """The household's address; the default one when the database can't be
+    read, so the landing page still answers (internal #463)."""
     try:
-        return db.optigate_hostname(conn)
-    finally:
-        conn.close()
+        conn = db.get_conn()
+        try:
+            return db.optigate_hostname(conn)
+        finally:
+            conn.close()
+    except Exception:
+        log.warning("failed to read the household address for the landing page", exc_info=True)
+        return f"{db.DEFAULT_OPTIGATE_HOSTNAME_PREFIX}{db.OPTIGATE_HOSTNAME_SUFFIX}"
 
 
 # kids-tls reaches the landing page here (dashboard-tls/kids.cfg).

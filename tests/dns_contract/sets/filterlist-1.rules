@@ -1,0 +1,13 @@
+# optigate filter list rules v2 id=1 version=6000000002
+B	R	(?i)^promo[0-9]+\.example$
+B	I	203.0.113.7
+B	S	homework.example	client=person:1
+B	S	video.example	client=~device:4
+B	S	chat.example	client=192.168.1.30
+B	S	v6only.example	dnstype=28
+B	S	lockdown.example	denyallow=open.lockdown.example
+B	S	nas.example	rewrite=NOERROR;A;192.168.1.60
+B	E	media.example	rewrite=NOERROR;A;192.168.1.61
+B	S	photos.example	rewrite=NOERROR;A;192.168.1.62
+B	S	gone.example	rewrite=NXDOMAIN;;
+B	S	mail.example	rewrite=NOERROR;MX;10 mx.mail.example

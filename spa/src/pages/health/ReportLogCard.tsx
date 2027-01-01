@@ -9,7 +9,7 @@ import { Timestamp } from '@/components/Timestamp';
 
 import { CardTitle } from './CardTitle';
 
-/** Report rows the proxy's log writers dropped because their queue was
+/** Activity rows the proxy's log writers dropped because their queue was
  *  full (common/access_log_writer.py). Filtering is never affected. */
 export function ReportLogCard({ log }: { log: HealthView['report_log'] }) {
   const { t } = useTranslation('health');

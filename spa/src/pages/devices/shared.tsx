@@ -15,6 +15,3 @@ export const DEVICE_INVALIDATE = [
   categoryKeys.all,
   lookupKeys.entities,
 ];
-
-/** Inline markup allowed in Devices texts, for <Trans components>. */
-export const RICH = { strong: <strong />, code: <code /> };

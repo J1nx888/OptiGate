@@ -1,0 +1,5 @@
+# Build and test outputs, and the Technitium DLLs tools/fetch-technitium-refs.sh copies.
+bin/
+obj/
+TestResults/
+refs/

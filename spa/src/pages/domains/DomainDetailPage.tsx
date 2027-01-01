@@ -12,7 +12,7 @@ import type { AccessSelection } from '@/api/types';
 import { AccessSelector } from '@/components/AccessSelector';
 import { AppLink } from '@/components/AppLink';
 import { BackLink } from '@/components/BackLink';
-import { type DomainMode, ModeChip } from '@/components/badges';
+import type { DomainMode } from '@/components/badges';
 import { type Column, DataTable } from '@/components/DataTable';
 import { RhfTextField } from '@/components/form/RhfTextField';
 import { isNotFound } from '@/components/notFound';
@@ -22,13 +22,17 @@ import { QueryState } from '@/components/QueryState';
 import { Hint, SectionCard } from '@/components/SectionCard';
 import { useActionMutation } from '@/hooks/useActionMutation';
 import { useServerFieldErrors } from '@/hooks/useServerFieldErrors';
+import { DeleteRule } from '@/pages/rules/DeleteRule';
+import { rulesPath } from '@/pages/rules/sections';
 
 import { DOMAIN_INVALIDATE, MODES, RICH } from './shared';
 
 /** A query that 404'd, with a link back to the Domains list (D14-2). */
 export function NotFoundNotice({ query }: { query: UseQueryResult }) {
   const { t } = useTranslation('domains');
-  return <SharedNotFoundNotice query={query} listPath="/domains" listLabel={t('back_all')} />;
+  return (
+    <SharedNotFoundNotice query={query} listPath={rulesPath('sites')} listLabel={t('back_all')} />
+  );
 }
 
 /** One domain's page (legacy /domains/<id>). */
@@ -44,7 +48,7 @@ export function DomainDetailPage() {
           <AppLink to="/integrations/crunchyroll">{t('detail.back_crunchyroll')}</AppLink>
         </Stack>
       ) : (
-        <BackLink listPath="/domains" listLabel={t('back_all')} />
+        <BackLink listPath={rulesPath('sites')} listLabel={t('back_all')} />
       )}
       {isNotFound(query) ? (
         <NotFoundNotice query={query} />
@@ -60,9 +64,25 @@ function DomainCards({ data }: { data: DomainDetail }) {
   const d = data.domain;
   return (
     <>
-      <Typography variant="h5" component="h1" sx={{ mb: 1 }}>
-        <PatternText display={d.pattern_display} isRegex={d.is_regex} /> <ModeChip mode={d.mode} />
-      </Typography>
+      <Stack
+        direction="row"
+        spacing={1}
+        useFlexGap
+        sx={{ alignItems: 'center', flexWrap: 'wrap', mb: 1 }}
+      >
+        <Typography variant="h5" component="h1">
+          <PatternText display={d.pattern_display} isRegex={d.is_regex} />
+        </Typography>
+        {!d.protected && d.kind !== 'crunchyroll' && (
+          <DeleteRule
+            id={d.id}
+            name={d.pattern_display}
+            tab="sites"
+            remove={domainsApi.remove}
+            invalidate={DOMAIN_INVALIDATE}
+          />
+        )}
+      </Stack>
       {d.kind === 'crunchyroll' ? (
         <Hint sx={{ mb: 2 }}>{t('detail.crunchyroll_hint')}</Hint>
       ) : d.protected ? (
@@ -74,8 +94,9 @@ function DomainCards({ data }: { data: DomainDetail }) {
           />
         </Hint>
       ) : null}
-      <ModeCard data={data} />
-      <AccessCard id={d.id} access={data.access} />
+      {/* A form starts again when what it edits changes: the first answer can be an old one. */}
+      <ModeCard key={JSON.stringify([d.mode, d.note])} data={data} />
+      <AccessCard key={JSON.stringify(data.access)} id={d.id} mode={d.mode} access={data.access} />
       {d.mode === 'bump' && <PathsCard data={data} />}
     </>
   );
@@ -122,7 +143,15 @@ function ModeCard({ data }: { data: DomainDetail }) {
   );
 }
 
-function AccessCard({ id, access }: { id: number; access: AccessSelection }) {
+function AccessCard({
+  id,
+  mode,
+  access,
+}: {
+  id: number;
+  mode: DomainMode;
+  access: AccessSelection;
+}) {
   const { t } = useTranslation('domains');
   const form = useForm<{ access: AccessSelection }>({ defaultValues: { access } });
   const save = useActionMutation({
@@ -131,6 +160,7 @@ function AccessCard({ id, access }: { id: number; access: AccessSelection }) {
   });
   return (
     <SectionCard title={t('detail.access_title')}>
+      {mode === 'trusted' && <Hint>{t('never_checked_hint')}</Hint>}
       <Stack
         component="form"
         spacing={1.5}
@@ -209,6 +239,9 @@ function PathsCard({ data }: { data: DomainDetail }) {
     <SectionCard title={t('detail.paths_title', { count: data.paths.length })}>
       <Hint>
         <Trans t={t} i18nKey="detail.paths_hint" components={RICH} />
+      </Hint>
+      <Hint>
+        <Trans t={t} i18nKey="detail.paths_front" components={RICH} />
       </Hint>
       {prefill && <Hint>{t('detail.prefill_hint')}</Hint>}
       <DataTable

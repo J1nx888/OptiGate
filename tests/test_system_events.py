@@ -46,9 +46,9 @@ def test_migrate_widens_an_existing_pre_info_table_without_losing_data(tmp_path,
             detail   TEXT
         );
         INSERT INTO system_events (id, ts, source, severity, message, detail)
-            VALUES (1, '2026-01-01T00:00:00Z', 'adguard_sync', 'error', 'old failure', 'old detail');
+            VALUES (1, '2026-01-01T00:00:00Z', 'technitium_sync', 'error', 'old failure', 'old detail');
         INSERT INTO system_events (id, ts, source, severity, message, detail)
-            VALUES (2, '2026-01-01T00:05:00Z', 'adguard_sync', 'recovery', 'old recovery', NULL);
+            VALUES (2, '2026-01-01T00:05:00Z', 'technitium_sync', 'recovery', 'old recovery', NULL);
         """
     )
     raw_conn.commit()
@@ -75,6 +75,27 @@ def test_migrate_widens_an_existing_pre_info_table_without_losing_data(tmp_path,
     conn.close()
 
 
+def test_the_events_rebuild_stays_inside_the_migration_transaction(tmp_path, monkeypatch):
+    """internal #463: executescript() committed first, so a migration that failed
+    after the rebuild couldn't roll it back."""
+    import db
+
+    monkeypatch.setattr(db, "DB_PATH", tmp_path / "old.db")
+    conn = db.get_conn()
+    db.init_db(conn)
+    conn.execute("DROP TABLE system_events")
+    conn.execute("CREATE TABLE system_events (id INTEGER PRIMARY KEY, ts TEXT NOT NULL, source TEXT NOT NULL, "
+                 "severity TEXT NOT NULL CHECK (severity IN ('error', 'recovery')), message TEXT NOT NULL, "
+                 "detail TEXT)")
+    conn.execute("BEGIN IMMEDIATE")
+    db._migrate_locked(conn)
+    assert conn.in_transaction
+    conn.execute("ROLLBACK")
+    sql = conn.execute("SELECT sql FROM sqlite_master WHERE name = 'system_events'").fetchone()["sql"]
+    assert "'info'" not in sql
+    conn.close()
+
+
 def test_migrate_is_idempotent_for_an_already_migrated_table(conn):
     """Calling _migrate() again (e.g. every container startup) against
     a database that already has 'info' must be a safe no-op, not a
@@ -89,11 +110,11 @@ def test_migrate_is_idempotent_for_an_already_migrated_table(conn):
 
 
 def test_log_event_inserts_a_row(conn):
-    system_events.log_event(conn, "adguard_sync", "error", "adguard sync failed: boom")
+    system_events.log_event(conn, "technitium_sync", "error", "technitium sync failed: boom")
     row = conn.execute("SELECT * FROM system_events").fetchone()
-    assert row["source"] == "adguard_sync"
+    assert row["source"] == "technitium_sync"
     assert row["severity"] == "error"
-    assert row["message"] == "adguard sync failed: boom"
+    assert row["message"] == "technitium sync failed: boom"
     assert row["detail"] is None
     assert row["ts"]
 
@@ -106,7 +127,7 @@ def test_log_event_stores_optional_detail(conn):
 
 def test_log_event_rejects_an_invalid_severity(conn):
     with pytest.raises(ValueError, match="severity"):
-        system_events.log_event(conn, "adguard_sync", "critical", "oops")
+        system_events.log_event(conn, "technitium_sync", "critical", "oops")
     assert conn.execute("SELECT COUNT(*) c FROM system_events").fetchone()["c"] == 0
 
 
@@ -121,7 +142,7 @@ def test_log_event_prunes_back_down_to_the_cap(conn, monkeypatch):
     monkeypatch.setattr(system_events, "_MAX_STORED_EVENTS", 3)
 
     for i in range(5):
-        system_events.log_event(conn, "adguard_sync", "error", f"failure {i}")
+        system_events.log_event(conn, "technitium_sync", "error", f"failure {i}")
 
     rows = conn.execute("SELECT message FROM system_events ORDER BY id").fetchall()
     assert len(rows) == 3, f"expected the table capped at 3 rows, got {len(rows)}"
@@ -134,7 +155,7 @@ def test_log_event_never_prunes_below_the_cap(conn, monkeypatch):
     monkeypatch.setattr(system_events, "_MAX_STORED_EVENTS", 10)
 
     for i in range(3):
-        system_events.log_event(conn, "adguard_sync", "error", f"failure {i}")
+        system_events.log_event(conn, "technitium_sync", "error", f"failure {i}")
 
     count = conn.execute("SELECT COUNT(*) c FROM system_events").fetchone()["c"]
     assert count == 3, "pruning must never remove rows when already under the cap"
@@ -149,7 +170,7 @@ def test_failure_recovery_callbacks_logs_every_failure_occurrence(conn):
     # production does. Reading back through the `conn` fixture's own
     # connection object confirms the write is really visible, not just
     # trusting the callback didn't raise.
-    on_error, on_success = system_events.failure_recovery_callbacks("adguard_sync")
+    on_error, on_success = system_events.failure_recovery_callbacks("technitium_sync")
     on_error(RuntimeError("first"))
     on_error(RuntimeError("second"))
 
@@ -161,7 +182,7 @@ def test_failure_recovery_callbacks_logs_every_failure_occurrence(conn):
 
 
 def test_failure_recovery_callbacks_logs_recovery_only_after_a_failure(conn):
-    on_error, on_success = system_events.failure_recovery_callbacks("adguard_sync")
+    on_error, on_success = system_events.failure_recovery_callbacks("technitium_sync")
 
     # No prior failure -- an ordinary successful cycle must NOT log
     # anything at all (this is the whole point of "key failures/
@@ -178,14 +199,14 @@ def test_failure_recovery_callbacks_logs_recovery_only_after_a_failure(conn):
 
 
 def test_failure_recovery_callbacks_are_independent_per_source(conn):
-    a_error, a_success = system_events.failure_recovery_callbacks("adguard_sync")
+    a_error, a_success = system_events.failure_recovery_callbacks("technitium_sync")
     b_error, b_success = system_events.failure_recovery_callbacks("category_fetch")
 
     a_error(RuntimeError("a failed"))
     b_success()  # b was never failing -- must not log a spurious recovery
 
     rows = conn.execute("SELECT source, severity FROM system_events").fetchall()
-    assert [(r["source"], r["severity"]) for r in rows] == [("adguard_sync", "error")]
+    assert [(r["source"], r["severity"]) for r in rows] == [("technitium_sync", "error")]
 
 
 # ============================================================
@@ -202,7 +223,7 @@ def test_on_error_never_raises_even_if_log_event_itself_fails(conn, monkeypatch,
         raise RuntimeError("database is locked")
 
     monkeypatch.setattr(system_events, "log_event", _boom)
-    on_error, _ = system_events.failure_recovery_callbacks("adguard_sync")
+    on_error, _ = system_events.failure_recovery_callbacks("technitium_sync")
 
     on_error(RuntimeError("the original failure being reported"))  # must not raise
 
@@ -214,7 +235,7 @@ def test_on_success_never_raises_even_if_log_event_itself_fails(conn, monkeypatc
     # genuinely records a failure and sets state["failing"] = True --
     # otherwise on_success() would short-circuit before ever reaching
     # log_event() at all, and this test would prove nothing.
-    on_error, on_success = system_events.failure_recovery_callbacks("adguard_sync")
+    on_error, on_success = system_events.failure_recovery_callbacks("technitium_sync")
     on_error(RuntimeError("boom"))
 
     def _boom(*args, **kwargs):
@@ -245,7 +266,7 @@ def test_log_event_leaves_its_callers_open_transaction_open(conn):
     """internal #166: a commit here ended the caller's transaction, so the rest
     of the caller's writes ran outside its lock and could not roll back."""
     conn.execute("BEGIN IMMEDIATE")
-    system_events.log_event(conn, "adguard_sync", "info", "inside a transaction")
+    system_events.log_event(conn, "technitium_sync", "info", "inside a transaction")
     assert conn.in_transaction
 
     conn.execute("ROLLBACK")
@@ -255,7 +276,7 @@ def test_log_event_leaves_its_callers_open_transaction_open(conn):
 def test_log_event_outside_a_transaction_is_visible_to_another_connection(conn):
     import db
 
-    system_events.log_event(conn, "adguard_sync", "info", "autocommitted")
+    system_events.log_event(conn, "technitium_sync", "info", "autocommitted")
 
     other = db.get_conn()
     try:

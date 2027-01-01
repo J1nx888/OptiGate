@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- OptiGate's icon (internal #481): a white shield with a check, inside the
+     adaptive icon's 66dp safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,29 L75,37 L75,53 C75,66.5 66,75.5 54,80 C42,75.5 33,66.5 33,53 L33,37 Z" />
+    <path
+        android:pathData="M44.5,54.5 L51,61 L64,47.5"
+        android:strokeColor="@color/og_launcher_background"
+        android:strokeWidth="5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

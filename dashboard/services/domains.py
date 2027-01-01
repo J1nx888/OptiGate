@@ -1,5 +1,5 @@
-"""The Domains page: curated per-site rules and who gets them
-(the internal planning notes §2d). Moved from dashboard.py's domain routes with the same
+"""Rules > Sites: curated per-site rules and who gets them (the internal planning notes
+§2d), and one site's own page; services/sites.py lists them. Moved from dashboard.py's domain routes with the same
 checks, order and wording; every rule here exists because of a real bug
 (the GH numbers are in the comments)."""
 from __future__ import annotations
@@ -11,9 +11,8 @@ from urllib.parse import parse_qsl, urlencode, urlparse
 import db
 import matching
 from services import csvexport, patterns
-from services.access import AccessSelection
-from services.filters import TargetFilter
-from services.pagination import PageInfo
+from services.access import AccessLinks, AccessSelection
+from services.applies_to import AppliesTo
 from services.pausing import STALE_SELECTION_MESSAGE
 from services.result import Notice, ServiceError, not_found
 
@@ -33,31 +32,16 @@ def _domain_or_404(conn, domain_id):
     return row
 
 
-def _row_json(d) -> dict:
+def reaches_everyone(d) -> bool:
+    """Whether the site opens for everyone, whoever it names: a trusted one
+    is never denied. The people it names are only spared by a category that
+    lists the site (controller/dns_rules.CategoryExceptions)."""
+    return bool(d["is_global"]) or d["mode"] == "trusted"
+
+
+def row_json(d) -> dict:
     return {"id": d["id"], **patterns.pattern_json(d["pattern"]), "mode": d["mode"],
             "is_global": bool(d["is_global"]), "note": d["note"]}
-
-
-def list_domains(conn, target: TargetFilter | None, q: str, page: int, per_page: int) -> dict:
-    """The Domains list, paginated by slicing: the filtered view already has
-    to evaluate matching.*_has_domain() per row in Python (the same rule the
-    proxy uses), so the whole list is in memory anyway. protected = 0: the
-    Crunchyroll infrastructure lives on its integration page instead. The
-    search covers every matching row, not just one page, and matches the
-    pattern as shown or as stored (internal #196)."""
-    rows = conn.execute("SELECT * FROM domains WHERE protected = 0 ORDER BY is_global DESC, pattern").fetchall()
-    if target is not None:
-        has = {"user": matching.user_has_domain, "group": matching.group_has_domain,
-               "device": matching.device_has_domain}[target.kind]
-        rows = [d for d in rows if bool(d["is_global"]) or has(conn, target.row["id"], d["id"])]
-    if q:
-        needle = q.lower()
-        rows = [d for d in rows
-                if patterns.pattern_matches_search(d["pattern"], q) or needle in (d["note"] or "").lower()]
-    info = PageInfo.clamp(page, per_page, len(rows))
-    any_exist = bool(conn.execute("SELECT EXISTS(SELECT 1 FROM domains WHERE protected = 0) AS c").fetchone()["c"])
-    return {"items": [_row_json(d) for d in rows[info.offset: info.offset + info.per_page]],
-            "page": info, "any_domains_exist": any_exist}
 
 
 def add_domain(conn, *, pattern: str, is_regex: bool, mode: str, note: str, access: AccessSelection) -> Notice:
@@ -95,6 +79,19 @@ def add_domain(conn, *, pattern: str, is_regex: bool, mode: str, note: str, acce
                                params={"pattern": stored}, status=409, field="pattern") from exc
         raise ServiceError("common.stale_selection", STALE_SELECTION_MESSAGE, status=409) from exc
     return Notice("domains.add.done", f"Added {stored}.", {"pattern": stored})
+
+
+def _refuse_lent(conn, domain_id) -> None:
+    """While an integration uses the site, the page's fields are the
+    integration's; the parent's own rule waits aside (internal #823)."""
+    row = conn.execute("SELECT own_rule FROM domains WHERE id = ?", (domain_id,)).fetchone()
+    if row is not None and row["own_rule"] is not None:
+        raise ServiceError(
+            "domains.lent",
+            "An integration is using this site. Your own rule still applies to everyone the integration isn't on "
+            "for. To change your rule, turn the integration off first.",
+            status=409,
+        )
 
 
 def _refuse_builtin(row) -> None:
@@ -150,20 +147,15 @@ def bulk_delete(conn, domain_ids: set[int]) -> Notice:
                   level="error" if not deletable else "success")
 
 
+DOMAIN_ACCESS = AccessLinks("domains", "domain_id", "user_domains", "group_domains", "device_domains")
+
+
 def replace_domain_access(conn, domain_id, access: AccessSelection) -> None:
     """Replaces one domain's whole grant (Everyone + users + groups +
     devices) with exactly `access`: granting and revoking are the same
     action. No commit, so a bulk caller can make one transaction."""
-    conn.execute("UPDATE domains SET is_global = ? WHERE id = ?", (int(access.is_global), domain_id))
-    conn.execute("DELETE FROM user_domains WHERE domain_id = ?", (domain_id,))
-    for uid in access.user_ids:
-        conn.execute("INSERT OR IGNORE INTO user_domains (user_id, domain_id) VALUES (?,?)", (uid, domain_id))
-    conn.execute("DELETE FROM group_domains WHERE domain_id = ?", (domain_id,))
-    for gid in access.group_ids:
-        conn.execute("INSERT OR IGNORE INTO group_domains (group_id, domain_id) VALUES (?,?)", (gid, domain_id))
-    conn.execute("DELETE FROM device_domains WHERE domain_id = ?", (domain_id,))
-    for did in access.device_ids:
-        conn.execute("INSERT OR IGNORE INTO device_domains (device_id, domain_id) VALUES (?,?)", (did, domain_id))
+    _refuse_lent(conn, domain_id)
+    DOMAIN_ACCESS.replace(conn, domain_id, access)
 
 
 def update_access(conn, domain_id, access: AccessSelection) -> Notice:
@@ -192,33 +184,45 @@ def bulk_update_access(conn, domain_ids: set[int], access: AccessSelection) -> N
 def export_csv(conn) -> str:
     """Every listed domain (protected ones excluded, as on the page)."""
     rows = conn.execute("SELECT * FROM domains WHERE protected = 0 ORDER BY is_global DESC, pattern").fetchall()
+    applies_to = AppliesTo(conn, DOMAIN_ACCESS, reaches_everyone)
     return csvexport.csv_response_text(
         ["Pattern", "Mode", "Access", "Note"],
-        [[d["pattern"], d["mode"], "Everyone" if d["is_global"] else "Per-user/group/device", d["note"] or ""]
+        [[d["pattern"], d["mode"], applies_to.text(d), d["note"] or ""]
          for d in rows],
     )
 
 
-def approve_page(conn, user_id, url: str) -> Notice:
+def _bad_url(field: str) -> ServiceError:
+    return ServiceError("domains.approve_page.bad_url", "That doesn't look like a valid URL.", field=field)
+
+
+def approve_page(conn, user_id, url: str, *, new_rule: bool = False) -> Notice:
     """Approve one specific page for one person: the domain (created in bump
     mode if new), a page rule from the URL, and the user's grant -- instead
-    of three separate steps on two pages."""
+    of three separate steps on two pages.
+
+    A new domain blocks the whole site for everyone else, so it is created
+    only for `new_rule`, which the page sends once a parent said yes to that;
+    a site that got a rule by then is left as it is."""
     if not user_id:
         raise ServiceError(
             "domains.approve_page.no_user",
-            "This shortcut approves a page for a specific person -- use it from that "
-            "person's filtered Domains view (via the Users page's \"N assigned\" link).",
+            "One page is allowed for one child. In Rules > Sites, choose the child first.",
         )
-    if conn.execute("SELECT id FROM users WHERE id = ?", (user_id,)).fetchone() is None:
-        raise not_found("users.not_found", "That user no longer exists.")
+    user = conn.execute("SELECT display_name FROM users WHERE id = ?", (user_id,)).fetchone()
+    if user is None:
+        raise not_found("users.not_found", "That child no longer exists.")
     url = (url or "").strip()
     if not re.match(r"^https?://", url, re.IGNORECASE):
         url = "https://" + url
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        raise _bad_url("url") from None
     # urlparse is lenient about what it calls a hostname, so check it too.
-    hostname = urlparse(url).hostname
+    hostname = parsed.hostname
     if not hostname or not _HOSTNAME_RE.match(hostname):
-        raise ServiceError("domains.approve_page.bad_url", "That doesn't look like a valid URL.", field="url")
-    parsed = urlparse(url)
+        raise _bad_url("url")
     path = parsed.path or "/"
     # Keep the query when there is one (internal #73): approving /watch?v=<id>
     # used to store `^/watch`, opening every video. No trailing anchor, so
@@ -235,27 +239,47 @@ def approve_page(conn, user_id, url: str) -> Notice:
         page_pattern = patterns.path_to_pattern(path)
         page_label = path
 
-    domain = matching.find_domain(conn, hostname)
-    if domain is None:
-        # Stored like every other domain form stores a host, so a later add
-        # of the same site is recognized as a duplicate.
-        domain_pattern = patterns.pattern_for_host(hostname)
-        conn.execute(
-            "INSERT INTO domains (pattern, mode, kind, is_global, note, created_at) "
-            "VALUES (?, 'bump', 'generic', 0, 'Added via the paste-a-URL shortcut', ?)",
-            (domain_pattern, db.now_iso()),
-        )
-        domain = conn.execute("SELECT * FROM domains WHERE pattern = ?", (domain_pattern,)).fetchone()
-    elif domain["mode"] != "bump":
-        raise ServiceError(
-            "domains.approve_page.wrong_mode",
-            f"{hostname} is already configured, but in {domain['mode']} mode -- a page-level "
-            f"rule needs bump mode. Switch it from Manage first, then try again.",
-            params={"host": hostname, "mode": domain["mode"]},
-        )
-    conn.execute("INSERT OR IGNORE INTO domain_paths (domain_id, pattern) VALUES (?, ?)", (domain["id"], page_pattern))
-    conn.execute("INSERT OR IGNORE INTO user_domains (user_id, domain_id) VALUES (?, ?)", (user_id, domain["id"]))
-    conn.commit()
+    # One transaction: a new site row without its page rule and approval
+    # would leave a bump site nobody may open (internal #463).
+    with db.transaction(conn):
+        domain = matching.find_domain(conn, hostname)
+        if domain is None and not new_rule:
+            name = user["display_name"]
+            raise ServiceError(
+                "domains.approve_page.no_rule",
+                f"{hostname} has no rule yet. A new one blocks the whole site for everyone but {name}, so nothing "
+                "was changed.",
+                params={"host": hostname, "name": name}, status=409,
+            )
+        if domain is not None and new_rule:
+            raise ServiceError(
+                "domains.approve_page.has_rule",
+                f"{hostname} got a rule of its own in the meantime, so nothing was changed. Try again to add the "
+                "page to it.",
+                params={"host": hostname}, status=409,
+            )
+        if domain is not None:
+            _refuse_lent(conn, domain["id"])
+        if domain is None:
+            # Stored like every other domain form stores a host, so a later add
+            # of the same site is recognized as a duplicate.
+            domain_pattern = patterns.pattern_for_host(hostname)
+            conn.execute(
+                "INSERT INTO domains (pattern, mode, kind, is_global, note, created_at) "
+                "VALUES (?, 'bump', 'generic', 0, 'Added via the paste-a-URL shortcut', ?)",
+                (domain_pattern, db.now_iso()),
+            )
+            domain = conn.execute("SELECT * FROM domains WHERE pattern = ?", (domain_pattern,)).fetchone()
+        elif domain["mode"] != "bump":
+            raise ServiceError(
+                "domains.approve_page.wrong_mode",
+                f"{hostname} is already configured, but in {domain['mode']} mode -- a page-level "
+                f"rule needs bump mode. Switch it from Manage first, then try again.",
+                params={"host": hostname, "mode": domain["mode"]},
+            )
+        conn.execute("INSERT OR IGNORE INTO domain_paths (domain_id, pattern) VALUES (?, ?)",
+                     (domain["id"], page_pattern))
+        conn.execute("INSERT OR IGNORE INTO user_domains (user_id, domain_id) VALUES (?, ?)", (user_id, domain["id"]))
     return Notice(
         "domains.approve_page.done",
         f"Approved {hostname}{page_label} for this user. Page rules belong to the site, so anyone "
@@ -272,7 +296,7 @@ def domain_detail(conn, domain_id) -> dict:
                               ("device_domains", "device_id"))
     }
     return {
-        "domain": {**_row_json(d), "kind": d["kind"], "protected": bool(d["protected"])},
+        "domain": {**row_json(d), "kind": d["kind"], "protected": bool(d["protected"])},
         "access": {"is_global": bool(d["is_global"]), "user_ids": ids["user_domains"],
                    "group_ids": ids["group_domains"], "device_ids": ids["device_domains"]},
         "paths": [{"id": p["id"], "pattern": p["pattern"]} for p in conn.execute(
@@ -284,6 +308,7 @@ def update_domain(conn, domain_id, mode: str, note: str) -> Notice:
     if mode not in MODES:
         # A bad value used to hit the CHECK constraint as a 500 (internal #107).
         raise _invalid_mode()
+    _refuse_lent(conn, domain_id)
     conn.execute("UPDATE domains SET mode = ?, note = ? WHERE id = ?",
                  (mode, (note or "").strip() or None, domain_id))
     conn.commit()
@@ -298,10 +323,13 @@ def add_path(conn, domain_id, raw: str) -> Notice:
         raise ServiceError("domains.paths.required", "A path or URL is required.", field="path")
     if len(raw) > 500:
         raise ServiceError("domains.paths.too_long", "That's too long (500 characters max).", field="path")
-    pattern = patterns.path_to_pattern(patterns.extract_path(raw))
-    domain = conn.execute("SELECT mode FROM domains WHERE id = ?", (domain_id,)).fetchone()
-    if domain is None:
-        raise not_found("domains.not_found", "That domain no longer exists.")
+    try:
+        pattern = patterns.path_to_pattern(patterns.extract_path(raw))
+    except ValueError:
+        raise _bad_url("path") from None
+    domain = _domain_or_404(conn, domain_id)
+    if domain["kind"] != "crunchyroll":  # Crunchyroll's own page rules are edited here while it is on.
+        _refuse_lent(conn, domain_id)
     if domain["mode"] != "bump":
         # Only bump mode ever sees a path (internal #107).
         raise ServiceError("domains.paths.not_bump",

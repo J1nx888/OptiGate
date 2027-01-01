@@ -3,12 +3,14 @@
 // Served at /sw.js (not /static/sw.js -- see the dedicated Flask route in
 // dashboard.py) so its default scope is the whole app, not just /static/.
 //
-// This exists to satisfy PWA installability (a registered service worker
-// with a fetch handler), not to provide real offline use: this is an admin
-// tool that approves/blocks a child's actual internet access, so serving a
-// stale cached page while "offline" would be actively misleading, not a
-// convenience. Every dashboard page and every form submission always goes
-// to the network, no exceptions.
+// Nothing registers it any more: the classic interface did, for PWA
+// installability (a registered service worker with a fetch handler); the
+// admin app (spa/) doesn't. It is still served so a browser that installed
+// the classic interface keeps a worker that does no harm. It never
+// provided real offline use: this is an admin tool that approves/blocks a
+// child's actual internet access, so serving a stale cached page while
+// "offline" would be actively misleading, not a convenience. Every page
+// and every form submission always goes to the network, no exceptions.
 //
 // Our own static assets (icons, the manifest) are network-FIRST, not
 // cache-first: they change as the app is redeployed, and a cache-first

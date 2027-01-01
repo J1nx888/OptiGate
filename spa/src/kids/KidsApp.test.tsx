@@ -16,6 +16,7 @@ beforeEach(() => {
 
 const SCHOOL: NowAndNext = {
   now: { kind: 'schedules', schedules: [{ name: 'School', blocks: ['Games', 'Video'] }] },
+  holiday: null,
   shifted: false,
   // 3:00 PM in New York.
   until: '2026-10-09T19:00:00Z',
@@ -51,6 +52,7 @@ function home(over: Partial<KnownHome> = {}): KnownHome {
     rules: SCHOOL,
     tiles: [YOUTUBE, CRUNCHYROLL],
     news_unseen: 0,
+    alerts: { offered: false, public_key: null, subscribed: false },
     ...over,
   };
 }
@@ -60,7 +62,7 @@ function serve(body: Home) {
 }
 
 function rules(now: NowAndNext['now'], over: Partial<NowAndNext> = {}): NowAndNext {
-  return { now, shifted: false, until: null, next: null, ...over };
+  return { now, holiday: null, shifted: false, until: null, next: null, ...over };
 }
 
 describe('KidsApp', () => {
@@ -98,6 +100,20 @@ describe('KidsApp', () => {
     expect(screen.getByText('Games is blocked.')).toBeInTheDocument();
     expect(screen.getByText('A parent changed this for now.')).toBeInTheDocument();
     expect(screen.getByText('Next: this ends at 4:30 PM')).toBeInTheDocument();
+  });
+
+  it('names the holiday when weekend rules apply, but not while paused (internal #276)', async () => {
+    const snowDay = { id: 1, name: 'Snow Day', day_type: 'sun' as const };
+    serve(home({ rules: rules({ kind: 'none', schedules: [] }, { holiday: snowDay }) }));
+    const first = renderWatch(<KidsApp />);
+
+    expect(await screen.findByText("It's Snow Day, so weekend rules apply.")).toBeInTheDocument();
+    first.unmount();
+
+    serve(home({ rules: rules({ kind: 'paused', schedules: [] }, { holiday: snowDay }) }));
+    renderWatch(<KidsApp />);
+    expect(await screen.findByText('Paused by a parent')).toBeInTheDocument();
+    expect(screen.queryByText(/weekend rules apply/)).toBeNull();
   });
 
   it('warns that the internet turns off before a lockout starts', async () => {

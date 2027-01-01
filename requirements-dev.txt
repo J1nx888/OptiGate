@@ -1,18 +1,37 @@
-# Dev-only: not installed in either container image (see dashboard/requirements.txt
-# for the actual runtime deps). Needed to run tests/ (pytest, no Docker required).
-pytest>=8.0
+# Dev-only: not installed in any container image (see dashboard/requirements.txt
+# for the runtime packages). Needed to run tests/ (pytest, no Docker required).
+#
+# Every package is pinned by version and SHA-256 (CPython 3.12, x86-64 Linux
+# and Windows): CI runs them on runners that are kept between jobs (internal #823).
+# A package dashboard/requirements.txt also has must be the same version here:
+# CI installs both. To upgrade: change the version and take the wheels' hashes
+# from the release's page on pypi.org, a week or more after it came out.
+pytest==9.2.0 --hash=sha256:07acdcf88ec174f907dc01af70bf52d49b014bbab03faeeade31c96b18c2e588
 # Runs the suite on every CPU (`pytest -n auto`), as CI does.
-pytest-xdist>=3.8
+pytest-xdist==3.9.0 --hash=sha256:e382b84c0dbd00d6183b03ca2e10a1f39778e0fadc9f36a50096417bbb577186
 
 # Windows dev machines (and some minimal Linux images) have no system tz
 # database -- see controller/requirements.txt's comment on this same
 # package. Needed here too so `pytest` exercising common/schedule_eval.py
 # works the same locally as it does in either container.
-tzdata>=2024.1
+tzdata==2026.6 --hash=sha256:0a10eec6e13ef16b627fabed9a5f2ba61a62b1c67f327305f4e7e412a70b4aec
 
-# Tests parse YAML files (AdGuardHome.yaml fixtures, compose, systemd units).
-pyyaml>=6.0
+# Tests parse YAML files (compose, systemd units).
+pyyaml==6.0.5 --hash=sha256:16aa9de7f6e3f71936a4bd131b00fe968a35c5964ae7a2af6395c69686860426 --hash=sha256:f570b8a68c24563f835c398a63114daabc93edac6d96500018bf944ebe6b3e17
 
 # Tests seal and open a backup's encrypted secrets (common/secret_envelope.py,
 # internal #176); see dashboard/requirements.txt for why this package.
-cryptography>=44.0
+cryptography==51.0.1 --hash=sha256:17805e0fa1d90997b0841d4091e7f96b333af9ad5807f6dfee3ea2e630f5ed54 --hash=sha256:4cff43c6fde29acf0466adca952a9be5832e08fc4486d2e2bc500578b15c4854
+
+# Tests make the away-from-home QR code (internal #214); see dashboard/requirements.txt.
+segno==1.6.6 --hash=sha256:28c7d081ed0cf935e0411293a465efd4d500704072cdb039778a2ab8736190c7
+
+# Needed by pytest, pytest-xdist and cryptography.
+iniconfig==2.3.1 --hash=sha256:9121e2c1fdb355232495be3194c8dfe87ccc2d5dee45947b78e68f499790d7a7
+packaging==26.4 --hash=sha256:81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2
+pluggy==1.7.0 --hash=sha256:7dd7b0d8832ba3cb632c306926ded123429211b83641b35dc5c41ad2d34f9bec
+pygments==2.21.0 --hash=sha256:2363c69b61c4a97c838da3b130dcd6468f4848992b21a82f2a63ec34377137d9
+colorama==0.4.6 ; sys_platform == "win32" --hash=sha256:4f1d9991f5acc0ca119f9d443620b77f9d6b33703e51011c16baf57afb285fc6
+execnet==2.1.2 --hash=sha256:67fba928dd5a544b783f6056f449e5e3931a5c378b128bc18501f7ea79e296ec
+cffi==2.1.1 --hash=sha256:c1453022f490d2459a11819d83ad1d586e9ff65a12ac3e705ffebd46d3685dcf --hash=sha256:f53e442b08449d42821fa4a4fba000095af9f62742a500f978a9f557ec44339a
+pycparser==3.12 --hash=sha256:a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e

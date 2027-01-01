@@ -1,6 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
 
-import { apiPost, expectNoA11yViolations, runTag } from './helpers';
+import { apiPost, expectNoA11yViolations, openMenu, runTag } from './helpers';
 
 /** The toast an action shows, then closed (see users.spec.ts). */
 async function expectNotice(page: Page, text: string | RegExp) {
@@ -24,20 +24,21 @@ test('turn Crunchyroll on, approve a show for a user, remove it, switch them off
   });
 
   // Reached through the sidebar's Integrations group, it stays in the SPA.
-  if (isMobile) await page.getByRole('button', { name: 'Open menu' }).click();
-  const nav = page.getByRole('navigation', { name: 'Main navigation' });
-  await nav.getByRole('button', { name: 'Integrations' }).click();
+  const nav = await openMenu(page, isMobile);
   await nav.getByRole('link', { name: 'Crunchyroll' }).click();
-  await expect(page).toHaveURL(/\/app\/integrations\/crunchyroll$/);
+  await expect(page).toHaveURL(/\/app\/integrations\/crunchyroll(\?|$)/);
 
-  // Off on a fresh install: only the setup card. Turning it on needs the
-  // admin to agree to what will change. (Desktop and phone share one
-  // database, and a retry may find it on already, so it is left on.)
-  const turnOn = page.getByRole('button', { name: 'Turn on Crunchyroll integration' });
-  const people = page.getByRole('heading', { name: 'People' });
-  await expect(turnOn.or(people)).toBeVisible();
+  // Turning it on needs the admin to agree to what will change. (Desktop
+  // and phone share one database, and a retry may find it on already, so
+  // it is left on.)
+  const title = page.getByRole('heading', { name: 'Crunchyroll', level: 1 });
+  await expect(title).toBeVisible();
+  await page.getByRole('tab', { name: 'Setup' }).click();
+  const turnOn = page.getByRole('button', { name: 'Turn on Crunchyroll approvals' });
+  const turnOff = page.getByRole('button', { name: 'Turn off Crunchyroll approvals' });
+  await expect(turnOn.or(turnOff)).toBeVisible();
   if (await turnOn.isVisible()) {
-    await expect(page.getByText(/Crunchyroll integration is off/)).toBeVisible();
+    await expect(page.getByText('Off. When on, only shows you approve play.')).toBeVisible();
     await expectNoA11yViolations(page);
     await turnOn.click();
     const dialog = page.getByRole('dialog', { name: 'Turn on Crunchyroll integration?' });
@@ -46,40 +47,46 @@ test('turn Crunchyroll on, approve a show for a user, remove it, switch them off
     await dialog.getByRole('button', { name: 'Agree' }).click();
     await expectNotice(page, /^Crunchyroll integration is on\./);
   }
-  await expect(people).toBeVisible();
+  await expect(turnOff).toBeVisible();
   // The sidebar says so too (on a phone the menu has closed again).
   if (!isMobile) await expect(nav.getByRole('link', { name: 'Crunchyroll On' })).toBeVisible();
 
-  const form = page.getByRole('form', { name: 'Approve a show for one or more users' });
+  await page.getByRole('button', { name: 'Add a show' }).click();
+  const form = page.getByRole('form', { name: 'Add a show' });
   // A name is given, so no Crunchyroll lookup runs.
   await form
-    .getByLabel('Paste a new Crunchyroll series URL')
+    .getByLabel('Paste a Crunchyroll link')
     .fill(`https://www.crunchyroll.com/series/GE2E${tag.toUpperCase()}/x`);
-  await form.getByLabel('Name (auto-filled, editable)').fill(`Show ${tag}`);
+  await form.getByLabel('Name (filled in from the link)').fill(`Show ${tag}`);
   await form.getByRole('checkbox', { name }).check();
-  await form.getByRole('button', { name: 'Approve show' }).click();
+  await form.getByRole('button', { name: 'Approve' }).click();
   await expectNotice(page, `Approved Show ${tag} for 1 user.`);
 
-  const row = page.getByRole('row', { name: new RegExp(`Show ${tag}`) });
-  await expect(row).toContainText(name);
-  // Approving a show for someone switches the integration on for them.
-  const mine = page.getByLabel(`Crunchyroll integration for ${name}`);
-  await expect(mine).toBeChecked();
+  await page.getByRole('tab', { name: 'Shows' }).click();
+  const row = page
+    .getByRole('list', { name: 'Approved' })
+    .getByRole('listitem')
+    .filter({ hasText: `Show ${tag}` })
+    .first();
+  await expect(row).toContainText(`For ${name}.`);
   await expectNoA11yViolations(page);
-
-  await row.getByRole('button', { name: `Remove for ${name} only` }).click();
+  await row.getByRole('button', { name: `Change: Show ${tag}` }).click();
+  await row.getByRole('button', { name: `Remove Show ${tag} for ${name} only` }).click();
   await expectNotice(page, 'Removed.');
   await expect(row).toBeHidden();
 
-  // Their own switch: off after agreeing, and the popup says what that means.
-  await mine.click();
+  // Approving a show for someone switched the integration on for them. Off
+  // again after agreeing, and the question says what that means.
+  await page.getByRole('tab', { name: 'Children' }).click();
+  await page.getByRole('button', { name: `Change: ${name}` }).click();
+  await page.getByRole('button', { name: `Turn off for ${name}` }).click();
   const off = page.getByRole('dialog', { name: `Switch Crunchyroll integration off for ${name}?` });
   await expect(off.getByText(/is no longer restricted by it/)).toBeVisible();
   await off.getByRole('button', { name: 'Agree' }).click();
   await expectNotice(page, new RegExp(`is off for ${name}\\.`));
-  await expect(mine).not.toBeChecked();
+  await expect(page.getByRole('button', { name: `Turn on for ${name}` })).toBeVisible();
 
   // The classic page's address opens the new one.
   await page.goto('/integrations/crunchyroll');
-  await expect(page).toHaveURL(/\/app\/integrations\/crunchyroll$/);
+  await expect(page).toHaveURL(/\/app\/integrations\/crunchyroll(\?|$)/);
 });

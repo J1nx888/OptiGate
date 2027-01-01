@@ -8,7 +8,6 @@ design."""
 from __future__ import annotations
 
 import json
-import os
 import re
 import time
 from pathlib import Path
@@ -105,27 +104,6 @@ def _ipv6_messages():
     return out
 
 
-def _sni_login_messages(tmp_path, monkeypatch):
-    from services import health as health_service
-    import sni_router_config_sync
-    auth = tmp_path / "stats-auth.cfg"
-    auth.write_bytes(b"user admin password x\n")
-    old = time.time() - 3600
-    os.utime(auth, (old, old))
-    out = []
-    for status in (
-        {"state": "applied", "sha256": "different", "at": "x", "detail": ""},
-        {"state": "rejected", "sha256": None, "at": "x", "detail": "at startup"},
-        {"state": "rejected", "sha256": None, "at": "x", "detail": "reload"},
-    ):
-        if status["sha256"] is None:
-            import hashlib
-            status = {**status, "sha256": hashlib.sha256(auth.read_bytes()).hexdigest()}
-        monkeypatch.setattr(sni_router_config_sync, "read_status", lambda _path, s=status: s)
-        out.append((health_service.sni_router_login_problem(str(auth), "unused"), "sni_router_login_problem()"))
-    return out
-
-
 def test_the_table_is_well_formed():
     ids = [p["id"] for p in PATTERNS]
     assert len(ids) == len(set(ids)), "duplicate ids"
@@ -136,12 +114,11 @@ def test_the_table_is_well_formed():
                 assert "{{" + name + "}}" in HEALTH_JSON["diagnostics"][pid], f"{pid} doesn't use {{{{{name}}}}}"
 
 
-def test_every_dashboard_side_message_is_recognised_by_the_right_entry(tmp_path, monkeypatch):
+def test_every_dashboard_side_message_is_recognised_by_the_right_entry():
     produced = [
         *_device_messages(),
         *_ipv6_messages(),
         *[(effect, "CRITICAL") for effect in host_tuning_status.CRITICAL.values()],
-        *_sni_login_messages(tmp_path, monkeypatch),
     ]
     assert len(produced) > 40, "the generators stopped covering the branches"
     problems = []

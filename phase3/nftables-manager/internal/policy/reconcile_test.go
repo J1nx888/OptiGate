@@ -99,3 +99,17 @@ func TestReconcile_EmptyEverythingIsANoOp(t *testing.T) {
 		t.Fatalf("expected no diffs for empty desired/actual, got %+v", diffs)
 	}
 }
+
+func TestReconcile_PinSetsDiffedLikeBump(t *testing.T) {
+	diffs := Reconcile(
+		DesiredPolicy{PinEnforce: []string{"192.168.1.5"}, PinExpected: []string{"45.57.0.0/17"}},
+		ActualPolicy{SetPinEnforce: {"192.168.1.6"}, SetPinExpected: {"45.57.0.0/17"}},
+	)
+	got := diffs[SetPinEnforce]
+	if len(got.Add) != 1 || got.Add[0] != "192.168.1.5" || len(got.Remove) != 1 || got.Remove[0] != "192.168.1.6" {
+		t.Fatalf("pin enforce diff = %+v", got)
+	}
+	if _, ok := diffs[SetPinExpected]; ok {
+		t.Fatalf("an unchanged allow-list must not be rewritten: %+v", diffs)
+	}
+}

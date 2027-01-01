@@ -23,7 +23,7 @@ export function BusyButton({
       {...rest}
       disabled={busy || disabled}
       aria-busy={busy || undefined}
-      startIcon={busy ? <CircularProgress size={14} color="inherit" /> : startIcon}
+      startIcon={busy ? <CircularProgress size={14} color="inherit" aria-hidden /> : startIcon}
     >
       {busy ? busyLabel : children}
     </Button>

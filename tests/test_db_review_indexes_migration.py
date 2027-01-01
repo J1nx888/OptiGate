@@ -1,5 +1,5 @@
 """The indexes and planner statistics from the 2026-10-04 SQL review
-(internal #166, docs/database/sql-review.md section 5)."""
+(internal #166, the internal database review section 5)."""
 from __future__ import annotations
 
 import sqlite3

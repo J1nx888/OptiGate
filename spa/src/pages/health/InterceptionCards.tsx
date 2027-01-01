@@ -4,7 +4,12 @@ import Typography from '@mui/material/Typography';
 import type { ReactNode } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 
-import type { BadgeClass, HealthView, Interception, Subsystem } from '@/api/endpoints/health';
+import type {
+  BadgeClass,
+  HealthInterceptionView,
+  Interception,
+  Subsystem,
+} from '@/api/endpoints/health';
 import { StatusChip, type StatusTone } from '@/components/badges';
 import { Hint, SectionCard } from '@/components/SectionCard';
 import { Timestamp } from '@/components/Timestamp';
@@ -41,24 +46,34 @@ function StatusLine({ subsystem }: { subsystem: Subsystem }) {
   );
 }
 
+type FailOpenText = `${Kind}.fail_open` | `controller.fail_open_${'last_rules' | 'unknown'}`;
+
+/** Says the same as the overview's filtering row (services/health.py, CONTROLLER_FAILED). */
+function controllerFailOpen(stillIntercepting: boolean | null): FailOpenText {
+  if (stillIntercepting === null) return 'controller.fail_open_unknown';
+  return stillIntercepting ? 'controller.fail_open_last_rules' : 'controller.fail_open';
+}
+
 /** The fail-open / stale / never-healthy variant (classic HEALTH_BODY). */
 function Variant({
   kind,
   subsystem,
   reason,
   staleAfterSeconds,
+  failOpen = `${kind}.fail_open`,
 }: {
   kind: Kind;
   subsystem: Subsystem;
   reason: string | null;
   staleAfterSeconds: number;
+  failOpen?: FailOpenText;
 }) {
   const { t } = useTranslation('health');
   const shown = reason ? translateDiagnostic(t, reason) : t('unknown');
   if (subsystem.mode === 'fail_open') {
     return (
       <Hint>
-        <Trans t={t} i18nKey={`${kind}.fail_open`} values={{ reason: shown }} components={RICH} />
+        <Trans t={t} i18nKey={failOpen} values={{ reason: shown }} components={RICH} />
       </Hint>
     );
   }
@@ -84,8 +99,11 @@ function Variant({
   return null;
 }
 
-function Toggle({ up, command }: { up: boolean; command: string }) {
+function Toggle({ up, command, turnedOff }: { up: boolean; command: string; turnedOff: boolean }) {
   const { t } = useTranslation('health');
+  // Turned off from the dashboard (internal #142): the containers still run, so
+  // the compose command would be wrong; the switch card turns it back on.
+  if (turnedOff) return <Hint>{t('switch.toggle')}</Hint>;
   return (
     <div>
       <Hint>{up ? t('toggle.running') : t('toggle.off')}</Hint>
@@ -110,7 +128,7 @@ export function SubsystemCards({
   view,
 }: {
   interception: Interception;
-  view: HealthView;
+  view: HealthInterceptionView;
 }) {
   const { t } = useTranslation('health');
   const { controller, nftables, sni_router: sni } = interception;
@@ -147,11 +165,16 @@ export function SubsystemCards({
           subsystem={controller}
           reason={controller.fail_open_reason}
           staleAfterSeconds={stale}
+          failOpen={controllerFailOpen(controller.still_intercepting)}
         />
         {controller.mode !== 'fail_open' && !controller.stale && controller.last_healthy_at && (
           <Hint>{t('controller.generation', { generation: controller.applied_generation })}</Hint>
         )}
-        <Toggle up={controller.up} command={controller.toggle_command} />
+        <Toggle
+          up={controller.up}
+          command={controller.toggle_command}
+          turnedOff={view.interception_off !== null}
+        />
       </SectionCard>
 
       <SectionCard
@@ -165,13 +188,27 @@ export function SubsystemCards({
           staleAfterSeconds={stale}
         />
         {nftProblem}
-        <Toggle up={nftables.up} command={nftables.toggle_command} />
+        <Toggle
+          up={nftables.up}
+          command={nftables.toggle_command}
+          turnedOff={view.interception_off !== null}
+        />
       </SectionCard>
 
       <SectionCard
         title={<CardTitle title={t('sni_router.title')} subtitle={t('sni_router.subtitle')} />}
       >
         <StatusLine subsystem={sni} />
+        {sni.left_out_rules && (
+          <Hint>
+            <Trans
+              t={t}
+              i18nKey="sni_router.left_out_rules"
+              values={{ problem: translateDiagnostic(t, sni.left_out_rules) }}
+              components={RICH}
+            />
+          </Hint>
+        )}
         {sni.relay_problem && (
           <Hint>
             <Trans
@@ -186,21 +223,11 @@ export function SubsystemCards({
           kind="sni_router"
           subsystem={sni}
           reason={sni.fail_reason}
-          staleAfterSeconds={stale}
+          staleAfterSeconds={view.sni_router_stale_after_seconds}
         />
         <Hint>
           <Trans t={t} i18nKey="sni_router.about" components={RICH} />
         </Hint>
-        {extras.login_problem && (
-          <Hint>
-            <Trans
-              t={t}
-              i18nKey="sni_router.login_problem"
-              values={{ problem: translateDiagnostic(t, extras.login_problem) }}
-              components={RICH}
-            />
-          </Hint>
-        )}
         {extras.live_stats && (
           <Hint>
             <Trans

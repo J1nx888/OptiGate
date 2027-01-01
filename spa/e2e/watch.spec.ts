@@ -70,4 +70,24 @@ test.describe('Watch page (kid-facing)', () => {
     });
     await expectNoA11yViolations(page);
   });
+
+  test("a channel's favorites get a tab of their own on its page", async ({ page }) => {
+    await page.goto('/watch');
+    await page.getByRole('button', { name: 'E2E Channel', exact: true }).click();
+    // Both Playwright projects share one database: the other may have
+    // starred it already.
+    const star = page.getByRole('button', { name: 'Add E2E Elephants to favorites' });
+    await expect(page.getByRole('button', { name: /^E2E Elephants/ })).toBeVisible();
+    if (await star.isVisible()) await star.click();
+
+    await page.getByRole('tab', { name: 'Favorites (1)' }).click();
+    await expect(
+      page.getByRole('tabpanel').getByRole('button', { name: /^E2E Elephants/ }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole('tabpanel').getByRole('button', { name: /^E2E Bunny/ }),
+    ).toHaveCount(0);
+    await expect(page.getByRole('tab', { name: 'Videos (152)' })).toBeVisible();
+    await expectNoA11yViolations(page);
+  });
 });

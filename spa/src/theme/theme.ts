@@ -1,9 +1,14 @@
 import { createTheme } from '@mui/material/styles';
 
-// Same tokens as dashboard/static/css/app.css (light and dark), except the
-// light primary: app.css's #2f6fed is 4.17:1 on the #f3f5fa page background,
-// under WCAG AA's 4.5:1 for normal text (axe, the internal planning notes). #2563eb is the
-// same hue, a shade deeper: 4.74:1 there, 5.17:1 for white text on it.
+/** A ticked row's tint. MUI's own is stronger in dark mode and on hover,
+ *  which leaves links and buttons in the row under 4.5:1. */
+const TICKED_ROW_OPACITY = 0.08;
+
+// Same tokens as dashboard/static/css/app.css (light and dark), except two
+// light ones under WCAG AA's 4.5:1 for normal text on the #f3f5fa page
+// background, each the same hue a shade deeper: the primary, #2f6fed there
+// (4.17:1, now 4.74:1; axe, the internal planning notes), and the secondary text, #64748b
+// there (4.36:1, now 5.04:1).
 export const theme = createTheme({
   // A data attribute (not only the media query) so Settings → Appearance
   // can force light or dark per browser (D19-4); "system" still follows
@@ -17,14 +22,15 @@ export const theme = createTheme({
         error: { main: '#b91c1c' },
         warning: { main: '#b45309' },
         background: { default: '#f3f5fa', paper: '#ffffff' },
-        text: { primary: '#1e293b', secondary: '#64748b' },
+        text: { primary: '#1e293b', secondary: '#5b6a80' },
         divider: '#e2e8f0',
       },
     },
     dark: {
       palette: {
         primary: { main: '#6693f5', dark: '#8fb0f8', contrastText: '#0b1120' },
-        success: { main: '#4ade80' },
+        // White text on a notice needs a darker green than MUI derives.
+        success: { main: '#4ade80', dark: '#15803d' },
         error: { main: '#f87171' },
         warning: { main: '#fbbf24' },
         background: { default: '#0f172a', paper: '#1a2438' },
@@ -47,7 +53,7 @@ export const theme = createTheme({
       styleOverrides: {
         '@media (prefers-reduced-motion: reduce)': {
           '*, *::before, *::after': {
-            transitionDuration: '0.01ms !important',
+            transitionDuration: '0s !important',
             transitionDelay: '0s !important',
           },
         },
@@ -55,6 +61,15 @@ export const theme = createTheme({
     },
     MuiButton: { defaultProps: { disableElevation: true } },
     MuiCard: { defaultProps: { variant: 'outlined' } },
+    MuiTableRow: {
+      styleOverrides: {
+        root: ({ theme }) => ({
+          '&.Mui-selected, &.Mui-selected:hover': {
+            backgroundColor: theme.alpha(theme.vars.palette.primary.main, TICKED_ROW_OPACITY),
+          },
+        }),
+      },
+    },
     MuiTextField: { defaultProps: { size: 'small' } },
   },
 });

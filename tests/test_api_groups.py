@@ -4,7 +4,11 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 import db
-from api_factories import make_device, make_domain, make_group, make_schedule, make_user
+from api_factories import make_device, make_group, make_schedule, make_user
+
+EVERY_DAY = "mon,tue,wed,thu,fri,sat,sun"
+# Two windows, since one ends a minute before midnight.
+ALWAYS = ((EVERY_DAY, "00:00", "23:59"), (EVERY_DAY, "23:00", "01:00"))
 
 
 def _q(sql, params=()):
@@ -51,16 +55,15 @@ def test_detail(signed_in):
     school = make_schedule("School")
     _exec("INSERT INTO schedule_groups (schedule_id, group_id) VALUES (?, ?)", (school, tvs))
     make_schedule("Mine", user_ids=[make_user("kid1")])
-    make_domain(r"global\.example", is_global=1)
     body = signed_in.get(f"/api/v1/groups/{tvs}").get_json()
     assert body["group"] == {"id": tvs, "name": "TVs", "ignored": False, "bypass_login": True}
-    assert body["pause"] == {"device_count": 1, "paused_count": 1}  # the ignored member can't be paused
-    assert [(m["id"], m["ignored"], m["bypass_login"], m["paused_at"] is not None) for m in body["members"]] == [
+    # The ignored member can't be paused.
+    assert body["pause"] == {"by": "device", "since": "2026-10-01T00:00:00Z", "device_count": 1, "paused_count": 1}
+    assert [(m["id"], m["ignored"], m["bypass_login"], m["pause"] is not None) for m in body["members"]] == [
         (a, False, True, True), (b, True, False, False)]  # by label, else MAC
     assert [d["label"] for d in body["addable_devices"]] == ["aa:bb:cc:dd:ee:03"]
     assert [s["name"] for s in body["override_schedules"]] == ["School"]
     assert body["active_override"] is None
-    assert [d["pattern_display"] for d in body["global_domains"]] == ["global.example"]
     assert _err(signed_in.get("/api/v1/groups/999"), 404)["code"] == "groups.not_found"
 
 
@@ -74,14 +77,20 @@ def test_active_override_is_shown(signed_in):
     assert body["active_override"]["schedule_name"] == "School" and body["active_override"]["expires_at"] == until
 
 
-def test_assigned_domains_are_paginated(signed_in):
+def test_detail_says_which_schedule_is_on_and_which_devices_are_online(signed_in):
     tvs = make_group("TVs")
-    for i in range(30):
-        d = make_domain(rf"site{i:02d}\.example")
-        _exec("INSERT INTO group_domains (group_id, domain_id) VALUES (?, ?)", (tvs, d))
-    body = signed_in.get(f"/api/v1/groups/{tvs}/domains?per_page=25&page=2").get_json()
-    assert body["page"]["total"] == 30 and len(body["items"]) == 5
-    assert body["items"][0]["pattern_display"] == "site25.example"
+    lounge = make_device("aa:bb:cc:dd:ee:01", label="Lounge", group_id=tvs)
+    make_device("aa:bb:cc:dd:ee:02", label="Old", group_id=tvs)
+    _exec("INSERT INTO device_bindings (device_id, mac_address, ipv4_address, first_seen_at, last_seen_at, source) "
+          "VALUES (?, 'aa:bb:cc:dd:ee:01', '192.168.1.200', ?, ?, 'rtnetlink')", (lounge, db.now_iso(), db.now_iso()))
+    make_schedule("Always", windows=ALWAYS, is_global=1)
+    make_schedule("Lounge only", windows=ALWAYS, device_ids=[lounge])
+
+    body = signed_in.get(f"/api/v1/groups/{tvs}").get_json()
+
+    assert [(s["name"], s["device"] and s["device"]["name"]) for s in body["on_now"]] == [
+        ("Always", None), ("Lounge only", "Lounge")]
+    assert [(m["label"], m["online"]) for m in body["members"]] == [("Lounge", True), ("Old", False)]
 
 
 def test_add_devices_authenticates_and_requires_a_selection(signed_in):

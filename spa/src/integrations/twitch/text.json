@@ -1,0 +1,625 @@
+{
+  "nav": "Twitch",
+  "requests_alert_one": "{{count}} Twitch request waiting",
+  "requests_alert_other": "{{count}} Twitch requests waiting",
+  "title": "Twitch",
+  "page": {
+    "summary": "Only channels you approve",
+    "off": "Off. When on, only channels you approve play.",
+    "approved": "Channels",
+    "add": "Add a channel",
+    "turn_on": "Turn on Twitch approvals",
+    "turn_off": "Turn off Twitch approvals",
+    "child_off": "Off. Twitch follows the usual rules.",
+    "not_ready": "The Watch page plays on a device that has \"Single pages and shows\" on and OptiGate's certificate. Twitch is blocked on these until then:"
+  },
+  "rows": {
+    "settings": "Settings for {{name}}",
+    "remove_named": "Remove {{title}}",
+    "block_named": "Block {{title}} for everyone",
+    "live_only": "Live streams only",
+    "live_and_past_one": "Live and {{count}} past broadcast",
+    "live_and_past_other": "Live and {{count}} past broadcasts",
+    "on_air": "On air now",
+    "alert": "Several streams were refused",
+    "past_zero": "None approved yet",
+    "past_one": "{{count}} approved",
+    "past_other": "{{count}} approved",
+    "choose": "Choose",
+    "no_labels": "No labels allowed",
+    "labels_one": "{{allowed}} of {{count}} label allowed",
+    "labels_other": "{{allowed}} of {{count}} labels allowed",
+    "no_search": "No search",
+    "searches_one": "{{count}} search a day, {{used}} used",
+    "searches_other": "{{count}} searches a day, {{used}} used",
+    "searches_no_cap": "Search without a limit, {{used}} used today",
+    "extra_today_one": "{{count}} more today",
+    "extra_today_other": "{{count}} more today",
+    "details": "Twitch app details",
+    "details_saved": "Saved",
+    "details_work": "Saved, and working",
+    "check_failed": "The last check failed",
+    "alert_off": "Off",
+    "alert_after_one": "After {{count}} stream in {{days}} days",
+    "alert_after_other": "After {{count}} streams in {{days}} days"
+  },
+  "turn_off": {
+    "title": "Turn off Twitch integration?",
+    "body": "It is switched on for {{people}} people. This is what will change:",
+    "unblocked": "Twitch goes back to how it was for everyone: nothing is blocked by this integration, and only your categories, domains and schedules apply to it.",
+    "not_signed_out": "Nobody is signed out of Twitch. Someone signed in to a Twitch account can watch everything Twitch shows them, including channels you have not approved, until you turn this back on.",
+    "watch_page": "Twitch disappears from the Watch page.",
+    "kept": "Your approvals, label settings and who was switched on are kept for next time."
+  },
+  "setup": {
+    "effect_people": "For the children you switch on: twitch.tv is blocked in the browser, and approved channels play on OptiGate's Watch page while they are live, as do the past broadcasts you approve. Their devices need \"Single pages and shows\" on and OptiGate's certificate; on a device without them Twitch is blocked and nothing plays.",
+    "effect_checks": "Each stream is checked before it plays: a stream marked with a label the child isn't allowed, or in a category you blocked, doesn't play. The child sees why and can ask you for that one stream.",
+    "effect_others": "Everyone you don't switch on is not affected in any way.",
+    "effect_blocks": "Your schedules and categories still apply: when Twitch is blocked for someone, for example during School, the Watch page doesn't play it for them either.",
+    "needs_key": "None yet. It needs a Client ID and secret from an application you register in Twitch's developer console. The Twitch account needs two-factor authentication turned on.",
+    "confirm": {
+      "title": "Turn on Twitch integration?",
+      "body": "This is what will change:",
+      "people_none": "Nobody is switched on yet, so nothing changes for anyone until you switch people on.",
+      "people_one": "{{count}} person was switched on before and is switched on again: twitch.tv is blocked for them and approved channels play on the Watch page.",
+      "people_other": "{{count}} people were switched on before and are switched on again: twitch.tv is blocked for them and approved channels play on the Watch page.",
+      "not_signed_out": "Nobody is signed out of Twitch. OptiGate does not change anyone's Twitch account.",
+      "others": "Everyone who is not switched on is not affected."
+    },
+    "missing": "It needs the app details first",
+    "watch_url": "Children open the Watch page at"
+  },
+  "settings": {
+    "client_id": "Client ID",
+    "client_secret": "Client secret",
+    "save": "Save and check",
+    "test": "Test connection",
+    "remove": "Remove",
+    "remove_title": "Remove the Client ID and secret?",
+    "remove_body": "OptiGate forgets both and tells Twitch to cancel its access.",
+    "remove_while_on": "Twitch integration is on: no stream can be checked, so none plays, until you paste a new pair.",
+    "secret_hint": "The secret is stored encrypted and is never shown again, here or anywhere else. To replace the pair, paste a new Client ID and secret; the old pair stays if Twitch rejects the new one.",
+    "alert_title": "Alert for refused streams",
+    "alert_hint": "OptiGate counts the streams of each approved channel that were refused for a label or a blocked category, whether or not anyone was watching. When a channel reaches this many separate streams in this many days, one alert goes to the Events page and the channel is marked in Channels. 0 turns the alert off.",
+    "fields": {
+      "alert_streams": "Refused streams",
+      "alert_days": "Within days"
+    },
+    "range": "From {{min}} to {{max}}",
+    "save_settings": "Save alert",
+    "last_error": "Last problem reaching Twitch: {{outcome}} ({{method}})",
+    "help_link": "How to get a Client ID and secret"
+  },
+  "setup_help": {
+    "back": "← Back to Twitch",
+    "title": "How to get a Twitch Client ID and secret",
+    "intro": "Twitch integration needs a Client ID and secret from an application you register in Twitch's developer console. It is free. OptiGate uses them to read public information about channels; it never signs in as anyone, and nobody is asked to connect a Twitch account. OptiGate uses them to:",
+    "uses": {
+      "approve": "look up a channel when you approve or block it, and search categories for the block list",
+      "poll": "check every minute which approved channels are live, with each stream's category and labels",
+      "refresh": "re-read Twitch's label names and the approved channels' names and pictures once a day",
+      "search": "search channels when a child searches from the Watch page, if you switched search on for them"
+    },
+    "plays_free": "Playing a stream never uses them. Without them, or while Twitch can't be reached, no stream plays: OptiGate can't check it.",
+    "cost": "Twitch has no daily allowance to run out of. Its limit is per minute, and the live check uses two calls a minute for every 100 approved channels.",
+    "reference": "These steps follow Twitch's own guide. If a label doesn't match what you see, Twitch may have renamed it:",
+    "reference_link": "Registering your app",
+    "before": {
+      "title": "Before you start",
+      "account": "Use a parent's Twitch account. A new account works; verify its email address first.",
+      "two_factor": "Turn on two-factor authentication for it; Twitch requires it to register an application. On twitch.tv it is under Settings, Security and Privacy:",
+      "two_factor_link": "Open Twitch's security settings",
+      "time": "Allow about ten minutes."
+    },
+    "step1": {
+      "title": "Step 1: register the application",
+      "open": "Open Twitch's developer console and log in with the parent's account. If it asks for two-factor authentication, turn it on and refresh the page.",
+      "open_link": "Open the developer console",
+      "register": "Open the Applications tab and choose Register Your Application.",
+      "name": "Name: something unique among all Twitch applications, for example OptiGate followed by your family name. Nobody else sees it.",
+      "redirect": "OAuth Redirect URLs: Twitch requires one, but OptiGate never uses it. Enter http://localhost and choose Add.",
+      "category": "Category: choose Website Integration.",
+      "client_type": "Client Type, if the form shows it: choose Confidential. OptiGate keeps the secret on the server.",
+      "create": "Tick I'm not a robot and choose Create."
+    },
+    "step2": {
+      "title": "Step 2: copy the Client ID and create a secret",
+      "manage": "On the Applications tab, find the application under Developer Applications and choose Manage.",
+      "client_id": "Copy the Client ID.",
+      "secret": "Choose New Secret and copy the Client Secret.",
+      "hint": "Twitch shows the secret only once; if you lose it, make a new one. Making a new secret cancels the old one, so OptiGate can't check streams until you paste the new one."
+    },
+    "step3": {
+      "title": "Step 3: give them to OptiGate",
+      "open": "Go back to",
+      "open_link": "Integrations > Twitch",
+      "paste": "In Setup, choose Change next to Twitch app details, paste the Client ID and the Client secret and choose Save and check.",
+      "result": "OptiGate asks Twitch to accept them. \"Client ID and secret saved and checked\" means they are ready. If Twitch couldn't be reached they are saved anyway; use Test connection a minute later.",
+      "turn_on": "Then choose Turn on under Turn on Twitch approvals, turn it on in Children for each child who should use it, choose the labels each may watch, and approve channels."
+    },
+    "rejected": {
+      "title": "If Twitch rejects them",
+      "hint": "Nothing is saved, and the pair you had before, if any, stays. The usual causes:",
+      "new_secret": "A new secret was made after this one was copied: make a new one and paste the pair again.",
+      "other_app": "The Client ID is from a different application: copy both from the same application's Manage page.",
+      "copying": "A character was lost in copying: paste again. Spaces around them are trimmed.",
+      "deleted": "The application was deleted in the console: start again at step 1."
+    },
+    "safe": {
+      "title": "Keeping them safe",
+      "hidden": "The secret is stored encrypted and is never shown again, here or anywhere else. The fields stay empty once they are saved.",
+      "backup": "A full backup carries them only inside its passphrase-protected secrets.",
+      "replace": "To replace the secret, make a new one in the console and paste the Client ID and the new secret. Twitch integration stays on; if Twitch rejects the new pair, the old one stays.",
+      "remove": "Remove clears both and tells Twitch to cancel OptiGate's access. To cut it off from Twitch's side, delete the application in the developer console. Either way no stream plays until a new pair is pasted."
+    },
+    "know": {
+      "title": "Know before you turn it on",
+      "labels": "Each stream is checked against Twitch's content classification labels and your category block list. Streamers set their own labels, and a stream can be labelled wrongly.",
+      "chat": "The Watch page shows no chat, and Twitch's chat is blocked. A streamer can still draw chat into the video picture itself, which OptiGate can't remove. Watch a channel yourself before approving it if that matters.",
+      "bump": "A switched-on person's devices need \"Single pages and shows\" on and OptiGate's certificate; without them Twitch is blocked there and nothing plays.",
+      "apps": "twitch.tv is blocked in the browser for the people you switch on. Whether that also stops the Twitch apps on a phone or tablet hasn't been checked yet, so don't rely on it."
+    }
+  },
+  "people": {
+    "confirm_none_ready_one": "{{name}}'s device doesn't have \"Single pages and shows\" on. twitch.tv will be blocked on it, and the Watch page won't be able to play streams until it does, with OptiGate's certificate installed.",
+    "confirm_none_ready_other": "None of {{name}}'s {{count}} devices has \"Single pages and shows\" on. twitch.tv will be blocked on all of them, and the Watch page won't be able to play streams on any of them until one does, with OptiGate's certificate installed.",
+    "confirm_no_devices": "{{name}} has no devices yet, so nothing changes until one is assigned. A device will need \"Single pages and shows\" on and OptiGate's certificate for the Watch page to play.",
+    "labels": "Labels allowed",
+    "labels_none": "None allowed",
+    "change_labels_for": "the labels {{name}} may watch",
+    "labels_body": "Twitch marks streams with these labels. A stream carrying a label that is off here doesn't play for {{name}}, on any channel. Labels Twitch adds later start off.",
+    "save": "Save",
+    "search": "Twitch search",
+    "search_for": "Twitch search for {{name}}",
+    "cap": "Per day",
+    "cap_n_one": "{{count}} a day",
+    "cap_n_other": "{{count}} a day",
+    "no_cap": "No cap",
+    "more": "More today",
+    "more_title": "Give {{name}} more searches today?",
+    "more_body": "{{used}} of {{limit}} used so far today. The extra searches are for today only and add to any already given; they end at midnight.",
+    "more_count": "How many more",
+    "more_range": "Enter a whole number from 1 to 100.",
+    "more_confirm": "Give searches",
+    "switch": {
+      "on_title": "Switch Twitch integration on for {{name}}?",
+      "off_title": "Switch Twitch integration off for {{name}}?",
+      "body": "This is what will change for {{name}}:",
+      "on_blocked": "twitch.tv is blocked for {{name}}, and only the channels you approve play, on the Watch page: live, when each stream passes their labels and your category block list, and the past broadcasts you approve.",
+      "on_ready_one": "The Watch page works on {{count}} of their devices (\"Single pages and shows\" on and OptiGate's certificate).",
+      "on_ready_other": "The Watch page works on {{count}} of their devices (\"Single pages and shows\" on and OptiGate's certificate).",
+      "on_not_signed_out": "They are not signed out of Twitch, but the Twitch site and apps stop loading for them.",
+      "off_unrestricted": "{{name}} is no longer restricted by it: Twitch works for them as your categories, domains and schedules allow, including channels you have not approved.",
+      "off_not_signed_out": "They are not signed out of Twitch.",
+      "off_watch_page": "Twitch disappears from their Watch page. Their requests are kept."
+    }
+  },
+  "requests": {
+    "kind": {
+      "channel": "Channel",
+      "stream": "One stream",
+      "broadcast": "Past broadcast",
+      "batch_one": "{{count}} past broadcast",
+      "batch_other": "{{count}} past broadcasts"
+    },
+    "approve_channel": "Approve channel",
+    "allow_stream": "Allow this stream",
+    "approve_broadcast": "Approve broadcast",
+    "block": "Block channel",
+    "block_channel": "Block channel",
+    "confirm_block": "Block {{title}}? Nobody will be able to play it or ask for it again, until you unblock it.",
+    "refused_for": "Refused for: {{reasons}}",
+    "category_reason": "the blocked category {{name}}",
+    "covers": "Covers this stream only, for {{name}}. It ends when the stream ends, or as soon as the stream gets a label or category this doesn't name.",
+    "standing": "To allow a label every time, change {{name}}'s labels in Children.",
+    "ended": "This stream has ended. There's nothing to allow.",
+    "broadcast_gone": "Twitch doesn't have this broadcast any more. There's nothing to approve.",
+    "broadcast_for_everyone": "Approving it lets everyone who has the channel watch it.",
+    "batch_hint": "Approving lets everyone who has the channel watch the ticked ones; the rest are declined. The note goes with each answer.",
+    "tick_named": "Approve {{title}}",
+    "batch_gone": "Twitch doesn't have this one any more. It can only be declined.",
+    "approve_ticked_one": "Approve ticked ({{count}})",
+    "approve_ticked_other": "Approve ticked ({{count}})",
+    "decline_all": "Decline all",
+    "previous": {
+      "title_one": "Declined before ({{count}} time in the last month)",
+      "title_other": "Declined before ({{count}} times in the last month)",
+      "item_same_one": "For {{name}}, who is asking again: once, last on",
+      "item_same_other": "For {{name}}, who is asking again: {{count}} times, last on",
+      "item_other_one": "For {{name}}: once, last on",
+      "item_other_other": "For {{name}}: {{count}} times, last on",
+      "channel_same_one": "Its channel, for {{name}}, who is asking again: once, last on",
+      "channel_same_other": "Its channel, for {{name}}, who is asking again: {{count}} times, last on",
+      "channel_other_one": "Its channel, for {{name}}: once, last on",
+      "channel_other_other": "Its channel, for {{name}}: {{count}} times, last on",
+      "automatic": "(declined automatically when it was blocked)",
+      "note": "Note: {{note}}"
+    },
+    "channel_for": "Approving it allows it for {{name}} only; you can add others afterwards.",
+    "batch_aria": "Past broadcasts asked for"
+  },
+  "approve": {
+    "input": "Channel name or twitch.tv link",
+    "hint": "The people you choose can watch the channel on the Watch page while it is live, as long as each stream passes their labels and your category block list. Its past broadcasts play only once you approve each one. Approving never takes the channel away from anyone who already has it.",
+    "needs_key": "Approving looks the channel up on Twitch, so it needs the Client ID and secret.",
+    "submit": "Approve",
+    "block": "Block for everyone",
+    "confirm_block": "Block {{target}}? Nobody will be able to play it or ask for it, and it can't be approved, until you unblock it.",
+    "chat_overlay": "There is no chat on the Watch page, but a streamer can draw chat into the video picture itself, which OptiGate can't remove. Watch a channel yourself before approving it if that matters.",
+    "missing": "Type or paste a channel first"
+  },
+  "channels": {
+    "live": "Now",
+    "live_on": "Live: {{title}}",
+    "in_category": "In {{name}}",
+    "not_live": "Not live",
+    "unchecked": "Not checked yet",
+    "no_category": "No category set: the category block list can't apply to this stream.",
+    "marked": "Marked: {{labels}}",
+    "flags_header": "Refused streams",
+    "flags_one": "Refused in {{count}} stream in the last {{days}} days",
+    "flags_other": "Refused in {{count}} streams in the last {{days}} days",
+    "flag_labels": "Labels: {{labels}}",
+    "flag_categories": "Categories: {{categories}}",
+    "alert": "Refused often enough for your alert. Look at whether it is still right for them.",
+    "exceptions": "Labels allowed for one child",
+    "exceptions_none": "None",
+    "exception_line": "{{name}}: {{labels}}",
+    "exceptions_for": "labels allowed for one child on {{title}}",
+    "exceptions_body": "Let one child watch this channel when it carries labels they are refused elsewhere. Only the labels you tick are lifted, for this channel only; nothing is ticked to start. Blocked categories still apply.",
+    "exceptions_person": "Child",
+    "exceptions_allowed": "{{label}} is allowed for {{name}} everywhere already",
+    "remove": "Remove",
+    "confirm_remove": "Remove {{title}}? It stops playing right away for everyone it is approved for.",
+    "block": "Block",
+    "confirm_block": "Block {{title}}? Its approval is removed for everyone, and nobody can ask for it again, until you unblock it.",
+    "save": "Save"
+  },
+  "blocked": {
+    "hint": "A blocked channel can't be played or asked for by anyone, and can't be approved until you unblock it. A stream in a blocked category doesn't play for anyone, unless you allow that one stream from a request. To block a channel, use Add a channel, or the Block button of a request or an approved channel.",
+    "kind": {
+      "channel": "Channel",
+      "category": "Category"
+    },
+    "category_search": "Find a category to block",
+    "category_none": "No categories match.",
+    "category_block": "Block",
+    "category_block_named": "Block the category {{name}}",
+    "category_blocked": "Blocked",
+    "confirm_category": "Block the category {{title}}? Streams in it won't play for anyone, unless you allow one stream from a request."
+  },
+  "category_scope": {
+    "title": "Categories that block Twitch on the Watch page",
+    "hint": "These OptiGate categories have Twitch's sites in them. A ticked category blocks Twitch as usual, the Watch page included. Untick one to let the people Twitch is switched on for watch their approved channels on the Watch page while that category is on for them. Everything else in the category stays blocked, twitch.tv stays blocked in the browser, and everyone else is not affected.",
+    "affects": "Unticking applies to devices with \"Single pages and shows\" on, of: {{names}}.",
+    "affects_nobody": "Nobody is switched on yet, so unticking changes nothing until you switch someone on.",
+    "empty": "None of your categories has Twitch's sites in it, so none blocks the Watch page.",
+    "save": "Save categories",
+    "confirm": {
+      "title": "Stop these categories blocking the Watch page?",
+      "body": "For {{names}}, on their devices with \"Single pages and shows\" on:",
+      "body_nobody": "For the people you switch on, on their devices with \"Single pages and shows\" on:",
+      "lifted": "{{categories}} no longer block approved Twitch channels on the Watch page.",
+      "rest": "Everything else in them stays blocked, and twitch.tv stays blocked in the browser.",
+      "others": "A ticked category, a schedule or a domain rule that blocks Twitch still blocks it. Everyone else is not affected.",
+      "apps": "Whether the Twitch app on a phone or tablet also starts working hasn't been checked yet, so don't rely on it staying blocked."
+    }
+  },
+  "exceptions": {
+    "title": "Allowed streams ({{count}})",
+    "hint": "One-stream exceptions you gave from a request. Each ends when its stream ends, or as soon as the stream gets a label or category it doesn't name.",
+    "aria": "Streams allowed by an exception",
+    "category": "Allows the category {{name}}",
+    "when": "Given",
+    "withdraw": "Withdraw",
+    "withdraw_named": "Withdraw the exception on {{title}}",
+    "confirm_withdraw": "Withdraw the exception on {{title}}? The stream stops playing for {{name}} within a minute.",
+    "for": "For {{name}}",
+    "labels": "Allows {{labels}}"
+  },
+  "watch": {
+    "tab": "Twitch",
+    "title": "Your Twitch channels",
+    "empty": "No Twitch channels are approved for you yet. Ask a parent.",
+    "live": "Live",
+    "offline": "Offline",
+    "unknown": "Not checked just now",
+    "no_category": "No category",
+    "watch": "Watch",
+    "watch_named": "Watch {{name}}",
+    "ask": "Ask a parent",
+    "ask_named": "Ask a parent to let you watch this stream of {{name}}",
+    "asked": {
+      "pending": "You asked. Waiting for a parent.",
+      "approved": "A parent said yes.",
+      "declined": "A parent said not now."
+    },
+    "reason": {
+      "tw_not_live": "{{name}} isn't live right now.",
+      "tw_state_unknown": "OptiGate couldn't check this stream just now. Try again in a minute.",
+      "tw_category_blocked": "This stream is in {{category}}, a category you can't watch.",
+      "tw_label_refused": "This stream has labels you can't watch: {{labels}}.",
+      "tw_blocked_by_parent": "A parent has blocked this channel.",
+      "tw_blocked_now": "Twitch isn't available right now.",
+      "tw_not_approved": "This channel isn't on your list any more.",
+      "tw_not_managed": "Twitch on this page isn't turned on for you.",
+      "other": "This stream can't play right now."
+    },
+    "player": {
+      "loading": "Loading the stream…",
+      "close": "Close",
+      "failed": "This stream can't play right now. Try again in a minute.",
+      "unapproved": "The player showed a different channel, so it was closed.",
+      "check_failed": "OptiGate couldn't check this stream, so it was closed. Try again in a minute."
+    },
+    "broadcasts": {
+      "show": "Past broadcasts",
+      "show_named": "Show past broadcasts of {{name}}",
+      "hide": "Hide past broadcasts",
+      "hide_named": "Hide past broadcasts of {{name}}",
+      "list_named": "Past broadcasts of {{name}}",
+      "empty": "No past broadcasts to show.",
+      "not_approved": "Not approved yet.",
+      "played": "Played: {{categories}}",
+      "more": "More",
+      "less": "Less",
+      "watch_named": "Watch {{title}}",
+      "ask_named": "Ask a parent to let you watch {{title}}",
+      "tick_named": "Choose {{title}} to ask for",
+      "ask_several_one": "Ask a parent for {{count}}",
+      "ask_several_other": "Ask a parent for {{count}}",
+      "ask_limit": "Up to {{max}} at a time.",
+      "reason": {
+        "tw_broadcast_not_approved": "A parent hasn't approved this broadcast.",
+        "tw_broadcast_gone": "Twitch doesn't have this broadcast any more.",
+        "other": "This broadcast can't play right now."
+      },
+      "player": {
+        "loading": "Loading the broadcast…",
+        "failed": "This broadcast can't play right now. Try again in a minute.",
+        "unapproved": "The player went on to a different video, so it was closed.",
+        "check_failed": "OptiGate couldn't check this broadcast, so it was closed. Try again in a minute.",
+        "not_found": "This broadcast isn't on your list any more.",
+        "ended": "The broadcast has ended.",
+        "wont_play": "This broadcast can't be played. It may be for subscribers only."
+      }
+    },
+    "requests_title": "My Twitch requests",
+    "search": {
+      "label": "Search Twitch channels",
+      "submit": "Search",
+      "back": "Back to my channels",
+      "title": "Channels found",
+      "left_one": "{{count}} Twitch search left today",
+      "left_other": "{{count}} Twitch searches left today",
+      "used_up": "You've used today's Twitch searches. A parent can give you more.",
+      "today": "You searched for these today. Tap one to search again; it doesn't use up a search.",
+      "no_results": "No channels found.",
+      "no_category": "Streaming with no category set",
+      "ask": "Ask for this channel",
+      "ask_named": "Ask a parent for the channel {{name}}",
+      "go": "On your list",
+      "go_named": "{{name}} is on your list: go to it",
+      "more": "More about this channel",
+      "more_named": "More about {{name}}",
+      "less": "Show less",
+      "less_named": "Show less about {{name}}",
+      "no_about": "This channel hasn't written anything about itself."
+    },
+    "not_ready": {
+      "not_curated": "Twitch on this page isn't turned on for you. Ask a parent.",
+      "blocked_now": "Twitch isn't available right now. Try again later, or ask a parent.",
+      "blocked_by": {
+        "schedule": "Twitch isn't available right now because it is blocked by the {{name}} schedule. Try again later, or ask a parent.",
+        "category": "Twitch isn't available right now because the {{name}} category is blocked for you. Ask a parent.",
+        "domain": "Twitch isn't available right now because it is blocked by a rule a parent set. Ask a parent."
+      }
+    }
+  },
+  "server": {
+    "twitch": {
+      "access": {
+        "required": "Choose who this is approved for.",
+        "saved": "Saved who {{title}} is approved for."
+      },
+      "approval": {
+        "kept": " Everyone who already had it approved keeps it.",
+        "still_everyone": " It was already approved for everyone, and still is."
+      },
+      "blocked": {
+        "category_added": "Blocked the category {{title}}. Streams in it don't play for anyone.",
+        "category_removed": "Unblocked the category {{title}}.",
+        "channel_added": "Blocked {{title}}. It can't be played or asked for.",
+        "channel_removed": "Unblocked {{title}}. It isn't approved for anyone; approve it if it should play.",
+        "not_found": "That's no longer on the block list.",
+        "unblock_first": "{{title}} is on the block list. Unblock it first."
+      },
+      "category": {
+        "bad_id": "That isn't a Twitch category.",
+        "bad_query": "Type part of a category's name."
+      },
+      "categories": {
+        "saved": "Saved which categories block Twitch.",
+        "unknown": "That category doesn't carry Twitch."
+      },
+      "channel": {
+        "approved": "Approved {{title}}. It shows on the Watch page while it's live; OptiGate checks within a minute.",
+        "bad_input": "Paste a channel name or a twitch.tv link.",
+        "gone": "That's no longer approved.",
+        "not_found": "Twitch has no channel by that name.",
+        "removed": "Removed {{title}}. It stops playing right away."
+      },
+      "credentials": {
+        "bad_client_id": "That doesn't look like a Twitch Client ID.",
+        "bad_secret": "That doesn't look like a Twitch Client secret.",
+        "cannot_store": "The secret can't be stored safely on this install right now, so it wasn't saved. The dashboard container's log says why.",
+        "ok": "Twitch accepted the Client ID and secret.",
+        "rejected": "Twitch rejected the Client ID or secret. Check both in Twitch's developer console.",
+        "removed": "Client ID and secret removed.",
+        "removed_while_on": "Client ID and secret removed. Twitch streams stop playing until new ones are pasted.",
+        "saved": "Client ID and secret saved and checked.",
+        "saved_unchecked": "Saved. Twitch couldn't be reached to check them; use Test connection in a minute."
+      },
+      "disabled": "Turn on Twitch integration first.",
+      "enable": {
+        "needs_credentials": "Paste the Client ID and secret first.",
+        "off": "Twitch integration is off. Nothing about Twitch is changed for anyone; approvals are kept.",
+        "on": "Twitch integration is on. Switch it on for the people who should use it."
+      },
+      "exception": {
+        "not_found": "That exception has already ended.",
+        "removed": "{{name}} has no exception on {{title}} any more.",
+        "saved": "Saved {{name}}'s exception on {{title}}.",
+        "withdrawn": "Withdrew the exception on {{title}}."
+      },
+      "labels": {
+        "saved": "Saved the labels {{name}} may watch.",
+        "unknown": "That isn't one of Twitch's labels."
+      },
+      "not_set_up": "Paste the Client ID and secret first.",
+      "person": {
+        "not_found": "That person no longer exists.",
+        "saved": "Saved Twitch settings for {{name}}."
+      },
+      "rate_limited": "Twitch's rate limit is reached. Try again after {{reset_at}}.",
+      "request": {
+        "already_decided": "That request was already answered.",
+        "bad_action": "That isn't a way to answer this request.",
+        "channel_not_approved": "{{title}} isn't approved any more, so an exception wouldn't let it play.",
+        "declined": "Declined {{title}}.",
+        "not_found": "That request no longer exists.",
+        "stream_allowed": "Allowed this stream of {{title}}. It ends when the stream ends.",
+        "stream_ended": "This stream has ended. There's nothing to allow.",
+        "batch_not_asked": "Only past broadcasts still waiting in this request can be approved.",
+        "batch_declined_one": "Declined {{count}} past broadcast.",
+        "batch_declined_other": "Declined {{count}} past broadcasts.",
+        "batch_gone": "No longer on Twitch, so it can only be declined: {{titles}}.",
+        "batch_rest_declined_one": " Declined the other one.",
+        "batch_rest_declined_other": " Declined the other {{count}}."
+      },
+      "search": {
+        "busy": "Lots of searching right now. Try again in a minute.",
+        "daily_limit": "You've used today's Twitch searches. A parent can give you more.",
+        "disabled": "Twitch search isn't turned on for you.",
+        "unreachable": "Couldn't search Twitch just now. Try again in a minute."
+      },
+      "search_bonus": {
+        "added": "{{name}} has {{extra}} more Twitch searches today ({{total}} extra in all).",
+        "out_of_range": "Must be between {{min}} and {{max}}."
+      },
+      "search_cap": {
+        "out_of_range": "Must be between {{min}} and {{max}}."
+      },
+      "settings": {
+        "out_of_range": "Must be between {{min}} and {{max}}.",
+        "saved": "Twitch settings saved."
+      },
+      "unreachable": "Couldn't reach Twitch. Try again in a minute.",
+      "watch": {
+        "blocked_now": "Twitch isn't available right now.",
+        "cannot_ask": "There's nothing to ask for on this channel right now.",
+        "not_approved": "That channel isn't on your list.",
+        "not_on": "Twitch on this page isn't turned on for {{name}}.",
+        "broadcast_unknown": "That past broadcast isn't on your list.",
+        "broadcast_refused": "That past broadcast can't play.",
+        "cannot_ask_broadcast": "There's nothing to ask for on this broadcast.",
+        "batch_size": "Tick between 1 and {{max}} past broadcasts.",
+        "batch_channels": "Ask for one channel's past broadcasts at a time.",
+        "asked_several_one": "Asked a parent for {{count}} past broadcast.",
+        "asked_several_other": "Asked a parent for {{count}} past broadcasts."
+      },
+      "broadcasts": {
+        "approved_one": "Approved {{count}} past broadcast.",
+        "approved_other": "Approved {{count}} past broadcasts.",
+        "bad_age": "Choose last 7 days, last 30 days or everything.",
+        "bad_selection": "Tick at least one past broadcast.",
+        "confirm_blocked": "{{count}} of these showed a blocked category: {{titles}}. Approve them anyway?",
+        "gone": "Those past broadcasts are no longer offered.",
+        "refreshed": "Asked Twitch for the newest past broadcasts.",
+        "skipped_one": " {{count}} was no longer offered.",
+        "skipped_other": " {{count}} were no longer offered.",
+        "unapproved_one": "Removed the approval of {{count}} past broadcast.",
+        "unapproved_other": "Removed the approval of {{count}} past broadcasts."
+      }
+    }
+  },
+  "report": {
+    "reasons": {
+      "tw_channel_approved": "You approved this Twitch channel, and its stream passed every check.",
+      "tw_stream_exception": "You allowed this one Twitch stream.",
+      "tw_broadcast_approved": "You approved this past broadcast.",
+      "tw_broadcast_not_approved": "This past broadcast isn't approved.",
+      "tw_broadcast_gone": "This past broadcast is gone.",
+      "tw_not_approved": "This Twitch channel isn't approved.",
+      "tw_blocked_by_parent": "You blocked this Twitch channel.",
+      "tw_state_unknown": "This Twitch stream couldn't be checked.",
+      "tw_not_live": "This Twitch channel wasn't live.",
+      "tw_category_blocked": "The stream was in a blocked category.",
+      "tw_label_refused": "The stream carried a label this person isn't allowed.",
+      "tw_bad_referer": "The stream wasn't opened from the Watch page.",
+      "tw_blocked_shape": "This isn't a single Twitch stream.",
+      "tw_unapproved_play": "Twitch's player showed something other than what the Watch page opened.",
+      "tw_search": "A Twitch search on the Watch page."
+    },
+    "unapprovable": {
+      "tw_not_approved": "Twitch channels are approved on Integrations > Twitch.",
+      "tw_blocked_by_parent": "This channel is on the Twitch block list. Unblock it on Integrations > Twitch first.",
+      "tw_state_unknown": "OptiGate couldn't check the stream at the time; try again. There's nothing to approve.",
+      "tw_not_live": "The channel wasn't live; there's nothing to approve.",
+      "tw_category_blocked": "The stream's category is on the Twitch block list. A stream exception is given from the child's request on Integrations > Twitch.",
+      "tw_label_refused": "Labels are allowed per person on Integrations > Twitch, or for one stream from the child's request.",
+      "tw_broadcast_not_approved": "Past broadcasts are approved from the channel's Past broadcasts on Integrations > Twitch.",
+      "tw_broadcast_gone": "Twitch no longer has this past broadcast; there's nothing to approve.",
+      "tw_bad_referer": "Only the Watch page may open Twitch's player; there's nothing to approve.",
+      "tw_blocked_shape": "This kind of Twitch player request is never allowed; there's nothing to approve.",
+      "tw_unapproved_play": "The Watch page closed the player; there's nothing to approve. Channels are approved on Integrations > Twitch."
+    }
+  },
+  "broadcasts": {
+    "open": "Past broadcasts",
+    "open_for": "Past broadcasts of {{title}}",
+    "panel_title": "Past broadcasts of {{title}}",
+    "panel_intro": "{{title}}'s newest past broadcasts. An approval is for everyone who has the channel. You can watch one on Twitch first: its title opens it there.",
+    "asking": "Asking Twitch for the newest…",
+    "waiting_link": "Past broadcasts not approved yet",
+    "page_title": "Past broadcasts not approved yet ({{count}})",
+    "page_intro": "Every approved channel's past broadcasts that aren't approved yet. An approval is for everyone who has the channel. Approve a week's worth at once: tick them, or Select all, then Approve selected.",
+    "back": "Back to Twitch",
+    "channel_filter": "Channel",
+    "all_channels": "All channels",
+    "age_filter": "Age",
+    "age_7": "Last 7 days",
+    "age_30": "Last 30 days",
+    "age_all": "Everything",
+    "refresh": "Refresh now",
+    "read_at": "Last read from Twitch:",
+    "never_read": "Not read from Twitch yet.",
+    "aria": "Past broadcasts",
+    "title": "Broadcast",
+    "channel": "Channel",
+    "date": "Date",
+    "length": "Length",
+    "status": "Status",
+    "approved": "Approved",
+    "not_approved": "Not approved",
+    "wont_play": "Wouldn't play on the Watch page (it may be for subscribers only). Approve it again to offer it again.",
+    "category_unknown": "Category not known",
+    "categories": "Seen in: {{categories}}",
+    "blocked_category": "Showed {{name}}, a blocked category",
+    "labels": "Marked: {{labels}}",
+    "selected_one": "{{count}} ticked",
+    "selected_other": "{{count}} ticked",
+    "approve": "Approve selected",
+    "unapprove": "Remove approval",
+    "confirm_blocked_title": "Approve despite a blocked category?",
+    "confirm_blocked_one": "{{count}} of the ticked broadcasts showed a blocked category while it was live. Once approved it plays anyway, and Activity names the category.",
+    "confirm_blocked_other": "{{count}} of the ticked broadcasts showed a blocked category while they were live. Once approved they play anyway, and Activity names the category.",
+    "confirm_blocked_line": "{{title}}: {{categories}}",
+    "confirm_blocked_ok": "Approve anyway",
+    "confirm_unapprove_one": "Remove the approval of {{count}} past broadcast? It stops playing right away.",
+    "confirm_unapprove_other": "Remove the approval of {{count}} past broadcasts? They stop playing right away.",
+    "empty": "No past broadcasts. They're read from Twitch once a day.",
+    "waiting_empty": "Nothing waiting.",
+    "close": "Close"
+  }
+}

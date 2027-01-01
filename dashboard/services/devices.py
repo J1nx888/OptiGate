@@ -11,15 +11,22 @@ import csv
 import io
 import ipaddress
 import re
+import sqlite3
 from datetime import datetime, timezone
 
 import db
 import oui_lookup
 import system_events
 from services import csvexport, pausing
+from services.away_from_home import ProtectedDevices
+from services.device_filter import DeviceFilter
+from services.kids_alerts import DeviceAlerts
 from services.pagination import PageInfo
+from services.pauses import Pauses
+from services.presence import Presence
 from services.result import Notice, ServiceError, chain, not_found
-from services.schedule_reach import Target, blocking
+from services.schedule_reach import Target, TargetNow, blocking
+from services.target_sites import NAMED, TargetSites
 from services.timefmt import iso_utc
 
 MAC_ADDRESS_RE = re.compile(r"^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$")
@@ -131,6 +138,7 @@ def out_of_lan_device_ids(conn) -> set:
 DEVICE_LIST_SELECT = (
     "SELECT d.*, u.display_name, g.name AS group_name, COALESCE(g.ignored, 0) AS group_ignored, "
     "COALESCE(g.bypass_login, 0) AS group_bypass_login, "
+    "COALESCE(u.dns_pin_enforce, 0) AS user_dns_pin_enforce, "
     # Both d.ignored and the device's group being in Ignore mode: a device
     # ignored only via its group must not read as pending.
     "(d.ignored = 0 AND COALESCE(g.ignored, 0) = 0 "
@@ -145,10 +153,12 @@ DEVICE_LIST_SELECT = (
     " ORDER BY last_seen_at DESC LIMIT 1) AS binding_source, "
     # Best-effort mDNS name for that binding (display only).
     "(SELECT hostname FROM device_bindings WHERE mac_address = d.mac_address "
-    " ORDER BY last_seen_at DESC LIMIT 1) AS current_hostname "
+    " ORDER BY last_seen_at DESC LIMIT 1) AS current_hostname, "
+    "m.id IS NOT NULL AS has_app, m.heartbeat_at "
     "FROM devices d "
     "LEFT JOIN users u ON u.id = d.user_id "
     "LEFT JOIN groups g ON g.id = d.group_id "
+    "LEFT JOIN managed_devices m ON m.device_id = d.id "
 )
 
 
@@ -162,77 +172,131 @@ def _assignment_json(d) -> dict:
     return {"kind": "none", "id": None, "label": None}
 
 
-def device_json(d) -> dict:
+def device_json(d, presence: Presence, pauses: Pauses) -> dict:
+    pause = pauses.of_device(d, bool(d["group_ignored"]))
     return {
         "id": d["id"], "mac_address": d["mac_address"], "label": d["label"],
         "manufacturer": oui_lookup.vendor_for_mac(d["mac_address"]),
         "current_hostname": d["current_hostname"], "current_ip": d["current_ip"],
         "network_last_seen": iso_utc(d["network_last_seen"]), "binding_source": d["binding_source"],
+        # The OptiGate app's check-ins count too: away from home the network doesn't see the phone.
+        **presence.of(d["heartbeat_at"], d["network_last_seen"]), "has_app": bool(d["has_app"]),
         "created_at": iso_utc(d["created_at"]),
         "assignment": _assignment_json(d),
         "ignored": bool(d["ignored"]), "group_ignored": bool(d["group_ignored"]),
         "effective_ignored": bool(d["ignored"] or d["group_ignored"]),
         "bump_enabled": bool(d["bump_enabled"]), "bypass_login": bool(d["bypass_login"]),
         "group_bypass_login": bool(d["group_bypass_login"]),
-        "paused_at": iso_utc(d["quarantined_at"]), "pending": bool(d["pending"]),
+        # DNS-pinned connections' blocking (internal #134 phase 2): its own switch,
+        # and its person's, which covers it too.
+        "dns_pin_enforce": bool(d["dns_pin_enforce"]), "user_dns_pin_enforce": bool(d["user_dns_pin_enforce"]),
+        "pause": pause.to_json() if pause else None, "pending": bool(d["pending"]),
+        "needs_owner": bool(d["needs_owner"] and not d["ignored"]),
     }
 
 
-def list_view(conn, q: str, page: int, per_page: int) -> dict:
-    """The roster is paginated and searchable; the "awaiting login" card is
-    its own unpaginated query, independent of the search and the page."""
-    hidden_ids = out_of_lan_device_ids(conn)
-    hidden_clause = ""
-    hidden_params: list = []
-    if hidden_ids:
-        hidden_clause = "d.id NOT IN (%s)" % ",".join("?" * len(hidden_ids))
-        hidden_params = list(hidden_ids)
-    # "Dismiss" hides a device from the card only until something newer
-    # happens to it (a fresh sighting or login attempt): self-expiring.
-    pending_sql = (
-        DEVICE_LIST_SELECT + "WHERE d.ignored = 0 AND COALESCE(g.ignored, 0) = 0 "
+class AwaitingLogin:
+    """Devices nobody signed in or assigned yet: the Devices page's
+    "New on the network" card and Home's new devices."""
+
+    # "Dismiss" hides a device only until something newer happens to it (a
+    # fresh sighting or login attempt): self-expiring.
+    _WHERE = (
+        "WHERE d.ignored = 0 AND COALESCE(g.ignored, 0) = 0 "
         "AND d.bypass_login = 0 AND COALESCE(g.bypass_login, 0) = 0 AND d.is_authenticated = 0 "
-        + ("AND " + hidden_clause + " " if hidden_clause else "")
-        + "AND (d.pending_dismissed_at IS NULL "
+        "AND (d.pending_dismissed_at IS NULL "
         "     OR EXISTS (SELECT 1 FROM device_bindings b WHERE b.mac_address = d.mac_address "
         "                AND b.last_seen_at > d.pending_dismissed_at) "
         "     OR EXISTS (SELECT 1 FROM system_events e WHERE e.source = 'captive_portal_login' "
         "                AND e.detail = d.mac_address AND e.ts > d.pending_dismissed_at)) "
-        "ORDER BY d.created_at DESC"
     )
-    pending = []
-    for row in conn.execute(pending_sql, hidden_params).fetchall():
-        attempts = failed_login_attempts(conn, row["mac_address"])
-        if attempts:
-            attempts = {"count": attempts["count"], "last_attempt": iso_utc(attempts["last_attempt"])}
-        pending.append({**device_json(row), "login_attempts": attempts})
 
-    clauses: list = []
-    params: list = []
-    if q:
-        like = f"%{q}%"
-        clauses.append(
-            "(d.mac_address LIKE ? OR d.label LIKE ? OR u.display_name LIKE ? OR g.name LIKE ? "
-            "OR EXISTS (SELECT 1 FROM device_bindings b WHERE b.mac_address = d.mac_address "
-            "AND b.ipv4_address LIKE ?))"
-        )
-        params += [like] * 5
-    if hidden_clause:
-        clauses.append(hidden_clause)
-        params += hidden_params
-    where_sql = ("WHERE " + " AND ".join(clauses) + " ") if clauses else ""
+    def __init__(self, conn, hidden_ids: set | None = None) -> None:
+        self._conn = conn
+        self._hidden = out_of_lan_device_ids(conn) if hidden_ids is None else hidden_ids
+
+    def all(self) -> list[dict]:
+        """Newest first, each with its failed logins."""
+        rows = self._conn.execute(DEVICE_LIST_SELECT + self._WHERE + "ORDER BY d.created_at DESC").fetchall()
+        presence, pauses = Presence(datetime.now(timezone.utc)), Pauses(self._conn)
+        return [{**device_json(row, presence, pauses), "login_attempts": self._attempts(row["mac_address"])}
+                for row in rows if row["id"] not in self._hidden]
+
+    def count(self) -> int:
+        rows = self._conn.execute("SELECT d.id FROM devices d LEFT JOIN groups g ON g.id = d.group_id " + self._WHERE)
+        return sum(row["id"] not in self._hidden for row in rows)
+
+    def _attempts(self, mac_address: str) -> dict | None:
+        attempts = failed_login_attempts(self._conn, mac_address)
+        if attempts is None:
+            return None
+        return {"count": attempts["count"], "last_attempt": iso_utc(attempts["last_attempt"])}
+
+
+class WithoutOwner:
+    """Devices that lost their child or group, until a parent says whose they
+    are: a card on the Devices page, and named on Home. One that waits for a
+    login is among the new devices instead."""
+
+    _WHERE = "WHERE d.needs_owner = 1 AND d.ignored = 0 AND NOT pending "
+
+    def __init__(self, conn, hidden_ids: set | None = None) -> None:
+        self._conn = conn
+        self._hidden = out_of_lan_device_ids(conn) if hidden_ids is None else hidden_ids
+
+    def all(self) -> list[dict]:
+        """In name order."""
+        presence, pauses = Presence(datetime.now(timezone.utc)), Pauses(self._conn)
+        return [device_json(row, presence, pauses) for row in self._rows()]
+
+    def count(self) -> int:
+        return len(self._rows())
+
+    def _rows(self) -> list:
+        rows = self._conn.execute(
+            DEVICE_LIST_SELECT + self._WHERE + "ORDER BY COALESCE(d.label, d.mac_address) COLLATE NOCASE")
+        return [row for row in rows if row["id"] not in self._hidden]
+
+
+def group_rows(conn) -> list[dict]:
+    """Every group, with how many devices and sites of its own it has. Only a
+    device that isn't ignored itself can be paused with its group."""
+    rows = conn.execute(
+        "SELECT g.id, g.name, g.ignored, g.bypass_login, COUNT(d.id) AS device_count "
+        "FROM groups g LEFT JOIN devices d ON d.group_id = g.id GROUP BY g.id ORDER BY g.name COLLATE NOCASE"
+    )
+    pauses = Pauses(conn)
+    return [
+        {"id": g["id"], "name": g["name"], "ignored": bool(g["ignored"]), "bypass_login": bool(g["bypass_login"]),
+         "device_count": g["device_count"],
+         # The number its own page lists.
+         "site_count": TargetSites(conn, "group", g["id"]).count(NAMED),
+         "pause": pauses.of_group(g["id"], bool(g["ignored"]))}
+        for g in rows
+    ]
+
+
+def list_view(conn, q: str, owner: str, page: int, per_page: int) -> dict:
+    """The roster is paginated and searchable, in name order with nameless
+    devices last; the "New on the network" card is its own unpaginated query,
+    independent of the search and the page. `owner`: see DeviceFilter."""
+    hidden_ids = out_of_lan_device_ids(conn)
+    listed = DeviceFilter(conn, q, owner, hidden_ids)
     total = conn.execute(
         "SELECT COUNT(*) AS c FROM devices d "
-        "LEFT JOIN users u ON u.id = d.user_id LEFT JOIN groups g ON g.id = d.group_id " + where_sql, params,
+        "LEFT JOIN users u ON u.id = d.user_id LEFT JOIN groups g ON g.id = d.group_id " + listed.where, listed.params,
     ).fetchone()["c"]
     info = PageInfo.clamp(page, per_page, total)
     rows = conn.execute(
-        DEVICE_LIST_SELECT + where_sql + "ORDER BY pending DESC, d.created_at DESC LIMIT ? OFFSET ?",
-        params + [info.per_page, info.offset],
+        DEVICE_LIST_SELECT + listed.where
+        + "ORDER BY d.label IS NULL, d.label COLLATE NOCASE, d.mac_address LIMIT :per_page OFFSET :offset",
+        {**listed.params, "per_page": info.per_page, "offset": info.offset},
     ).fetchall()
+    presence, pauses = Presence(datetime.now(timezone.utc)), Pauses(conn)
     return {
-        "pending": pending,
-        "items": [device_json(r) for r in rows],
+        "pending": AwaitingLogin(conn, hidden_ids).all(),
+        "without_owner": WithoutOwner(conn, hidden_ids).all(),
+        "items": [device_json(r, presence, pauses) for r in rows],
         "page": info,
         "spoof_quarantine": [
             {"ipv4_address": s["ipv4_address"], "mac_address": s["mac_address"], "label": s["label"],
@@ -241,11 +305,7 @@ def list_view(conn, q: str, page: int, per_page: int) -> dict:
                 "SELECT q.ipv4_address, q.mac_address, q.detected_at, q.last_seen_at, d.label "
                 "FROM spoof_quarantine q LEFT JOIN devices d ON d.id = q.device_id ORDER BY q.detected_at DESC")
         ],
-        "groups": [
-            {"id": g["id"], "name": g["name"], "ignored": bool(g["ignored"]),
-             "bypass_login": bool(g["bypass_login"])}
-            for g in conn.execute("SELECT * FROM groups ORDER BY name")
-        ],
+        "groups": group_rows(conn),
         "household_paused_at": iso_utc(db.get_setting(conn, db.HOUSEHOLD_PAUSED_SETTING, "")),
         "any_devices_exist": bool(conn.execute("SELECT EXISTS(SELECT 1 FROM devices) AS c").fetchone()["c"]),
         "assignment_options": assignment_options(conn),
@@ -271,11 +331,11 @@ def add_device(conn, mac: str, label: str, assignment: str) -> Notice:
         )
         db.relink_orphaned_bindings(conn)  # a previously deleted device's bindings (internal #40)
         conn.commit()
-    except Exception as exc:
+    except sqlite3.IntegrityError as exc:
         if "UNIQUE" in str(exc):
             raise ServiceError("devices.add.duplicate", f"{normalized} is already tracked.",
                                params={"mac": normalized}, status=409, field="mac_address") from exc
-        raise
+        raise ServiceError("common.stale_selection", pausing.STALE_SELECTION_MESSAGE, status=409) from exc
     return Notice("devices.add.done", f"Added {normalized}.", {"mac": normalized})
 
 
@@ -337,13 +397,13 @@ def bypass_login(conn, device_id) -> Notice:
     still filtered by its assignment. (Until 2026-10-02 this also set Ignore
     on a device with no kid or group, which turned filtering off entirely;
     the owner asked for Bypass to mean only "skip the login".)"""
-    conn.execute("UPDATE devices SET bypass_login = 1 WHERE id = ?", (device_id,))
+    conn.execute("UPDATE devices SET bypass_login = 1, needs_owner = 0 WHERE id = ?", (device_id,))
     conn.commit()
-    return Notice("devices.bypass.done", "Device will no longer be asked to log in.")
+    return Notice("devices.bypass.done", "This device goes online without signing in.")
 
 
 def dismiss_pending(conn, device_id) -> Notice:
-    """Display-only: hides the device from "awaiting login" until it's
+    """Display-only: hides the device from "New on the network" until it's
     active again; grants nothing."""
     conn.execute("UPDATE devices SET pending_dismissed_at = ? WHERE id = ?", (db.now_iso(), device_id))
     conn.commit()
@@ -358,14 +418,14 @@ def pause_device(conn, device_id) -> Notice:
                                paused=True)
     if not n:
         return Notice("devices.pause.ignored",
-                      "This device is ignored (or in an Ignore-mode group), so pausing it would have no effect.",
+                      "This device isn't filtered, so pausing it would have no effect.",
                       level="error")
     return Notice("devices.pause.done", "Paused.")
 
 
 def resume_device(conn, device_id) -> Notice:
     pausing.set_quarantine(conn, "id = ?", (device_id,), paused=False)
-    return Notice("devices.resume.done", "Resumed.")
+    return Pauses(conn).after_resuming(Notice("devices.resume.done", "Resumed."), [device_id])
 
 
 def clear_spoof_quarantine(conn, ipv4_address: str) -> Notice:
@@ -381,6 +441,21 @@ def clear_spoof_quarantine(conn, ipv4_address: str) -> Notice:
                   {"ip": ipv4_address})
 
 
+def _home_address(conn, client_ip: str | None) -> str | None:
+    """The home-network address a request came from. An admin phone at home
+    on the tunnel calls from its tunnel address, which no device is bound
+    to; its tunnel connects from its own home address (admin_peers.
+    last_endpoint), so that device is the one exempted (internal #463)."""
+    try:
+        address = ipaddress.ip_address(client_ip or "")
+    except ValueError:
+        return client_ip
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
+        address = address.ipv4_mapped
+    peer = conn.execute("SELECT last_endpoint FROM admin_peers WHERE address = ?", (str(address),)).fetchone()
+    return peer["last_endpoint"] if peer is not None else str(address)
+
+
 def pause_all(conn, client_ip: str | None) -> Notice:
     """The whole-house pause is a household state, so a device that joins
     during it is paused too (internal #42). The device doing the pausing stays
@@ -389,7 +464,7 @@ def pause_all(conn, client_ip: str | None) -> Notice:
     own = conn.execute(
         "SELECT device_id FROM device_bindings WHERE ipv4_address = ? AND active = 1 AND device_id IS NOT NULL "
         "ORDER BY last_seen_at DESC LIMIT 1",
-        (client_ip,),
+        (_home_address(conn, client_ip),),
     ).fetchone()
     own_id = own["device_id"] if own else None
     db.set_setting(conn, db.HOUSEHOLD_PAUSE_EXEMPT_SETTING, str(own_id) if own_id else "")
@@ -419,34 +494,94 @@ def detail(conn, device_id, now_utc: datetime | None = None) -> dict:
     # Every schedule that reaches the device, and every category blocked
     # for it and through what (internal #256).
     device = conn.execute("SELECT * FROM devices WHERE id = ?", (device_id,)).fetchone()
-    blocked = blocking(conn, Target.device(conn, device), now_utc or datetime.now(timezone.utc))
-    return {"device": device_json(d), "assignment": device_assignment_value(d),
+    now = now_utc or datetime.now(timezone.utc)
+    target = Target.device(conn, device)
+    blocked = blocking(conn, target, now)
+    return {"device": device_json(d, Presence(now), Pauses(conn)), "assignment": device_assignment_value(d),
             "assignment_options": assignment_options(conn),
-            "schedules": blocked["schedules"], "blocked_categories": blocked["rows"]}
+            "on_now": TargetNow(conn, target, now).all(),
+            "schedules": blocked["schedules"], "blocked_categories": blocked["rows"],
+            "holiday": blocked["holiday"], "alerts": DeviceAlerts(conn, device_id).to_json(),
+            # Whether its blocking switch takes effect now (internal #134 phase 2).
+            "dns_pinning_checking": db.get_setting(conn, "dns_pinning_mode", "off") == "report",
+            "away": ProtectedDevices(conn).for_device(device_id)}
 
 
-def update_device(conn, device_id, *, label: str, assignment: str, bump_enabled: bool,
-                  bypass_login_on: bool) -> Notice:
+def update_device(conn, device_id, *, label: str | None = None, assignment: str | None = None,
+                  bump_enabled: bool | None = None, bypass_login_on: bool | None = None) -> Notice:
+    """Writes only what is given: another page may have changed the rest (internal #771)."""
+    changes = {}
+    if label is not None:
+        changes["label"] = label.strip() or None
     # Bypass login only skips the login; Ignore is chosen in the assignment
     # (no longer defaulted when Bypass is turned on, owner 2026-10-02).
-    user_id, group_id, ignored = parse_device_assignment(assignment)
-    conn.execute(
-        "UPDATE devices SET label = ?, user_id = ?, group_id = ?, ignored = ?, bump_enabled = ?, bypass_login = ? "
-        "WHERE id = ?",
-        ((label or "").strip() or None, user_id, group_id, ignored, int(bump_enabled), int(bypass_login_on),
-         device_id),
-    )
-    # Picking a kid or group is the same vouching act as typing the MAC:
-    # it sets is_authenticated, and nothing here ever clears it.
-    if user_id is not None or group_id is not None:
-        conn.execute("UPDATE devices SET is_authenticated = 1 WHERE id = ?", (device_id,))
-    conn.commit()
+    if assignment is not None:
+        user_id, group_id, ignored = parse_device_assignment(assignment)
+        changes.update(user_id=user_id, group_id=group_id, ignored=ignored, needs_owner=0)
+        # Picking a kid or group is the same vouching act as typing the MAC:
+        # it sets is_authenticated, and nothing here ever clears it.
+        if user_id is not None or group_id is not None:
+            changes["is_authenticated"] = 1
+    if bump_enabled is not None:
+        changes["bump_enabled"] = int(bump_enabled)
+    if bypass_login_on is not None:
+        changes["bypass_login"] = int(bypass_login_on)
+
+    if changes:
+        columns = ", ".join(f"{column} = ?" for column in changes)
+        try:
+            with db.transaction(conn):
+                if changes.get("ignored") or _is_unfiltered_group(conn, changes.get("group_id")):
+                    refuse_unfiltered(conn, {device_id})
+                conn.execute(f"UPDATE devices SET {columns} WHERE id = ?", (*changes.values(), device_id))
+        except sqlite3.IntegrityError as exc:
+            raise ServiceError("common.stale_selection", pausing.STALE_SELECTION_MESSAGE, status=409) from exc
     return Notice("devices.update.done", "Saved.")
 
 
+def _names_in(conn, device_ids: set[int], table: str) -> str:
+    """Those of them with a row in `table`, by name; "" when none has one."""
+    placeholders = ",".join("?" * len(device_ids))
+    rows = conn.execute(
+        f"SELECT COALESCE(d.label, d.mac_address) AS name FROM devices d JOIN {table} t ON t.device_id = d.id "
+        f"WHERE d.id IN ({placeholders}) ORDER BY name COLLATE NOCASE", tuple(device_ids),
+    )
+    return ", ".join(row["name"] for row in rows)
+
+
+def refuse_unfiltered(conn, device_ids: set[int]) -> None:
+    """Raises if one of them is on the tunnel, which carries only filtered devices (tunnel.create_peer()
+    refuses the others): left unfiltered, it would have no internet (internal #823)."""
+    names = _names_in(conn, device_ids, "tunnel_peers")
+    if names:
+        raise ServiceError(
+            "devices.unfiltered.tunnel",
+            f"Nothing was changed: {names} would have no internet. A device protected away from home is always "
+            "filtered. On its page, remove management or turn off protection away from home first.",
+            params={"names": names}, status=409)
+
+
+def _is_unfiltered_group(conn, group_id) -> bool:
+    return conn.execute("SELECT 1 FROM groups WHERE id = ? AND ignored = 1", (group_id,)).fetchone() is not None
+
+
+def _delete(conn, device_ids: set[int], refusal_code: str) -> None:
+    """All of them or none. A managed phone's tunnel would go with its device and leave the phone with no
+    internet and no way to reach the box, so its management is removed first (internal #819)."""
+    placeholders = ",".join("?" * len(device_ids))
+    with db.transaction(conn):
+        managed = _names_in(conn, device_ids, "managed_devices")
+        if managed:
+            raise ServiceError(
+                refusal_code,
+                f"The OptiGate app manages {managed}, so nothing was deleted: a managed phone would have no "
+                "internet. Remove management on its page first, or choose Forget this phone there if it is lost or wiped.",
+                params={"names": managed}, status=409)
+        conn.execute(f"DELETE FROM devices WHERE id IN ({placeholders})", tuple(device_ids))
+
+
 def delete_device(conn, device_id) -> Notice:
-    conn.execute("DELETE FROM devices WHERE id = ?", (device_id,))
-    conn.commit()
+    _delete(conn, {device_id}, "devices.delete.managed")
     return Notice("devices.delete.done", "Device removed.")
 
 
@@ -459,8 +594,11 @@ def batch_assign_devices_to_group(conn, device_ids: set[int], group_id) -> None:
     cleared (an explicit un-ignore), is_authenticated set; label, bump and
     bypass untouched. One transaction."""
     with db.transaction(conn):
+        if _is_unfiltered_group(conn, group_id):
+            refuse_unfiltered(conn, device_ids)
         conn.executemany(
-            "UPDATE devices SET user_id = NULL, group_id = ?, ignored = 0, is_authenticated = 1 WHERE id = ?",
+            "UPDATE devices SET user_id = NULL, group_id = ?, ignored = 0, is_authenticated = 1, needs_owner = 0 "
+            "WHERE id = ?",
             [(group_id, device_id) for device_id in device_ids],
         )
 
@@ -487,12 +625,15 @@ def bulk_set_ignored(conn, device_ids: set[int], ignored: bool) -> Notice:
     placeholders = ",".join("?" * len(device_ids))
     n = len(device_ids)
     if ignored:
-        conn.execute(f"UPDATE devices SET ignored = 1, user_id = NULL, group_id = NULL WHERE id IN ({placeholders})",
-                     tuple(device_ids))
-        notice = Notice("devices.bulk_ignore.on", f"Set {n} device{'s' if n != 1 else ''} to Ignore.", {"count": n})
+        with db.transaction(conn):
+            refuse_unfiltered(conn, device_ids)
+            conn.execute(f"UPDATE devices SET ignored = 1, user_id = NULL, group_id = NULL, needs_owner = 0 "
+                         f"WHERE id IN ({placeholders})",
+                         tuple(device_ids))
+        notice = Notice("devices.bulk_ignore.on", f"OptiGate no longer filters {n} device{'s' if n != 1 else ''}.", {"count": n})
     else:
         conn.execute(f"UPDATE devices SET ignored = 0 WHERE id IN ({placeholders})", tuple(device_ids))
-        notice = Notice("devices.bulk_ignore.off", f"Removed Ignore from {n} device{'s' if n != 1 else ''}.",
+        notice = Notice("devices.bulk_ignore.off", f"OptiGate filters {n} device{'s' if n != 1 else ''} again.",
                         {"count": n})
     conn.commit()
     return notice
@@ -517,15 +658,14 @@ def bulk_resume(conn, device_ids: set[int]) -> Notice:
     placeholders = ",".join("?" * len(device_ids))
     n = pausing.set_quarantine(conn, f"id IN ({placeholders}) AND quarantined_at IS NOT NULL", tuple(device_ids),
                                paused=False)
-    return Notice("devices.bulk_resume.done", f"Resumed {n} device{'s' if n != 1 else ''}.", {"count": n})
+    resumed = Notice("devices.bulk_resume.done", f"Resumed {n} device{'s' if n != 1 else ''}.", {"count": n})
+    return Pauses(conn).after_resuming(resumed, device_ids)
 
 
 def bulk_delete(conn, device_ids: set[int]) -> Notice:
     if not device_ids:
         raise _no_devices()
-    placeholders = ",".join("?" * len(device_ids))
-    conn.execute(f"DELETE FROM devices WHERE id IN ({placeholders})", tuple(device_ids))
-    conn.commit()
+    _delete(conn, device_ids, "devices.bulk_delete.managed")
     n = len(device_ids)
     return Notice("devices.bulk_delete.done", f"Deleted {n} device{'s' if n != 1 else ''}.", {"count": n})
 
@@ -534,23 +674,28 @@ def export_csv(conn) -> str:
     """Every device; last seen from the bindings (internal #114), formula-safe."""
     rows = conn.execute(
         "SELECT d.*, u.display_name, g.name AS group_name, "
+        "COALESCE(g.ignored, 0) AS group_ignored, "
         "(SELECT MAX(b.last_seen_at) FROM device_bindings b WHERE b.mac_address = d.mac_address) AS network_last_seen "
         "FROM devices d LEFT JOIN users u ON u.id = d.user_id LEFT JOIN groups g ON g.id = d.group_id "
         "ORDER BY d.mac_address"
     ).fetchall()
+    pauses = Pauses(conn)
     return csvexport.csv_response_text(
-        ["MAC address", "Label", "Assigned to", "Ignored", "SSL-Bump", "Bypass login", "Paused", "Last seen"],
+        ["MAC address", "Label", "Whose it is", "Not filtered", "Single pages and shows",
+         "Goes online without signing in", "Paused", "Last seen"],
         [[d["mac_address"], d["label"] or "",
-          "Ignored" if d["ignored"] else (d["display_name"] or d["group_name"] or ""),
+          d["display_name"] or d["group_name"] or "",
           "yes" if d["ignored"] else "no", "yes" if d["bump_enabled"] else "no",
-          "yes" if d["bypass_login"] else "no", "yes" if d["quarantined_at"] else "no",
+          "yes" if d["bypass_login"] else "no", "yes" if pauses.of_device(d, bool(d["group_ignored"])) else "no",
           d["network_last_seen"] or ""] for d in rows],
     )
 
 
 def stale_devices(conn, days: int) -> list:
     """Devices whose real last-seen time (device_bindings) is older than
-    `days` -- never-seen devices are excluded. Shared by the Settings review
+    `days` -- never-seen devices are excluded. So are the phones the
+    OptiGate app manages: one away from home isn't on this network, and
+    deleting it would cut it off (internal #819). Shared by the Settings review
     table and the cleanup, so they can't disagree."""
     cutoff = db.iso_secs_ago(days * 86400)
     return conn.execute(
@@ -558,6 +703,7 @@ def stale_devices(conn, days: int) -> list:
         "(SELECT MAX(last_seen_at) FROM device_bindings WHERE mac_address = d.mac_address) AS network_last_seen "
         "FROM devices d LEFT JOIN users u ON u.id = d.user_id LEFT JOIN groups g ON g.id = d.group_id "
         "WHERE (SELECT MAX(last_seen_at) FROM device_bindings WHERE mac_address = d.mac_address) < ? "
+        "AND NOT EXISTS (SELECT 1 FROM managed_devices m WHERE m.device_id = d.id) "
         "ORDER BY network_last_seen",
         (cutoff,),
     ).fetchall()

@@ -9,7 +9,7 @@ describe('YouTubeKeyHelpPage', () => {
   it('walks through the five steps and links back to the YouTube page', () => {
     renderPage(<YouTubeKeyHelpPage />);
     expect(
-      screen.getByRole('heading', { name: 'How to get a YouTube API key' }),
+      screen.getByRole('heading', { name: 'How to get the Google key for YouTube' }),
     ).toBeInTheDocument();
     for (const step of [
       'Step 1: create a project',

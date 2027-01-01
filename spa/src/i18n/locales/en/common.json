@@ -5,6 +5,8 @@
   "actions": {
     "save": "Save",
     "cancel": "Cancel",
+    "change": "Change",
+    "of": "{{action}}: {{name}}",
     "delete": "Delete",
     "remove": "Remove",
     "apply": "Apply",
@@ -14,10 +16,14 @@
     "manage": "Manage",
     "add": "Add",
     "download": "Download",
-    "enable": "Enable",
-    "disable": "Disable",
     "pause": "Pause",
     "resume": "Resume"
+  },
+  "more_menu": "More for {{name}}",
+  "download": {
+    "starting": "Downloading…",
+    "percent": "Downloading {{percent}}%",
+    "failed": "The download didn't finish. Try again."
   },
   "item_link": {
     "title": "Opens on the service in a new tab. On a device behind OptiGate it is filtered like any other site."
@@ -38,7 +44,11 @@
   },
   "table": {
     "select_all": "Select all",
-    "select_row": "Select row"
+    "select_row": "Select row",
+    "sort_by": "Sort by",
+    "sort_by_aria": "Sort by: {{table}}",
+    "unsorted": "As listed",
+    "reverse": "Reverse the order: {{table}}"
   },
   "bulk_actions": "Bulk actions",
   "pagination": {
@@ -50,6 +60,8 @@
     "count_one": "{{count}} selected.",
     "count_other": "{{count}} selected."
   },
+  "tab_waiting_one": "({{count}} waiting for you)",
+  "tab_waiting_other": "({{count}} waiting for you)",
   "mode": {
     "splice": "splice",
     "bump": "bump",
@@ -62,39 +74,27 @@
   "access": {
     "everyone": "Everyone",
     "block_everyone": "Block for Everyone",
-    "users": "Users",
+    "users": "Children",
     "groups": "Groups",
     "devices": "Devices",
-    "search_users": "Search users…",
+    "search_users": "Search children…",
     "search_groups": "Search groups…",
     "search_devices": "Search devices…",
-    "no_users": "No users yet.",
+    "no_users": "No children yet.",
     "no_groups": "No groups yet.",
     "no_devices": "No devices yet.",
-    "hint_allow": "Type to search, then pick a result to add it -- remove a tag to take it off.",
-    "hint_block": "Type to search, then pick a result to add it -- remove a tag to take it off. Blocked for Everyone always wins regardless of what's picked below."
+    "hint_allow": "Type to search, then pick a name to add it. Take it off with the x on its tag.",
+    "hint_block": "Type to search, then pick a name to add it. Take it off with the x on its tag. Block for Everyone covers them all, whatever is picked here."
   },
   "not_found": {
     "title": "Page not found",
     "body": "There's no page at this address in the new interface.",
-    "home": "Go to the Report"
+    "home": "Go to Home"
   },
   "route_error": {
     "title": "This page couldn't be shown",
     "body": "Something went wrong while loading it. If the dashboard was just updated, reloading usually fixes this.",
     "reload": "Reload"
-  },
-  "global_sites": {
-    "title": "Global sites (apply to everyone, {{count}})",
-    "aria": "Global sites",
-    "about": "Always included on top of whatever's assigned above -- shared infrastructure (fonts, auth providers, CDNs, etc.) rather than a per-person decision. This is why the Users/Groups list's \"assigned\" count is higher than what's shown above alone.",
-    "columns": {
-      "domain": "Domain",
-      "mode": "Mode",
-      "note": "Note"
-    },
-    "empty": "No global sites configured.",
-    "hint": "Manage the full list, including which are global, from the <a>Domains</a> page."
   },
   "file": {
     "none": "No file chosen"
@@ -102,5 +102,36 @@
   "details": {
     "more": "More details",
     "less": "Fewer details"
+  },
+  "time_range": {
+    "label": "When",
+    "presets": {
+      "today": "Today",
+      "1h": "Last hour",
+      "24h": "Last 24 hours",
+      "3d": "Last 3 days",
+      "7d": "Last 7 days",
+      "14d": "Last 14 days",
+      "30d": "Last 30 days"
+    },
+    "custom": "Choose dates",
+    "from": "From ({{zone}})",
+    "to": "To ({{zone}})",
+    "problems": {
+      "missing": "Pick a start and an end.",
+      "future": "The start can't be in the future.",
+      "order": "The start has to be before the end.",
+      "too_long_one": "The time can be at most {{count}} day long.",
+      "too_long_other": "The time can be at most {{count}} days long."
+    }
+  },
+  "dns_pin_block": {
+    "title": "Connections that skip OptiGate's DNS",
+    "label": "Refuse them",
+    "hint_device": "When this device opens a web connection to an address OptiGate's DNS never gave it (a hosts-file entry, an address written into an app), refuse it instead of only recording it. Destinations on the <a>allow-list</a> are never refused.",
+    "hint_user": "Refuse web connections to addresses OptiGate's DNS never gave {{name}}'s devices, on every device assigned to them now or later, instead of only recording them. Destinations on the <a>allow-list</a> are never refused.",
+    "by_person": "On for {{name}}, so this device is covered whatever its own switch says.",
+    "not_checking": "Nothing is refused while DNS-pinned connection checking is off (<a>System > Health</a>).",
+    "bump": "\"Single pages and shows\" is on for this device, so only its plain-HTTP and QUIC connections are refused: this check doesn't cover the rest yet."
   }
 }

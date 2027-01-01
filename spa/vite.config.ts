@@ -34,6 +34,7 @@ export default defineConfig({
       // /app/kids.html in development.
       '/kids/api': { target: FLASK_DEV, changeOrigin: false },
       '/kids/manifest.webmanifest': { target: FLASK_DEV, changeOrigin: false },
+      '/kids/push-worker.js': { target: FLASK_DEV, changeOrigin: false },
     },
   },
   preview: { host: '127.0.0.1', port: 4173, strictPort: true },

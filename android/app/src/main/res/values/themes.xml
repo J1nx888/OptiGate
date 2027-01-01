@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Material 3 with the Kids Dashboard's colors and 12dp corners (internal #481). -->
+<resources>
+    <style name="Theme.OptiGate" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/og_primary</item>
+        <item name="colorOnPrimary">@color/og_on_primary</item>
+        <item name="colorPrimaryContainer">@color/og_primary_container</item>
+        <item name="colorOnPrimaryContainer">@color/og_on_primary_container</item>
+        <item name="colorSecondary">@color/og_primary</item>
+        <item name="colorOnSecondary">@color/og_on_primary</item>
+        <item name="android:colorBackground">@color/og_background</item>
+        <item name="colorSurface">@color/og_surface</item>
+        <item name="colorOnSurface">@color/og_on_surface</item>
+        <item name="colorOnSurfaceVariant">@color/og_on_surface_variant</item>
+        <item name="colorSurfaceContainerLow">@color/og_surface</item>
+        <item name="colorOutline">@color/og_outline</item>
+        <item name="colorError">@color/og_error</item>
+        <item name="colorOnError">@color/og_on_error</item>
+        <item name="shapeAppearanceCornerMedium">@style/ShapeAppearance.OptiGate.Medium</item>
+        <item name="ogTonalButtonStyle">@style/Widget.Material3.Button.TonalButton</item>
+        <item name="ogTextButtonStyle">@style/Widget.Material3.Button.TextButton</item>
+        <item name="ogDangerButtonStyle">@style/Widget.OptiGate.Button.Danger</item>
+    </style>
+
+    <!-- Removing management: the one action that lifts every restriction. -->
+    <style name="Widget.OptiGate.Button.Danger" parent="Widget.Material3.Button.OutlinedButton">
+        <item name="android:textColor">@color/og_error</item>
+        <item name="strokeColor">@color/og_error</item>
+    </style>
+
+    <style name="ShapeAppearance.OptiGate.Medium" parent="ShapeAppearance.Material3.Corner.Medium">
+        <item name="cornerSize">12dp</item>
+    </style>
+</resources>

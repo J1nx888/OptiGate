@@ -27,6 +27,7 @@ function answer(over: Partial<CheckAnswer>): CheckAnswer {
     enforced: true,
     lists_checked: true,
     ask: null,
+    youtube: null,
     ...over,
   };
 }
@@ -240,9 +241,16 @@ describe('KidsApp sections', () => {
     person: 'Alex',
     device: { name: 'Tablet', status: 'filtered', group: null },
     time_zone: ZONE,
-    rules: { now: { kind: 'none', schedules: [] }, shifted: false, until: null, next: null },
+    rules: {
+      now: { kind: 'none', schedules: [] },
+      holiday: null,
+      shifted: false,
+      until: null,
+      next: null,
+    },
     tiles: [],
     news_unseen: 0,
+    alerts: { offered: false, public_key: null, subscribed: false },
   };
 
   it('moves between Home and Check with the section bar', async () => {

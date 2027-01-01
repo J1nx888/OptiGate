@@ -1,4 +1,4 @@
-"""controller/main.py: run() end-to-end, including the
+"""controller/main.py: ControlLoop.run() end-to-end, including the
 reconnect-on-WorkerConnectionError path. Uses a real listening AF_UNIX
 socket (not a socketpair) since run() calls WorkerClient.connect(path)
 itself, both for the initial connection and for the reconnect attempt --
@@ -26,8 +26,9 @@ import pytest
 
 import discovery
 import rtnetlink_listener
+from controller_options import ControllerOptions
 from ipc_client import Target
-from main import run
+from main import ControlLoop
 from reconcile import DesiredState
 
 af_unix_only = pytest.mark.skipif(
@@ -36,6 +37,10 @@ af_unix_only = pytest.mark.skipif(
 pytestmark = af_unix_only
 
 GATEWAY = Target(ip="192.168.1.1", mac="aa:bb:cc:dd:ee:00")
+
+
+def run(socket_path, provider, health_conn, policy_conn, **options) -> None:
+    ControlLoop(ControllerOptions(socket_path, **options), provider, health_conn, policy_conn).run()
 
 
 def _read_line(sock) -> dict:
@@ -164,7 +169,7 @@ def test_run_reconnects_when_only_the_heartbeat_notices_a_dead_worker(
     """_desired_state_provider() below always returns the SAME
     DesiredState, so after the first successful replace_targets,
     reconcile() correctly returns None on every later cycle (nothing
-    changed, nothing to send) -- run_cycle() therefore never touches the
+    changed, nothing to send) -- ReconcileCycle therefore never touches the
     connection again at all. If the worker dies at that point, only the
     heartbeat pacer -- which touches the connection every single cycle
     regardless of desired state -- can ever notice, so heartbeat failures
@@ -458,8 +463,8 @@ def test_run_reports_fail_open_when_heartbeat_reports_sustained_arp_send_failure
 ):
     """End-to-end version of test_controller_run_cycle.py's
     consecutive_send_failures test: this one drives it through the REAL
-    heartbeat pacer thread (main.py's arp_send_health dict) into
-    run_cycle's reconciliation loop, rather than passing the value
+    heartbeat pacer thread (worker_link.ArpSendHealth) into
+    ReconcileCycle's reconciliation loop, rather than passing the value
     directly as a parameter, exercising the actual cross-thread wiring.
     The fake worker behaves perfectly normally for replace_targets
     (reconciliation itself succeeds) but reports a high

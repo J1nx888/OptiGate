@@ -17,6 +17,7 @@ import sqlite3
 
 import db
 import system_events
+import tunnel
 
 log = logging.getLogger(__name__)
 
@@ -27,7 +28,6 @@ def record_binding(
     ipv4_address: str,
     source: str,
     seen_at: str | None = None,
-    confidence: float = 1.0,
     confirmed: bool = True,
     allow_held_move: bool = False,
 ) -> None:
@@ -40,8 +40,17 @@ def record_binding(
     `binding_move_checks` for controller/move_verifier.py, which applies
     it (calling back with `allow_held_move=True`) once the old address
     stops answering, or quarantines the new IP if both answer at once.
-    An IP in `spoof_quarantine` is never bound to the MAC it was caught
-    with; a different MAC confirmed there clears the quarantine.
+    An IP in `spoof_quarantine` is never bound to such a device's MAC; an
+    ordinary device's is checked again on each sighting, so one that really
+    moved there is let back. A different MAC confirmed there clears the
+    quarantine.
+
+    **Returns to an old address:** any device's confirmed sighting at an
+    address it held before is held the same way. A device's old address
+    can answer ARP long after it left, and each such answer used to swing
+    the binding back, taking the real address out of quarantine and
+    rewriting every DNS rule set. controller/move_verifier.py applies the
+    move only if the old binding really is gone.
 
     `confirmed=False` is for a neighbour entry the kernel hasn't verified
     (STALE, DELAY, PROBE): it may refresh the matching binding, or create
@@ -111,6 +120,11 @@ def record_binding(
     if not matching.ip_in_configured_lan(conn, ipv4_address):
         log.debug("record_binding: ignoring off-LAN %s for %s (source=%s)", ipv4_address, mac_address, source)
         return
+    # A tunnel address (internal #214) belongs to tunnel_peers alone, even when
+    # the LAN check is off and would let it through.
+    if tunnel.in_range(conn, ipv4_address):
+        log.debug("record_binding: ignoring tunnel address %s for %s (source=%s)", ipv4_address, mac_address, source)
+        return
 
     seen_at = seen_at or db.now_iso()
 
@@ -132,7 +146,7 @@ def record_binding(
     conn.execute("BEGIN IMMEDIATE")
     try:
         _record_binding_locked(
-            conn, mac_address, ipv4_address, source, seen_at, confidence, confirmed, allow_held_move
+            conn, mac_address, ipv4_address, source, seen_at, confirmed, allow_held_move
         )
     except BaseException:
         conn.rollback()
@@ -147,7 +161,6 @@ def _record_binding_locked(
     ipv4_address: str,
     source: str,
     seen_at: str,
-    confidence: float,
     confirmed: bool = True,
     allow_held_move: bool = False,
 ) -> None:
@@ -160,30 +173,33 @@ def _record_binding_locked(
         (mac_address, ipv4_address),
     ).fetchone()
     confirmed_at = seen_at if confirmed else None
+
+    quarantined = conn.execute(
+        "SELECT mac_address FROM spoof_quarantine WHERE ipv4_address = ?", (ipv4_address,)
+    ).fetchone()
+    caught_here = quarantined is not None and quarantined["mac_address"] == mac_address
+    if caught_here and not allow_held_move:
+        conn.execute(
+            "UPDATE spoof_quarantine SET last_seen_at = ? WHERE ipv4_address = ?", (seen_at, ipv4_address)
+        )
+        if confirmed:
+            _recheck_caught_device(conn, mac_address, ipv4_address, seen_at)
+        return
+    if quarantined is not None and confirmed:
+        # The address belongs to a different machine, or this one really moved here.
+        conn.execute("DELETE FROM spoof_quarantine WHERE ipv4_address = ?", (ipv4_address,))
+
     if existing is not None and existing["active"]:
         # A binding orphaned by a device delete/restore (device_id NULL)
         # re-attaches to the device with its MAC on the next sighting
         # (internal #40); COALESCE keeps an existing link untouched.
         conn.execute(
-            "UPDATE device_bindings SET last_seen_at = ?, source = ?, confidence = ?, "
+            "UPDATE device_bindings SET last_seen_at = ?, source = ?, "
             "last_confirmed_at = COALESCE(?, last_confirmed_at), "
             "device_id = COALESCE(device_id, (SELECT id FROM devices WHERE mac_address = ?)) WHERE id = ?",
-            (seen_at, source, confidence, confirmed_at, mac_address, existing["id"]),
+            (seen_at, source, confirmed_at, mac_address, existing["id"]),
         )
         return
-
-    quarantined = conn.execute(
-        "SELECT mac_address FROM spoof_quarantine WHERE ipv4_address = ?", (ipv4_address,)
-    ).fetchone()
-    if quarantined is not None:
-        if quarantined["mac_address"] == mac_address:
-            conn.execute(
-                "UPDATE spoof_quarantine SET last_seen_at = ? WHERE ipv4_address = ?", (seen_at, ipv4_address)
-            )
-            return  # the copied MAC is never bound here (internal #39)
-        if confirmed:
-            # The address now belongs to a different machine.
-            conn.execute("DELETE FROM spoof_quarantine WHERE ipv4_address = ?", (ipv4_address,))
 
     if not confirmed:
         # An unverified sighting never displaces an active binding (see
@@ -195,7 +211,8 @@ def _record_binding_locked(
         if held is not None:
             return
 
-    if confirmed and not allow_held_move and _hold_privileged_move(conn, mac_address, ipv4_address, source, seen_at):
+    returning = existing is not None
+    if confirmed and not allow_held_move and _hold_move(conn, mac_address, ipv4_address, source, seen_at, returning):
         return
 
     # Conflict 1: someone else currently holds this IP. (Also reached when
@@ -203,22 +220,11 @@ def _record_binding_locked(
     # must displace the row that took over meanwhile, or two rows stay
     # active=1 for one IP.) Every such row, not just one: a duplicate left
     # by an older version is cleaned up here too (internal #61).
-    for ip_conflict in conn.execute(
-        "SELECT id, mac_address, device_id FROM device_bindings "
-        "WHERE ipv4_address = ? AND active = 1",
-        (ipv4_address,),
-    ).fetchall():
-        conn.execute("UPDATE device_bindings SET active = 0 WHERE id = ?", (ip_conflict["id"],))
-        _record_event(
-            conn,
-            "ip_reassigned",
-            device_id=ip_conflict["device_id"],
-            mac_address=ip_conflict["mac_address"],
-            ipv4_address=ipv4_address,
-            source=source,
-            observed_at=seen_at,
-            payload={"new_mac_address": mac_address},
-        )
+    displace_holders(conn, mac_address, ipv4_address, source, seen_at)
+
+    # The binding is changing, so a move still held for this MAC is out of
+    # date: applying it later would take the device off this address.
+    conn.execute("DELETE FROM binding_move_checks WHERE mac_address = ?", (mac_address,))
 
     # Conflict 2: this MAC currently holds a different IP.
     mac_conflict = conn.execute(
@@ -252,9 +258,10 @@ def _record_binding_locked(
 
     if existing is not None:
         conn.execute(
-            "UPDATE device_bindings SET last_seen_at = ?, source = ?, confidence = ?, active = 1, "
-            "last_confirmed_at = COALESCE(?, last_confirmed_at) WHERE id = ?",
-            (seen_at, source, confidence, confirmed_at, existing["id"]),
+            "UPDATE device_bindings SET last_seen_at = ?, source = ?, active = 1, "
+            "last_confirmed_at = COALESCE(?, last_confirmed_at), "
+            "device_id = COALESCE(device_id, (SELECT id FROM devices WHERE mac_address = ?)) WHERE id = ?",
+            (seen_at, source, confirmed_at, mac_address, existing["id"]),
         )
         return
 
@@ -273,8 +280,8 @@ def _record_binding_locked(
 
     conn.execute(
         "INSERT INTO device_bindings (device_id, mac_address, ipv4_address, first_seen_at, last_seen_at, "
-        "source, confidence, active, last_confirmed_at) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)",
-        (device_id, mac_address, ipv4_address, seen_at, seen_at, source, confidence, confirmed_at),
+        "source, active, last_confirmed_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?)",
+        (device_id, mac_address, ipv4_address, seen_at, seen_at, source, confirmed_at),
     )
     if auto_created:
         _record_event(
@@ -315,27 +322,85 @@ def _record_binding_locked(
         )
 
 
-def _hold_privileged_move(
+def displace_holders(
     conn: sqlite3.Connection, mac_address: str, ipv4_address: str, source: str, seen_at: str
-) -> bool:
-    """Holds a move of an Ignore/Bypass device's MAC to a new IP for
-    controller/move_verifier.py (see record_binding's docstring, internal #39).
-    Returns True when the move was held, so the caller changes nothing."""
-    current = conn.execute(
-        "SELECT b.ipv4_address, b.device_id FROM device_bindings b "
-        "JOIN devices d ON d.id = b.device_id LEFT JOIN groups g ON g.id = d.group_id "
-        "WHERE b.mac_address = ? AND b.active = 1 AND b.ipv4_address != ? "
-        "AND (d.ignored = 1 OR d.bypass_login = 1 OR COALESCE(g.ignored, 0) = 1 "
+) -> None:
+    """Ends every other MAC's binding to an address `mac_address` is using."""
+    for holder in conn.execute(
+        "SELECT id, mac_address, device_id FROM device_bindings "
+        "WHERE ipv4_address = ? AND active = 1 AND mac_address != ?",
+        (ipv4_address, mac_address),
+    ).fetchall():
+        conn.execute("UPDATE device_bindings SET active = 0 WHERE id = ?", (holder["id"],))
+        _record_event(
+            conn,
+            "ip_reassigned",
+            device_id=holder["device_id"],
+            mac_address=holder["mac_address"],
+            ipv4_address=ipv4_address,
+            source=source,
+            observed_at=seen_at,
+            payload={"new_mac_address": mac_address},
+        )
+
+
+def is_unfiltered_device(conn: sqlite3.Connection, device_id: int | None) -> bool:
+    """Whether a device is Ignore or Bypass-login, by its own flag or its group's."""
+    row = conn.execute(
+        "SELECT 1 FROM devices d LEFT JOIN groups g ON g.id = d.group_id "
+        "WHERE d.id = ? AND (d.ignored = 1 OR d.bypass_login = 1 OR COALESCE(g.ignored, 0) = 1 "
         "OR COALESCE(g.bypass_login, 0) = 1)",
+        (device_id,),
+    ).fetchone()
+    return row is not None
+
+
+def _recheck_caught_device(conn: sqlite3.Connection, mac_address: str, ipv4_address: str, seen_at: str) -> None:
+    """Asks controller/move_verifier.py again about a quarantined address its device still uses: DHCP may
+    have given it that address since (internal #823). No event, because this repeats while both are in use. An
+    Ignore/Bypass device's address waits for the admin (internal #39)."""
+    current = conn.execute(
+        "SELECT ipv4_address, device_id FROM device_bindings WHERE mac_address = ? AND active = 1", (mac_address,)
+    ).fetchone()
+    device_id = current["device_id"] if current is not None else _existing_device_id_for_mac(conn, mac_address)
+    if is_unfiltered_device(conn, device_id):
+        return
+
+    # Without a binding of its own there is nothing to compare with: the check finds no
+    # live old address and applies the move.
+    conn.execute(
+        "INSERT INTO binding_move_checks (mac_address, device_id, old_ipv4, new_ipv4, detected_at, nudged_at) "
+        "VALUES (?, ?, ?, ?, ?, NULL) ON CONFLICT(mac_address) DO NOTHING",
+        (mac_address, device_id, current["ipv4_address"] if current is not None else ipv4_address, ipv4_address,
+         seen_at),
+    )
+
+
+def _hold_move(
+    conn: sqlite3.Connection, mac_address: str, ipv4_address: str, source: str, seen_at: str, returning: bool
+) -> bool:
+    """Holds a move for controller/move_verifier.py when the device is
+    Ignore/Bypass or is `returning` to an address it held before (see
+    record_binding's docstring, internal #39). Returns True when the move was
+    held, so the caller changes nothing."""
+    current = conn.execute(
+        "SELECT ipv4_address, device_id FROM device_bindings "
+        "WHERE mac_address = ? AND active = 1 AND ipv4_address != ?",
         (mac_address, ipv4_address),
     ).fetchone()
     if current is None:
         return False
+    if not returning and not is_unfiltered_device(conn, current["device_id"]):
+        return False
+    # A check already running finishes first: replacing it restarts its clock, so a device using two
+    # borrowed addresses would never be judged (internal #823). Only a repeat check of a caught address gives way.
     held = conn.execute(
-        "SELECT new_ipv4 FROM binding_move_checks WHERE mac_address = ?", (mac_address,)
+        "SELECT q.ipv4_address AS caught FROM binding_move_checks c LEFT JOIN spoof_quarantine q "
+        "ON q.ipv4_address = c.new_ipv4 AND q.mac_address = c.mac_address WHERE c.mac_address = ?",
+        (mac_address,),
     ).fetchone()
-    if held is not None and held["new_ipv4"] == ipv4_address:
-        return True  # already being checked
+    if held is not None and held["caught"] is None:
+        return True
     conn.execute(
         "INSERT INTO binding_move_checks (mac_address, device_id, old_ipv4, new_ipv4, detected_at, nudged_at) "
         "VALUES (?, ?, ?, ?, ?, NULL) ON CONFLICT(mac_address) DO UPDATE SET device_id = excluded.device_id, "
@@ -414,17 +479,6 @@ def create_pending_device(conn: sqlite3.Connection, mac_address: str, seen_at: s
     return cur.lastrowid
 
 
-def active_binding_ip(conn: sqlite3.Connection, device_id: int) -> str | None:
-    """The most-recently-seen active IPv4 address bound to device_id, or
-    None if it has no active binding right now."""
-    row = conn.execute(
-        "SELECT ipv4_address FROM device_bindings "
-        "WHERE device_id = ? AND active = 1 ORDER BY last_seen_at DESC LIMIT 1",
-        (device_id,),
-    ).fetchone()
-    return row["ipv4_address"] if row is not None else None
-
-
 def touch_binding_by_ip(
     conn: sqlite3.Connection,
     ipv4_address: str,
@@ -433,9 +487,9 @@ def touch_binding_by_ip(
 ) -> bool:
     """Refreshes last_seen_at for the currently-ACTIVE device_bindings
     row for this IP -- WITHOUT creating a new binding and WITHOUT
-    touching its mac_address/device_id/confidence -- for sources that
-    only ever observe an IP, never a MAC (AdGuard's query log is the
-    only caller today: DNS queries carry no link-layer information), so
+    touching its mac_address/device_id -- for sources that
+    only ever observe an IP, never a MAC (DNS lookups, through
+    dashboard/dns_report_sync.py's BindingRefresher: they carry no link-layer information), so
     they can never discover a brand-new binding on their own, only
     confirm an already-known one is still actively in use. Contrast
     with record_binding above, which always has a MAC and can create/
@@ -446,7 +500,7 @@ def touch_binding_by_ip(
     entries a previous poll already accounted for, and this must never
     regress last_seen_at backward. Callers must pass `seen_at` already
     normalized to this project's own db.now_iso() format (see
-    common/adguard_client.py's normalize_query_log_time) -- comparing
+    dns_report_sync.DnsEvent's `ts`) -- comparing
     differently-shaped ISO8601 timestamps as plain strings is unsafe.
 
     Returns whether it actually updated anything (no active binding for

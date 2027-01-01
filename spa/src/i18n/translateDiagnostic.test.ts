@@ -10,7 +10,8 @@ const t = i18n.getFixedT('en', 'health');
 
 /** One real example per table entry (shapes from the producers named in
  *  diagnosticPatterns.json). In English every translation must reproduce
- *  its input exactly: a round-trip proves the placeholders line up. */
+ *  its input exactly, `inEnglish()` aside: a round-trip proves the
+ *  placeholders line up. */
 const EXAMPLES: Record<string, string> = {
   temp_alarm: 'coretemp Package id 0 is signalling a temperature alarm (80 °C)',
   temp_near_limit: 'acpitz temp1 is at 95.5 °C, near its 100 °C limit',
@@ -43,7 +44,7 @@ const EXAMPLES: Record<string, string> = {
   ipv6_internet_dhcpv6:
     'fe80::2 (aa:bb:cc:dd:ee:ff) is offering IPv6 internet access (addresses handed out by DHCPv6). OptiGate filters only IPv4, so a device that takes an IPv6 address can reach IPv6 sites around every block, schedule and category.',
   ipv6_dns:
-    "fe80::3 (aa:bb:cc:dd:ee:ff) is announcing an IPv6 DNS server (2001:db8::53). Devices that use it look names up without AdGuard, so DNS blocking doesn't apply to them.",
+    "fe80::3 (aa:bb:cc:dd:ee:ff) is announcing an IPv6 DNS server (2001:db8::53). Devices that use it look names up without OptiGate's DNS filtering, so DNS blocking doesn't apply to them.",
   ipv6_local_no_route:
     'fe80::4 is announcing IPv6 with only local addresses (fd00:1::/64) and no route to the internet -- typical of a smart-home hub (Thread/Matter). Not a way around filtering on its own.',
   ipv6_local:
@@ -60,12 +61,6 @@ const EXAMPLES: Record<string, string> = {
   offer_no_route: 'no route to the internet',
   effect_conntrack_liberal: 'downloads start, then slowly stall (packets wrongly marked invalid)',
   effect_conntrack_checksum: 'packets wrongly marked invalid, so downloads stall',
-  sni_login_not_picked_up:
-    "sni-router hasn't picked up the login saved on the Settings page, so its stats page still uses the previous one. Restarting the sni-router container applies it.",
-  sni_login_rejected_at_startup:
-    "HAProxy rejected the login last saved on the Settings page, so sni-router started with no stats-page login at all (see 'docker logs optigate-sni-router'). Saving the admin password again writes a fresh copy.",
-  sni_login_rejected:
-    "HAProxy rejected the login last saved on the Settings page, so its stats page keeps the previous one (see 'docker logs optigate-sni-router'). Saving the admin password again writes a fresh copy.",
   event_cleared: 'Cleared: Disk / is 95% full',
   event_no_longer_seen:
     'No longer seen: fe80::6 (aa:bb:cc:dd:ee:ff) is announcing IPv6 with no addresses and no route to the internet -- typical of a smart-home hub (Thread/Matter). Not a way around filtering on its own.',
@@ -78,6 +73,13 @@ const EXAMPLES: Record<string, string> = {
     'Diagnostic poller stopped: no heartbeat for 3 minutes (systemctl status optigate-diagnostic-poller on the host)',
   event_poller_running: 'Diagnostic poller is running again',
 };
+
+/** The recorded words with a comma or a new sentence for their " -- ". */
+const inEnglish = (recorded: string) =>
+  recorded
+    .replace(' -- usually', ". That's usually")
+    .replace(' -- the RAM', '. The RAM')
+    .replace(' -- typical', ', typical');
 
 /** Which entry wins first for each example (proves the table's order). */
 function firstMatch(message: string): string | undefined {
@@ -93,7 +95,7 @@ describe('translateDiagnostic', () => {
 
   it.each(Object.entries(EXAMPLES))('%s round-trips in English', (id, message) => {
     expect(firstMatch(message)).toBe(id);
-    expect(translateDiagnostic(t, message)).toBe(message);
+    expect(translateDiagnostic(t, message)).toBe(inEnglish(message));
   });
 
   it('leaves an unknown message (e.g. a raw error) unchanged', () => {

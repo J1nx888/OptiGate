@@ -2,20 +2,21 @@
 
 What OptiGate puts into a database on its own: the starter rows written by `defaults/seed_defaults.py`, the AI-site list in `defaults/ai_sites_seed.py`, and the two bundled data files in `common/data/`. Read it before adding, changing or removing any built-in data.
 
-**Source:** `defaults/seed_defaults.py`, `defaults/ai_sites_seed.py`, `common/data/v2fly_category_catalog.tsv`, `common/data/oui_prefixes.tsv`, `proxy/entrypoint.sh`, `common/db.py` (`_migrate_locked()`), `common/category_catalog_sync.py`, `common/oui_lookup.py`
+**Source:** `defaults/seed_defaults.py`, `defaults/ai_sites_seed.py`, `common/data/v2fly_category_catalog.tsv`, `common/data/oui_prefixes.tsv`, `common/data/safesearch.json`, `common/data/google_supported_domains.txt`, `proxy/entrypoint.sh`, `common/db.py` (`_migrate_locked()`), `common/category_catalog_sync.py`, `common/oui_lookup.py`
 **Related:** [Backend overview](overview.md), [Common library](common-library.md), [Database schema](../database/schema.md), [Squid proxy container](../server/proxy.md), [DNS filtering](../features/dns-filtering.md), [Crunchyroll](../features/crunchyroll.md)
 
 ## At a glance
 
 - `seed_defaults.py` runs on every start of the proxy container (`proxy/entrypoint.sh`, as the `proxy` user, before Squid starts). Nothing else runs it except the tests.
-- **Nothing of an integration's is seeded** (internal #172). Crunchyroll's domain rows and path rules are created when it is switched on (`common/integration_switch.py`, lists in `common/crunchyroll_defaults.py`). `seed()` only calls `integration_switch.reconcile_all()`: a switched-on integration gets defaults new in this release, a switched-off one has no rows. A fresh install has no `domains` rows at all.
-- It writes 22 infrastructure domains (19 `splice`, 2 `trusted`, plus `crunchyroll.com` as `bump`), 33 Crunchyroll path rules, 10 starter categories and 1,195 AI-site domains.
+- **Nothing of an integration's is seeded**. Crunchyroll's domain rows and path rules are created when it is switched on (`common/integration_switch.py`, lists in `common/crunchyroll_defaults.py`). `seed()` only calls `integration_switch.reconcile_all()`: a switched-on integration gets defaults new in this release, a switched-off one has no rows. A fresh install has no `domains` rows at all.
+- It writes 22 infrastructure domains (19 `splice`, 2 `trusted`, plus `crunchyroll.com` as `bump`), 33 Crunchyroll path rules, 10 starter categories, 1,195 AI-site domains and the 6 built-in filter lists.
 - Idempotent: every insert is `INSERT OR IGNORE` or an upsert that only re-asserts `protected = 1`, so a second run changes nothing.
-- Admin deletions stick: deleted starter categories via the `deleted_category_names` setting, deleted Crunchyroll path rules and AI domains via the `seeded_crunchyroll_paths` and `seeded_ai_site_domains` settings (internal #63).
+- Admin deletions stick: deleted starter categories via the `deleted_category_names` setting, deleted Crunchyroll path rules and AI domains via the `seeded_crunchyroll_paths` and `seeded_ai_site_domains` settings.
 - The seed never deletes or updates existing values; removing or changing seeded data needs a step in `db._migrate_locked()`.
 - `common/data/v2fly_category_catalog.tsv` (116 entries) bootstraps the `category_catalog` table once; the dashboard replaces it from GitHub on start and daily after that.
 - `common/data/oui_prefixes.tsv` (53,894 IEEE prefixes) feeds `oui_lookup.vendor_for_mac()`, a display aid.
-- `common/data/` is copied only into the dashboard image (`/app/data`); the proxy and controller images don't have it.
+- `common/data/safesearch.json` names the SafeSearch engines, their hosts, safe names and documentation; Google's hosts come from `common/data/google_supported_domains.txt`, a dated snapshot of Google's supported domains.
+- `common/data/` is copied into the dashboard and controller images (`/app/data`); the proxy image doesn't have it.
 
 ## Where to change things
 
@@ -26,7 +27,9 @@ What OptiGate puts into a database on its own: the starter rows written by `defa
 | Remove or narrow a seeded value | an idempotent step in `common/db.py` `_migrate_locked()` (and the list) | a `tests/test_db_*_migration.py` (see `tests/test_db_crunchyroll_paths_migration.py`) |
 | Add a starter category | `DEFAULT_CATEGORIES` | `tests/test_seed_idempotent.py::test_seed_is_idempotent_on_row_counts`, [DNS filtering](../features/dns-filtering.md) |
 | Change a starter category's list URL | a `_migrate_locked()` step (the seed never overwrites `subscription_url`) | a migration test |
+| Add, remove or rename a built-in filter list | `DEFAULT_FILTER_LISTS` | [Filter lists](../features/filter-lists.md), `tests/test_seed_idempotent.py`, `tests/test_api_filter_lists.py` |
 | Update the AI starter list | `AI_SITE_DOMAINS` in `defaults/ai_sites_seed.py` | its docstring (provenance), this doc |
+| Refresh Google's SafeSearch hosts | `common/data/google_supported_domains.txt` (command in [Bundled SafeSearch table](#bundled-safesearch-table)) | regenerate `tests/dns_contract/` |
 | Refresh the bundled catalog | `common/data/v2fly_category_catalog.tsv` | the header's date and count |
 | Refresh the OUI table | `common/data/oui_prefixes.tsv` | the header's snapshot date |
 | Change first-run settings | the inline script in `proxy/entrypoint.sh`; `bootstrap_admin()` in `dashboard/dashboard.py` | `common/backup.py` key lists, [deployment](../server/deployment.md) |
@@ -56,7 +59,12 @@ docker compose exec -u proxy proxy python3 /opt/optigate/defaults/seed_defaults.
 | 22 `domains`, 33 `domain_paths` | `common/crunchyroll_defaults.py` | **only while Crunchyroll is switched on**, by `integration_switch._ensure_defaults()`: 19 `splice` and 2 `trusted` support domains and `crunchyroll\.com` (`bump`, `kind='crunchyroll'`), all global and protected, with the path rules on the last | a missing row is created; `protected` is set back to 1; mode, note and scope edits stay; only path rules not yet recorded in `seeded_crunchyroll_paths` are added |
 | 10 `categories` | `DEFAULT_CATEGORIES` | `is_global=0`, the list's `subscription_url` | inserted if the name is absent and not in `deleted_category_names`; never updated |
 | 1,195 `category_domains` | `AI_SITE_DOMAINS` | on the `AI` category, `source='manual'`, each `re.escape()`d | only items not yet recorded in `seeded_ai_site_domains` |
+| 6 `filter_lists`, plus Custom rules | `DEFAULT_FILTER_LISTS`; `filter_lists.CustomRulesList.ensure()` | `builtin=1`, enabled, `INSERT OR IGNORE` by name; Custom rules is the built-in row without an address, added when missing (named "Custom rules", or "(2)" … when the name is taken), found by what it is, so a rename keeps it | never updated: one turned off stays off; built-ins can't be deleted, so none comes back |
 | 2 `settings` | none | `seeded_crunchyroll_paths`, `seeded_ai_site_domains`: JSON lists of every item seeded so far | rewritten every run |
+
+A Crunchyroll path rule a later release takes back is listed in `crunchyroll_defaults.RETIRED_PATHS`. An install that was given one loses it once and it leaves the record, so an admin who adds it back keeps it.
+
+notion.so, grammarly.com and grammarly.net stay in the AI starter list on purpose: their products use AI to write or check text. Don't move a site between categories, or add or remove one, without asking the maintainer.
 
 `protected = 1` keeps these domains off the general Domains page and out of its delete actions; they are managed on the Crunchyroll integration page instead.
 
@@ -106,7 +114,9 @@ Why these modes: the CDN hosts are `trusted` because the show decision already h
 ^/content/v[0-9]+/discover/(?!up_next/)
 ^/content/v[0-9]+/[^/]+/watchlist
 ^/i18n/                  ^/skip-events/           ^/content/v[0-9]+/.*playheads
-^/v1/track               ^/v1/p$                  /content-reviews/        /v1/
+^/v1/track               ^/v1/p$                  /content-reviews/        ^/v1/
+^/license/v[0-9]+/        ^/recommendations/v[0-9]+/
+^/playlist/v[0-9]+/manifest/
 ^/personalization/v[0-9]+/
 ```
 
@@ -130,6 +140,10 @@ None is global and none blocks anything until an admin assigns it on the Categor
 | Weapons | none (manual only; no public list exists) |
 
 Per the seed's own comment, the Adult, Gambling, Drugs, Fraud & Scams and Facebook lists exceed `matching.MAX_SCOPED_CATEGORY_DOMAINS` (5000), so the dashboard only allows them as global categories; the counts shift as the upstream lists change. Only AI was moved to a v2fly source: v2fly's adult list is far smaller, it has no gambling, drugs, fraud or weapons lists, and it offers one combined social-media category instead of one per platform.
+
+### Built-in filter lists
+
+`DEFAULT_FILTER_LISTS` holds the household's built-in ad and tracker lists, the ones AdGuard Home had before it was removed: AdGuard DNS filter (`https://adguardteam.github.io/HostlistsRegistry/assets/filter_1.txt`) and five uBlock Origin lists from `https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/`: uBO - filters (`filters.txt`), uBO - Badware (`badware.txt`), uBO - Privacy (`privacy.txt`), uBO - Resource abuse (`resource-abuse.txt`) and uBO - Unbreak (exceptions) (`unbreak.txt`). Each is inserted with `builtin = 1` by `INSERT OR IGNORE`, so an admin's choices stay: a list turned off stays off, and built-ins can be turned off but never deleted. The controller fetches them at run time ([Filter lists](../features/filter-lists.md)); nothing of theirs is stored in this repository.
 
 ### How re-runs treat admin edits
 
@@ -206,10 +220,25 @@ To refresh, as the header says: download the IEEE registry CSVs for MA-L (`oui.c
 
 Tests: `tests/test_oui_lookup.py` (`test_real_data_file_resolves_amazon` and its siblings read the real file).
 
+## Bundled SafeSearch table
+
+`common/data/safesearch.json` lists the engines SafeSearch covers: each one's label, its safe name (`target.cname`), its exact hosts (or, for Google, `hosts_file`) and its `sources`. Each source must be the engine maker's own documentation, never AdGuard Home's rule files. `common/data/google_supported_domains.txt` is a dated snapshot of `https://www.google.com/supported_domains`: a header line, then one `.google.xx` entry per line, each answered as `www.google.xx`. `common/safesearch_table.py` reads and checks both.
+
+To refresh Google's list, from the repository root (Git Bash or Linux):
+
+```bash
+{
+  printf '# fetched %s from https://www.google.com/supported_domains\n' "$(date -u +%F)"
+  curl -fsS https://www.google.com/supported_domains | tr -s ' \t\r' '\n' | sed '/^$/d'
+} > common/data/google_supported_domains.txt
+```
+
+Afterwards run `python tests/dns_contract/build_fixture.py --write` and commit both.
+
 ## Adding seed data safely
 
 1. **Insert, never overwrite.** Use `INSERT OR IGNORE`, or `ON CONFLICT ... DO UPDATE` only for a column the admin can't edit (as with `protected`). The seed runs on every proxy start against a database the admin has been editing.
-2. **Make deletions stick.** Anything an admin can delete must be tracked, or it reappears on the next start (internal #63): put list items through `_seed_new_items()` with their own settings key, or check a tombstone like `deleted_category_names`.
+2. **Make deletions stick.** Anything an admin can delete must be tracked, or it reappears on the next start: put list items through `_seed_new_items()` with their own settings key, or check a tombstone like `deleted_category_names`.
 3. **Append to an existing list when you can.** New items in `CRUNCHYROLL_PATHS` or `AI_SITE_DOMAINS` reach existing installs once.
 4. **A brand-new tracked list needs `upgrading=False`.** With a new settings key and `seed()`'s `upgrading` flag, every existing install (any database that already has the `AI` category) counts the whole new list as already seeded and inserts nothing. `INSERT OR IGNORE` already prevents duplicates, so passing `False` for a new list is safe.
 5. **Removing or correcting seeded data is a migration.** The seed never deletes or updates; add an idempotent step to `db._migrate_locked()` that touches only the exact old values, and a migration test (precedent: the Crunchyroll blanket path rules, `tests/test_db_crunchyroll_paths_migration.py`).

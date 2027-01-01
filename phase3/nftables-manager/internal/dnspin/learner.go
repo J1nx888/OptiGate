@@ -1,4 +1,4 @@
-// Package dnspin reads AdGuard's DNS replies to devices from NFQUEUE and
+// Package dnspin reads Technitium's DNS replies to devices from NFQUEUE and
 // pins each answered address for that device before the reply goes out
 // (internal #134, the internal design notes). See
 // internal/nft/pinned.go for the nftables side.
@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -29,13 +30,22 @@ type Pinner func(ctx context.Context, device string, addrs []string) error
 
 // Learner owns the NFQUEUE reader.
 type Learner struct {
-	QueueNum uint16
-	Pin      Pinner
+	queueNum uint16
+	pin      Pinner
+
+	mu         sync.Mutex // guards tcpReplies
+	tcpReplies *tcpReplies
 
 	alive     atomic.Bool
 	replies   atomic.Uint64 // replies seen
 	addresses atomic.Uint64 // addresses pinned
 	failures  atomic.Uint64 // replies that couldn't be parsed or pinned
+}
+
+// NewLearner reads the replies on queue `queueNum` and pins their addresses
+// with `pin`.
+func NewLearner(queueNum uint16, pin Pinner) *Learner {
+	return &Learner{queueNum: queueNum, pin: pin, tcpReplies: newTCPReplies()}
 }
 
 // Stats is a snapshot of the learner's counters since it started.
@@ -59,7 +69,7 @@ const retryDelay = 10 * time.Second
 func (l *Learner) Run(ctx context.Context) {
 	for ctx.Err() == nil {
 		if err := l.runOnce(ctx); err != nil && ctx.Err() == nil {
-			log.Printf("dnspin: queue %d: %v -- retrying in %s", l.QueueNum, err, retryDelay)
+			log.Printf("dnspin: queue %d: %v -- retrying in %s", l.queueNum, err, retryDelay)
 		}
 		l.alive.Store(false)
 		select {
@@ -71,7 +81,7 @@ func (l *Learner) Run(ctx context.Context) {
 
 func (l *Learner) runOnce(ctx context.Context) error {
 	nf, err := nfqueue.Open(&nfqueue.Config{
-		NfQueue:      l.QueueNum,
+		NfQueue:      l.queueNum,
 		MaxPacketLen: 0xFFFF,
 		MaxQueueLen:  1024,
 		Copymode:     nfqueue.NfQnlCopyPacket,
@@ -114,7 +124,7 @@ func (l *Learner) runOnce(ctx context.Context) error {
 		return fmt.Errorf("register: %w", err)
 	}
 	l.alive.Store(true)
-	log.Printf("dnspin: reading DNS replies from queue %d", l.QueueNum)
+	log.Printf("dnspin: reading DNS replies from queue %d", l.queueNum)
 	<-attempt.Done()
 	if e, ok := fatal.Load().(error); ok {
 		return e
@@ -122,11 +132,55 @@ func (l *Learner) runOnce(ctx context.Context) error {
 	return nil
 }
 
-// handle pins the addresses in one queued reply. Never blocks the reply
+// handle pins the addresses in one queued packet. Never blocks the reply
 // on failure; the caller always accepts it.
-func (l *Learner) handle(ctx context.Context, payload []byte) {
+func (l *Learner) handle(ctx context.Context, raw []byte) {
+	packet, err := newIPv4Packet(raw)
+	if err != nil {
+		l.countUnreadable()
+		return
+	}
+
+	messages, err := l.messages(packet)
+	if err != nil {
+		l.countUnreadable()
+		return
+	}
+
+	for _, message := range messages {
+		l.learn(ctx, packet.device, message)
+	}
+}
+
+func (l *Learner) countUnreadable() {
 	l.replies.Add(1)
-	device, addrs, err := Addresses(payload)
+	l.failures.Add(1)
+}
+
+// messages returns the DNS messages `packet` completes: always one over
+// UDP, and none, one or several over TCP.
+func (l *Learner) messages(packet ipv4Packet) ([][]byte, error) {
+	if !packet.isTCP() {
+		message, err := packet.udpMessage()
+		return [][]byte{message}, err
+	}
+
+	segment, err := packet.tcpSegment()
+	if err != nil {
+		return nil, err
+	}
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	return l.tcpReplies.add(segment), nil
+}
+
+// learn pins the addresses in one DNS message to `device`.
+func (l *Learner) learn(ctx context.Context, device string, message []byte) {
+	l.replies.Add(1)
+
+	addrs, err := Addresses(message)
 	if err != nil {
 		l.failures.Add(1)
 		return
@@ -134,7 +188,8 @@ func (l *Learner) handle(ctx context.Context, payload []byte) {
 	if len(addrs) == 0 {
 		return
 	}
-	if err := l.Pin(ctx, device, addrs); err != nil {
+
+	if err := l.pin(ctx, device, addrs); err != nil {
 		if n := l.failures.Add(1); n == 1 || n%1000 == 0 {
 			log.Printf("dnspin: pinning %v for %s failed (%d failures so far): %v", addrs, device, n, err)
 		}
@@ -143,32 +198,20 @@ func (l *Learner) handle(ctx context.Context, payload []byte) {
 	l.addresses.Add(uint64(len(addrs)))
 }
 
-// Addresses parses an IPv4/UDP DNS reply: the device it's going to, and
-// every IPv4 address in its answers -- A records, and the ipv4hint of
-// HTTPS/SVCB records, which browsers also connect to. De-duplicated.
-func Addresses(packet []byte) (device string, addrs []string, err error) {
-	if len(packet) < 20 || packet[0]>>4 != 4 {
-		return "", nil, errors.New("not an IPv4 packet")
-	}
-	ihl := int(packet[0]&0x0f) * 4
-	if ihl < 20 || len(packet) < ihl+8 {
-		return "", nil, errors.New("truncated IPv4 header")
-	}
-	if packet[9] != syscall.IPPROTO_UDP {
-		return "", nil, errors.New("not UDP")
-	}
-	device = net.IP(packet[16:20]).String()
-
+// Addresses parses a DNS reply: every IPv4 address in its answers -- A
+// records, and the ipv4hint of HTTPS/SVCB records, which browsers also
+// connect to. De-duplicated.
+func Addresses(message []byte) (addrs []string, err error) {
 	var p dnsmessage.Parser
-	header, err := p.Start(packet[ihl+8:])
+	header, err := p.Start(message)
 	if err != nil {
-		return device, nil, fmt.Errorf("dns header: %w", err)
+		return nil, fmt.Errorf("dns header: %w", err)
 	}
 	if !header.Response || header.RCode != dnsmessage.RCodeSuccess {
-		return device, nil, nil
+		return nil, nil
 	}
 	if err := p.SkipAllQuestions(); err != nil {
-		return device, nil, fmt.Errorf("dns questions: %w", err)
+		return nil, fmt.Errorf("dns questions: %w", err)
 	}
 	seen := map[string]bool{}
 	add := func(ip net.IP) {
@@ -180,29 +223,29 @@ func Addresses(packet []byte) (device string, addrs []string, err error) {
 	for {
 		h, err := p.AnswerHeader()
 		if errors.Is(err, dnsmessage.ErrSectionDone) {
-			return device, addrs, nil
+			return addrs, nil
 		}
 		if err != nil {
-			return device, addrs, fmt.Errorf("dns answer: %w", err)
+			return addrs, fmt.Errorf("dns answer: %w", err)
 		}
 		switch h.Type {
 		case dnsmessage.TypeA:
 			r, err := p.AResource()
 			if err != nil {
-				return device, addrs, fmt.Errorf("dns A record: %w", err)
+				return addrs, fmt.Errorf("dns A record: %w", err)
 			}
 			add(net.IP(r.A[:]))
 		case dnsmessage.TypeHTTPS, dnsmessage.TypeSVCB:
-			r, err := p.HTTPSResource()
+			params, err := serviceParams(&p, h.Type)
 			if err != nil {
-				// An HTTPS record this parser can't read costs only its
-				// hints; the reply's A records still count.
+				// An HTTPS or SVCB record this parser can't read costs only
+				// its hints; the reply's A records still count.
 				if skipErr := p.SkipAnswer(); skipErr != nil {
-					return device, addrs, fmt.Errorf("dns HTTPS record: %w", err)
+					return addrs, fmt.Errorf("dns %v record: %w", h.Type, err)
 				}
 				continue
 			}
-			for _, param := range r.Params {
+			for _, param := range params {
 				if param.Key != dnsmessage.SVCParamIPv4Hint {
 					continue
 				}
@@ -212,8 +255,21 @@ func Addresses(packet []byte) (device string, addrs []string, err error) {
 			}
 		default:
 			if err := p.SkipAnswer(); err != nil {
-				return device, addrs, fmt.Errorf("dns answer: %w", err)
+				return addrs, fmt.Errorf("dns answer: %w", err)
 			}
 		}
 	}
+}
+
+// serviceParams reads the current HTTPS or SVCB answer's parameters. Each
+// type has its own reader: HTTPSResource refuses an SVCB record, which
+// used to skip its address hints (internal #463).
+func serviceParams(p *dnsmessage.Parser, recordType dnsmessage.Type) ([]dnsmessage.SVCParam, error) {
+	if recordType == dnsmessage.TypeSVCB {
+		r, err := p.SVCBResource()
+		return r.Params, err
+	}
+
+	r, err := p.HTTPSResource()
+	return r.Params, err
 }

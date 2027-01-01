@@ -1,21 +1,10 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import axios from 'axios';
 
-import { ApiError } from '@/api/errors';
+import { pageClient } from '@/api/client';
 
-/** The Kids Dashboard's own client: no admin session, no CSRF token. Every
- *  request carries X-OptiGate-Kids (dashboard/kids_page.py refuses a POST
- *  without it). */
-export const kidsApi = axios.create({
-  baseURL: '/kids/api/v1',
-  timeout: 30_000,
-  headers: { Accept: 'application/json', 'X-OptiGate-Kids': '1' },
-});
-
-kidsApi.interceptors.response.use(
-  (response) => response,
-  (error: unknown) => Promise.reject(ApiError.from(error)),
-);
+/** The Kids Dashboard's own client (dashboard/kids_page.py refuses a POST
+ *  without X-OptiGate-Kids). */
+export const kidsApi = pageClient('/kids/api/v1', 'X-OptiGate-Kids');
 
 export type DeviceStatus = 'filtered' | 'not_filtered' | 'paused' | 'signing_in';
 
@@ -34,6 +23,9 @@ export interface RulesInEffect {
 
 export interface NowAndNext {
   now: RulesInEffect;
+  /** The holiday this device is on today (internal #276): every schedule uses
+   *  its weekend day's hours. */
+  holiday: { id: number; name: string; day_type: 'sat' | 'sun' } | null;
   /** A parent's "Shift mode now" is in effect. */
   shifted: boolean;
   /** When `now` stops applying (UTC), within a day; null when nothing
@@ -42,7 +34,7 @@ export interface NowAndNext {
   next: RulesInEffect | null;
 }
 
-export type ContentType = 'video' | 'streaming' | 'live' | 'chat' | 'games' | 'learning';
+export type ContentType = 'video' | 'streaming' | 'live' | 'chat' | 'games' | 'learning' | 'books';
 
 export interface ServiceTile {
   key: string;
@@ -54,6 +46,9 @@ export interface ServiceTile {
   blocked: { kind: 'schedule' | 'category' | 'domain' | 'off'; name: string } | null;
   /** Unseen "New for you" entries from this service (internal #224). */
   new: number;
+  /** A number an integration folder's tile shows, worded by its text's
+   *  `kids.tile.count`; absent for a service without one. */
+  count?: number;
 }
 
 export interface KnownHome {
@@ -65,6 +60,24 @@ export interface KnownHome {
   tiles: ServiceTile[];
   /** Unseen "New for you" entries in all. */
   news_unseen: number;
+  alerts: AlertsOffer;
+}
+
+/** Alerts on this device when a parent says yes (internal #265). */
+export interface AlertsOffer {
+  /** Alerts are on for the household and for this device's person. */
+  offered: boolean;
+  /** The box's VAPID public key, base64url; null when not offered. */
+  public_key: string | null;
+  /** The box holds a subscription for this device. */
+  subscribed: boolean;
+}
+
+/** What a browser's PushSubscription.toJSON() gives, as the box stores it. */
+export interface AlertsSubscription {
+  endpoint: string;
+  keys: { p256dh: string; auth: string };
+  installed: boolean;
 }
 
 export type Home = KnownHome | { known: false };
@@ -116,17 +129,50 @@ export interface CheckAnswer {
   url?: string;
   /** Whether the site can be asked for; null when it cannot. */
   ask: AskState | null;
+  /** A YouTube video link, for a person with Curated YouTube: the video
+   *  to ask for, or why it can't be. null otherwise. */
+  youtube: LinkedVideoAnswer | null;
 }
+
+export interface LinkedVideo {
+  video_id: string;
+  title: string;
+  channel_id: string;
+  channel_title: string | null;
+  thumbnail_url: string | null;
+  approved: boolean;
+  requested: boolean;
+  channel_approved: boolean;
+  channel_requested: boolean;
+}
+
+export interface LinkedVideoAnswer {
+  video: LinkedVideo | null;
+  problem: { code: string; text: string; params: Record<string, string | number> } | null;
+}
+
+export type YouTubeAskKind = 'video' | 'channel';
 
 /** "can": a parent may be asked. "waiting": already asked. "declined": a
  *  parent said no within the last week. */
 export type AskState = 'can' | 'waiting' | 'declined';
 
+/** An integration folder's own refusal, worded by its text's
+ *  `kids.recent` section: `detail` picks the line, `name` is empty when
+ *  the folder has no name for what was refused. */
+export interface IntegrationCause {
+  kind: 'integration';
+  integration: string;
+  name: string;
+  detail?: string;
+}
+
 export interface RecentBlock {
   id: number;
   site: string;
   show: string | null;
-  cause: { kind: 'category' | 'domain' | 'show' | 'page' | 'schedule'; name: string };
+  cause:
+    { kind: 'category' | 'domain' | 'show' | 'page' | 'schedule'; name: string } | IntegrationCause;
   /** null: a schedule blocks it, which cannot be asked around. */
   ask: AskState | null;
 }
@@ -138,12 +184,18 @@ export interface KidRequest {
   state: 'waiting' | 'approved' | 'declined';
   asked_at: string | null;
   answered_at: string | null;
+  /** An integration folder's own request, worded by its text's `kids`
+   *  section; absent otherwise. */
+  integration?: string;
 }
 
 export interface RequestsAnswer {
   recent: RecentBlock[];
   requests: KidRequest[];
   youtube_waiting: number;
+  /** Requests waiting on the Watch page for each other section switched
+   *  on for the viewer, by key; absent when there is none. */
+  integration_waiting?: Record<string, number>;
 }
 
 export function useRequestsQuery() {
@@ -263,6 +315,9 @@ interface Asked {
 export const kidsActions = {
   check: async (site: string) => (await kidsApi.post<CheckAnswer>('/check', { site })).data,
   askSite: async (site: string) => (await kidsApi.post<Asked>('/requests', { site })).data,
+  askYouTube: async ({ kind, targetId }: { kind: YouTubeAskKind; targetId: string }) => {
+    await kidsApi.post('/youtube/requests', { kind, target_id: targetId });
+  },
   askRecent: async (logId: number) =>
     (await kidsApi.post<Asked>('/requests', { log_id: logId })).data,
   newsSeen: async () => {
@@ -276,5 +331,11 @@ export const kidsActions = {
   },
   putBackApproved: async (target: ApprovedTarget) => {
     await kidsApi.post('/approved/put-back', target);
+  },
+  alertsOn: async (subscription: AlertsSubscription) => {
+    await kidsApi.post('/alerts', subscription);
+  },
+  alertsOff: async (endpoint: string) => {
+    await kidsApi.post('/alerts/remove', { endpoint });
   },
 };

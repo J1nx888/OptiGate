@@ -2,6 +2,13 @@ import { QueryClient } from '@tanstack/react-query';
 
 import { ApiError } from './errors';
 
+/** Many actions send or return a secret (a password, a key, a token) and
+ *  nothing reads a finished one back: the cache drops it once no component
+ *  shows it, instead of keeping it for minutes. */
+const FORGET_FINISHED_MS = 100;
+
+export const mutationDefaults = { retry: false, gcTime: FORGET_FINISHED_MS };
+
 export const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
@@ -15,6 +22,6 @@ export const queryClient = new QueryClient({
         !(error instanceof ApiError && error.status >= 400 && error.status < 500) &&
         failureCount < 2,
     },
-    mutations: { retry: false },
+    mutations: mutationDefaults,
   },
 });

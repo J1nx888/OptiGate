@@ -63,7 +63,14 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now optigate-nic-tuning optigate-diagnostic-poller optigate-path-probe optigate-ipv6-watch
 ```
 
-**Updating** after a `git pull`: re-run the `install` lines for the files that changed (or `sudo ./setup.sh`), then `sudo systemctl daemon-reload` and restart the affected units. `enable --now` does not restart a unit that is already running, so a changed script keeps running in its old form until restarted. The account doing day-to-day deploys does not need write access to `/usr/local/bin` or `/etc/systemd/system`; updating host units is an owner (root) action.
+If `power-profiles-daemon` is installed (it is on Ubuntu desktop installs), mask it, or it puts back its own CPU profile after every boot (step 2 of [NIC tuning](#nic-tuning)). `setup.sh` asks before doing this:
+
+```bash
+sudo systemctl mask --now power-profiles-daemon.service
+sudo systemctl restart optigate-nic-tuning
+```
+
+**Updating** after a `git pull`: `sudo ./setup.sh` reinstalls every file and restarts the four units. By hand, re-run the `install` lines for the files that changed, then `sudo systemctl daemon-reload` and restart the affected units. `enable --now` does not restart a unit that is already running, so a changed script keeps running in its old form until restarted. The account doing day-to-day deploys does not need write access to `/usr/local/bin` or `/etc/systemd/system`; updating host units is an owner (root) action.
 
 **Removing:** `sudo systemctl disable --now <unit>`, delete the installed files, and reboot (or set the sysctls back by hand); the kernel and NIC settings already applied stay in effect until then.
 
@@ -76,12 +83,12 @@ sudo systemctl enable --now optigate-nic-tuning optigate-diagnostic-poller optig
 | Step | Setting | Value | Why |
 |---|---|---|---|
 | 1 | `net.netfilter.nf_conntrack_tcp_be_liberal`, `net.netfilter.nf_conntrack_checksum` | `1`, `0` | Second line of defence for the conntrack pair (see [Conntrack and redirect sysctls](#conntrack-and-redirect-sysctls)): a boot where `systemd-sysctl` ran before `nf_conntrack` loaded left both unset for hours. It cannot load the module itself (no `CAP_SYS_MODULE`). |
-| 2 | `scaling_governor` and `energy_performance_preference` on every `/sys/devices/system/cpu/cpu*/cpufreq` | `performance` | A fixed-function forwarder should not trade latency for power; removes frequency ramp-up as a variable. Skipped where cpufreq is absent (VMs). |
+| 2 | `scaling_governor` and `energy_performance_preference` on every `/sys/devices/system/cpu/cpu*/cpufreq` | `performance` | A fixed-function forwarder should not trade latency for power; removes frequency ramp-up as a variable. Skipped where cpufreq is absent (VMs). Logs a line naming `power-profiles-daemon` if it can still start (anything but masked or not installed): it applies its own profile (governor `powersave`, EPP `balance_performance`) after this step. |
 | 3 | `net.core.netdev_max_backlog` | `5000` (kernel default 1000) | Per-CPU backlog behind RPS: absorbs bursts after the NIC ring, which on a cheap NIC cannot be enlarged. |
-| 4 | `net.ipv4.conf.all.route_localnet`, `net.ipv4.conf.lo.route_localnet` | `1` | `sni-router` relays with the client's address spoofed and DNATs to `127.0.0.1:3140`; without it the kernel drops those packets as martian and bump/splice HTTPS fails for real devices. The `all` scope is the one that matters. It also exposes loopback-only services to the LAN, which `sni-router`'s `localnet_guard` nftables chain closes again (internal #57). |
-| 5 | Wait for a default route | up to 2 minutes (60 tries, 2 seconds apart) | The interface is auto-detected from `ip route get 1.1.1.1`; after a power cut the router can come up later than the box (internal #86). Steps 1-4 run first so they land even without a route. |
+| 4 | `net.ipv4.conf.all.route_localnet`, `net.ipv4.conf.lo.route_localnet` | `1` | `sni-router` relays with the client's address spoofed and DNATs to `127.0.0.1:3140`; without it the kernel drops those packets as martian and bump/splice HTTPS fails for real devices. The `all` scope is the one that matters. It also exposes loopback-only services to the LAN, which `sni-router`'s `localnet_guard` nftables chain closes again. |
+| 5 | Wait for a default route | up to 2 minutes (60 tries, 2 seconds apart) | The interface is auto-detected from `ip route get 1.1.1.1`; after a power cut the router can come up later than the box. Steps 1-4 run first so they land even without a route. |
 | 6 | `net.core.rps_sock_flow_entries` | `32768` | Receive Flow Steering: steers each flow to the CPU that reads its socket. |
-| 7 | `queues/rx-*/rps_cpus` on the interface | a mask of every core | Receive Packet Steering spreads packet processing across cores even when the NIC has one queue and every interrupt lands on one core. |
+| 7 | `queues/rx-*/rps_cpus` on the interface | a mask of every core, in the kernel's comma-separated 32-bit groups (`rps_mask()`; one 64-bit shift overflowed at 63 cores) | Receive Packet Steering spreads packet processing across cores even when the NIC has one queue and every interrupt lands on one core. |
 | 8 | `queues/rx-*/rps_flow_cnt` | `32768` divided by the number of RX queues | The per-queue RFS table. |
 | 9 | `ethtool -C <iface> rx-usecs 50 rx-frames 8` | | Interrupt coalescing: batch received frames instead of one interrupt per frame. |
 | 10 | `ethtool -K <iface> gro off gso off tso off` | | On a hairpin relay with a small RX ring, GRO's per-flow bookkeeping during bursts of many small flows let the ring overflow; segmentation offload on the way back out competes for the same CPU. |
@@ -210,11 +217,11 @@ Log: `/var/log/optigate/path-probe.log`, rotated at 20 MB with 3 old copies. A h
 
 ## IPv6 watch
 
-OptiGate filters IPv4 only: ARP interception, nftables, device bindings and the DNS redirect are all IPv4. If anything on the LAN starts announcing IPv6 (a router firmware update or reset can turn it back on), devices can reach dual-stack sites around every block, and an announced IPv6 DNS server bypasses AdGuard. `optigate-ipv6-watch.py` is the alarm for that. It changes nothing on the box.
+OptiGate filters IPv4 only: ARP interception, nftables, device bindings and the DNS redirect are all IPv4. If anything on the LAN starts announcing IPv6 (a router firmware update or reset can turn it back on), devices can reach dual-stack sites around every block, and an announced IPv6 DNS server bypasses OptiGate's DNS filtering. `optigate-ipv6-watch.py` is the alarm for that. It changes nothing on the box.
 
 - Listens on the IPv4 default-route interface with the lowest metric (from `/proc/net/route`; `OG_IPV6_IFACE` overrides) on a raw ICMPv6 socket filtered to router advertisements. An advertisement counts only if it is well-formed (RFC 4861), from a link-local address on that interface, with hop limit 255.
 - Sends a router solicitation to `ff02::2` every 5 minutes, so a router that only answers solicitations is still seen.
-- Merges options a router splits across several advertisements; a lifetime of 0 withdraws a prefix. A router silent for 15 minutes is forgotten.
+- Merges options a router splits across several advertisements. A prefix, route or DNS server is dropped when withdrawn (lifetime 0) or when its lifetime runs out without being heard again (all ones is forever). A router silent for 15 minutes is forgotten.
 - Rewrites `/var/lib/optigate/diagnostics/ipv6` every 10 seconds (`OG_DIAG_STATE_DIR` overrides the directory). Tab-separated after a `<epoch> <ISO time> <iface>` header:
 
   | Line | Fields |
@@ -227,13 +234,42 @@ OptiGate filters IPv4 only: ARP interception, nftables, device bindings and the 
 
 - Exits (and is restarted by systemd) when the default route moves to another interface, or 30 seconds after finding no default route. Log lines go to the journal.
 
+## Upgrade service
+
+Upgrade now on the dashboard is done by a host unit, so the dashboard never gets root or the Docker socket. The design and its reasons: the internal design notes.
+
+- `optigate-upgrade.path` watches `/var/lib/optigate/upgrade-request/request.json` and starts `optigate-upgrade.service` (oneshot, root, up to 3 hours), which runs `/usr/local/lib/optigate/upgrade/optigate_upgrade.py run` on the checkout named in `/etc/default/optigate-upgrade`.
+- `/var/lib/optigate/upgrade-request/` (0700, uid 13, the dashboard's account) is the one host folder the dashboard can write, mounted at `/upgrade-request`. On Debian and Ubuntu uid 13 is also the host's own `proxy` account, so a process running as that account on the host could drop a request too; the service still accepts only a release signed with the release key, and only from that one file. The service reads the request once (at most 4 KB, a plain file only, never through a link) and deletes it; it uses only the action and a version number.
+- `/var/lib/optigate/upgrade/` (root) holds `installed.json` (the release tag at HEAD, its commit and the `origin` URL without any user name or token, written at the end of every `setup.sh` run), the installed copy of `upgrade/allowed_signers`, `status.json` (the step, the end of the log), `go_back.json`, `backup/` (0700: the database copy, `.env` and `meta.json`) and `lock`. It's mounted read-only at `/upgrade`. The full log is `/var/log/optigate-upgrade/upgrade.log`, in a folder of its own that only root writes (`/var/log/optigate` belongs to the diagnostics account); it is never written through a link.
+- **The checkout must be root's alone.** Whoever can change `setup.sh` or `.git/config` while root runs them has root, so the service refuses any request when the checkout, `.git`, `.git/config`, `setup.sh`, `upgrade/allowed_signers` or a folder above the checkout belongs to another account, is writable by group or others, or is a link. `install.sh`'s `/opt/optigate` passes. `setup.sh` checks the same paths and, for such a checkout, doesn't install the upgrade service and prints the fix. A checkout cloned by a normal account upgrades by hand, or after `sudo chown -R root:root <checkout> && sudo chmod -R go-w <checkout>`.
+- **An upgrade:** refuses a development checkout, a version that isn't newer, a checkout moved by hand since the last install, local changes and under 5 GB free; fetches `refs/tags/v<version>` into `refs/optigate-upgrade/`, checks the tag object's name, verifies its SSH signature against the **installed** `allowed_signers` (git 2.34 or newer; an older git is named as the reason), backs up the database (SQLite online backup in a one-off container of the dashboard's image, no network), checks out the tag and runs `setup.sh` without a terminal, in its own process group, so the 2-hour limit stops `docker compose` with it. Go back is offered only from here on: an upgrade that stops before the checkout moves changed nothing.
+- **Go back** (for 7 days after the upgrade, while the box runs the new release or the upgrade stopped inside `setup.sh`; never once another version was installed by hand, which `record-installed` notes): checks out the commit from before; `setup.sh` builds the older images first, while the box keeps running, then runs `restore-database` through `OG_SETUP_BEFORE_UP` just before `docker compose up`, with the copy of the program kept in `backup/` (the program that made the copy; the older release's is installed by then). It stops the project's containers, puts the database copy and `.env` back, and starts the stopped containers again if the copy fails, so the box is never left down. The copy is then deleted.
+- git runs as root with the checkout's hooks, fsmonitor and ssh helper switched off as well. `allowed_signers` and `.env` are copied only as plain files, never through a link.
+- `setup.sh` reinstalls and restarts only the `.path` unit, never the service, since the service is what runs `setup.sh` during an upgrade.
+- One `setup.sh` at a time: it holds `/run/optigate-setup.lock` (a run as root), and `install.sh` takes it before it touches the checkout, so an upgrade from the dashboard and a run by hand can't overlap. A second run stops with a message.
+- If `docker compose up` fails, `setup.sh` tries once more, then starts whatever containers there are, the ones from before or their replacements, and exits with an error. A failed upgrade or Go back never leaves the box stopped.
+- **An upgrade cut short is finished**. The service also starts at every boot. When `status.json` never reached its end (`InterruptedUpgrade`), it runs `setup.sh` again on the release already checked and copied aside, or goes back again. If the box was turned off before anything changed, or another version was installed by hand since, it says so and changes nothing. A new request goes first. `setup.sh` knows what to start from `.setup-unfinished` ([deployment.md](deployment.md#a-run-cut-short)).
+
+By hand:
+
+```bash
+sudo install -d -m 755 /usr/local/lib/optigate/upgrade /var/lib/optigate/upgrade
+sudo install -m 644 upgrade/optigate_upgrade.py common/release_version.py -t /usr/local/lib/optigate/upgrade/
+sudo install -d -m 700 -o 13 -g 13 /var/lib/optigate/upgrade-request
+echo "OPTIGATE_CHECKOUT=$PWD" | sudo tee /etc/default/optigate-upgrade
+sudo install -m 644 upgrade/optigate-upgrade.service upgrade/optigate-upgrade.path -t /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable optigate-upgrade.service
+sudo systemctl enable --now optigate-upgrade.path
+```
+
 ## The `optigate-diag` account
 
-`diagnostic-poller/optigate-diag.sysusers.conf` declares a system user with no home directory and `/usr/sbin/nologin`; `setup.sh` installs it as `/etc/sysusers.d/optigate-diag.conf` and runs `systemd-sysusers` before enabling any unit that uses it (internal #34). Systemd creates `/var/log/optigate` and `/var/lib/optigate/diagnostics` for the units (`LogsDirectory=`, `StateDirectory=`) and keeps them owned by that account, mode 0755 with files 0644 (`UMask=0022`), so uid 13 inside the dashboard container can read them.
+`diagnostic-poller/optigate-diag.sysusers.conf` declares a system user with no home directory and `/usr/sbin/nologin`; `setup.sh` installs it as `/etc/sysusers.d/optigate-diag.conf` and runs `systemd-sysusers` before enabling any unit that uses it. Systemd creates `/var/log/optigate` and `/var/lib/optigate/diagnostics` for the units (`LogsDirectory=`, `StateDirectory=`) and keeps them owned by that account, mode 0755 with files 0644 (`UMask=0022`), so uid 13 inside the dashboard container can read them.
 
 ## Unit hardening
 
-Least privilege (internal #34), checked with `systemd-analyze security`.
+Least privilege, checked with `systemd-analyze security`.
 
 | Directive | `optigate-nic-tuning` | `optigate-diagnostic-poller` | `optigate-path-probe` | `optigate-ipv6-watch` |
 |---|---|---|---|---|
@@ -258,7 +294,7 @@ Tests: `tests/test_nic_tuning_script.py::test_unit_keeps_only_the_capability_it_
 
 ## How the dashboard reads host output
 
-`docker-compose.yml` bind-mounts `/var/lib/optigate/diagnostics` into the dashboard at `/diagnostics:ro` (`OG_DIAGNOSTICS_DIR` overrides the path). If the units were never installed, Docker creates the directory empty and the four file-based cards say "not installed". The dashboard gets no other host access: NIC counters come from `/proc/net/route` and `/sys/class/net/`, which show the host's interfaces because the container shares the host's network namespace.
+`docker-compose.yml` bind-mounts `/var/lib/optigate/diagnostics` into the dashboard at `/diagnostics:ro` (`OG_DIAGNOSTICS_DIR` overrides the path). If the units were never installed, Docker creates the directory empty and the four file-based cards say "not installed". It also mounts `/var/log/optigate` at `/diagnostics-log:ro` (`OG_DIAGNOSTICS_LOG_DIR`), read only while live NIC monitoring is on. The dashboard gets no other host access: NIC counters come from `/proc/net/route` and `/sys/class/net/`, which show the host's interfaces because the container shares the host's network namespace.
 
 `dashboard/dashboard.py` `main()` starts one daemon thread per reader (`diagnostic_poller_status.start()`, `host_tuning_status.start()`, `device_performance.start()`, `ipv6_watch.start()`), each running `check_once()` every 60 seconds on its own database connection. Each logs one `system_events` row when a problem appears and one when it clears, never one per check; the first check after a dashboard start counts an existing problem as new. For the tuning, device and IPv6 readers a stale or missing file never closes an open incident (for the poller reader, staleness is the incident).
 
@@ -279,6 +315,8 @@ Tests: `tests/test_nic_tuning_script.py::test_unit_keeps_only_the_capability_it_
 | `device` | `ok` | `warning`, `stale` | | `not_installed` |
 | `ipv6` | `clear` | `notice`, `stale` | `exposed` | `not_installed` |
 | `nic` | no loss, or loss below 0.1% | loss of 0.1% or more | loss of 1% or more | not available |
+
+**Live monitoring.** The Network card's **Start live monitoring** shows every second's packets and losses for troubleshooting. Nothing new samples the card: the dashboard reads this poller's log (mounted read-only at `/diagnostics-log`) only while monitoring is on, from where it was when turned on, following the log's rotation, and stores one row per second (`nic_live_samples`). It switches itself off after an hour, and rows are deleted 24 hours after their second. It needs the poller running. A second is flagged **worth a look** when it lost packets while the card carried less than half the busiest second in the half-hour chart, or as part of three or more lossy seconds in a row. While it's on, System → Health and the sidebar show an amber *Live network monitoring* line. `POST /api/v1/health/nic-live` `{"on": true|false}`.
 
 NIC loss is judged only after 100,000 packets (since the last reset if there is one, otherwise over the interface's lifetime). Resetting is `POST /api/v1/health/nic-baseline`. Page and API details: [dashboard/api.md](../dashboard/api.md), [frontend/pages.md](../frontend/pages.md).
 
@@ -312,18 +350,19 @@ systemd-analyze security optigate-diagnostic-poller     # exposure score of a un
 | Downloads start, then slowly stall; `conntrack -S` shows `invalid` climbing | `nf_conntrack_tcp_be_liberal`/`nf_conntrack_checksum` not in effect (module loaded after `systemd-sysctl`) | restart `optigate-nic-tuning`; make sure the modules-load file is installed |
 | Bump/splice HTTPS fails for devices; `sni-router` logs a `route_localnet` warning; Events show `sni_router_relay` | `net.ipv4.conf.all.route_localnet` is 0 | restart `optigate-nic-tuning` |
 | Tuning card shows the RPS and ethtool checks wrong after boot | no default route within the 2-minute wait, so per-interface tuning was skipped | restart `optigate-nic-tuning` once the network is up |
+| Health reports `cpufreq.scaling_governor` and `cpufreq.energy_performance_preference` drifted after every reboot (`powersave`, `balance_performance`) | `power-profiles-daemon` applies its own "balanced" profile after the tuning | `sudo systemctl mask --now power-profiles-daemon.service`, then restart `optigate-nic-tuning`; `setup.sh` offers this |
 | IPv6 card "exposed" | the router (or another device) announces IPv6 | turn IPv6 off on the router; OptiGate cannot filter it |
 
 ## Gotchas
 
 - **`nf_conntrack` must load before `systemd-sysctl` runs.** Otherwise the `net.netfilter.*` keys do not exist yet and are silently skipped, and downloads slowly choke as legitimate packets are marked invalid. The modules-load file is the first line of defence and the tuning script the second. `tests/test_nic_tuning_script.py::test_the_module_is_loaded_early_and_setup_installs_it`, `::test_script_reapplies_the_conntrack_sysctls_after_loading_the_module`.
-- **`route_localnet=1` is required for sni-router, and it is a loosening.** Without it the relay to `127.0.0.1:3140` is dropped as martian; with it, loopback-only services become reachable from the LAN unless `sni-router`'s `localnet_guard` chain is in place (internal #57). `tests/test_nic_tuning_script.py::test_script_applies_every_documented_setting`, `tests/test_sni_router_relay_prerequisites.py::test_reports_route_localnet_off`.
-- **The tuning unit runs once per boot and gives up on per-interface tuning after 2 minutes without a default route.** It exits successfully, so nothing restarts it; the Host tuning card is what shows the gap (internal #86). No test of the timeout itself.
+- **`route_localnet=1` is required for sni-router, and it is a loosening.** Without it the relay to `127.0.0.1:3140` is dropped as martian; with it, loopback-only services become reachable from the LAN unless `sni-router`'s `localnet_guard` chain is in place. `tests/test_nic_tuning_script.py::test_script_applies_every_documented_setting`, `tests/test_sni_router_relay_prerequisites.py::test_reports_route_localnet_off`.
+- **The tuning unit runs once per boot and gives up on per-interface tuning after 2 minutes without a default route.** It exits successfully, so nothing restarts it; the Host tuning card is what shows the gap. No test of the timeout itself.
 - **The tuning script's expected values live in three places.** The script, the sysctl drop-ins and the poller's checks must agree, or the Health page reports drift that is not real (or misses drift that is). `tests/test_host_tuning_status.py::test_the_poller_expects_what_the_boot_configuration_sets`.
 - **The drift event always suggests restarting `optigate-nic-tuning`, which does not set `send_redirects`.** Those two come only from `98-optigate-no-send-redirects.conf`; re-apply with `sudo sysctl --system`. No test.
 - **An ethtool feature the NIC does not support reads as `?` and is reported wrong.** The tuning script skips unsupported knobs, but the poller compares `?` with the expected value and writes `BAD`, so a NIC without EEE or coalescing support (common on virtual NICs) shows permanent non-critical drift. No test.
 - **The Health page's manual install hint for the poller omits the account step.** The unit has `User=optigate-diag`; without `systemd-sysusers` it fails with `217/USER`. `setup.sh` and this doc include the step. `tests/test_diagnostic_poller.py::test_service_account_is_created_by_setup` covers `setup.sh` only.
-- **`enable --now` does not restart a running unit.** After updating a script, restart its unit or it keeps running the old copy. No test.
+- **`enable --now` does not restart a running unit.** After updating a script, restart its unit or it keeps running the old copy. `setup.sh` enables and then restarts each unit for this reason. `tests/test_setup_script.py::test_every_systemd_unit_and_sysusers_file_is_installed`.
 - **Leave pause frames alone.** Turning them off was tried and only converted stalls into steady `rx_missed` loss. `tests/test_nic_tuning_script.py::test_script_leaves_pause_frames_alone`.
 - **The poller must not spawn processes on its 5-per-second path.** The box it measures is the one short on CPU and softirq time; only `conntrack`, `nft` and `tc` run, once a second, and `conntrack -L` every 5 seconds. `tests/test_diagnostic_poller.py::test_poller_records_packet_byte_and_tx_queue_counters` checks the readings, not the cost.
 - **No unit may use `sudo`.** Under systemd a `sudo -n` silently produced empty readings for a non-root user; privileges come from the unit's capabilities instead. `tests/test_diagnostic_poller.py::test_poller_samples_what_diagnosed_past_incidents_and_heartbeats`, `tests/test_path_probe.py::test_script_only_reads_and_probes`, `tests/test_ipv6_watch.py::test_script_never_changes_ipv6_settings`.

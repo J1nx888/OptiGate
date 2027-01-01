@@ -4,21 +4,26 @@ import { createBrowserRouter, Navigate, type RouteObject } from 'react-router';
 import { LoginPage } from './auth/LoginPage';
 import { RequireAuth } from './auth/RequireAuth';
 import { AppShell } from './components/shell/AppShell';
-import type { NavKey } from './navigation';
+import { ADMIN_FOLDERS } from './integrations/admin';
+import type { NavTitleKey } from './navigation';
+import { loadPageFiles } from './pageFiles';
 import { NotFoundPage } from './pages/NotFoundPage';
 import { RouteErrorPage } from './pages/RouteErrorPage';
+import { RulesRedirect } from './pages/rules/RulesRedirect';
+import { OLD_SYSTEM_ADDRESSES } from './pages/system/oldAddresses';
 
 /** A NavKey doubles as the page-title key in the `nav` namespace, so the
- *  compiler checks every route title exists in nav.json. */
+ *  compiler checks every route title exists in nav.json. An integration
+ *  folder's pages are titled from its own text instead (FolderNavKey). */
 export interface RouteHandle {
-  titleKey: NavKey;
+  titleKey: NavTitleKey;
 }
 
 /** A ported page, lazy-loaded: one chunk per area, so the first load only
  *  fetches the shell (the internal planning notes §4). `name` is the module's export. */
 function page(
   path: string,
-  titleKey: NavKey,
+  titleKey: NavTitleKey,
   loader: () => Promise<Record<string, unknown>>,
   name: string,
 ): RouteObject {
@@ -27,7 +32,7 @@ function page(
     path,
     handle,
     lazy: async () => {
-      const module = await loader();
+      const module = await loadPageFiles(loader);
       const component = module[name];
       if (typeof component !== 'function') {
         throw new Error(`Page module has no export named ${name}`);
@@ -36,17 +41,6 @@ function page(
     },
   };
 }
-
-/** The Settings sub-pages: path, title key, export name. */
-const SETTINGS_PAGES = [
-  ['general', 'settings_general', 'SettingsGeneralPage'],
-  ['security', 'settings_security', 'SettingsSecurityPage'],
-  ['filtering', 'settings_filtering', 'SettingsFilteringPage'],
-  ['network', 'settings_network', 'SettingsNetworkPage'],
-  ['troubleshooting', 'settings_troubleshooting', 'SettingsTroubleshootingPage'],
-  ['devices', 'settings_devices', 'SettingsDevicesPage'],
-  ['backup', 'settings_backup', 'SettingsBackupPage'],
-] as const;
 
 export const router = createBrowserRouter(
   [
@@ -58,8 +52,10 @@ export const router = createBrowserRouter(
         {
           element: <AppShell />,
           children: [
-            { index: true, element: <Navigate to="/report" replace /> },
-            page('report', 'report', () => import('./pages/report/ReportPage'), 'ReportPage'),
+            { index: true, element: <Navigate to="/home" replace /> },
+            page('home', 'home', () => import('./pages/home/HomePage'), 'HomePage'),
+            page('report', 'report', () => import('./pages/report/ActivityPage'), 'ActivityPage'),
+            page('alerts', 'alerts', () => import('./pages/alerts/AlertsPage'), 'AlertsPage'),
             page('users', 'users', () => import('./pages/users/UsersPage'), 'UsersPage'),
             page(
               'users/:userId',
@@ -67,46 +63,51 @@ export const router = createBrowserRouter(
               () => import('./pages/users/UserDetailPage'),
               'UserDetailPage',
             ),
-            page('domains', 'domains', () => import('./pages/domains/DomainsPage'), 'DomainsPage'),
+            page('rules', 'rules', () => import('./pages/rules/RulesPage'), 'RulesPage'),
+            // What became its tabs: bookmarks, alerts and links from other pages.
+            { path: 'schedules', element: <RulesRedirect tab="schedules" /> },
+            { path: 'categories', element: <RulesRedirect tab="categories" /> },
+            { path: 'domains', element: <RulesRedirect tab="sites" /> },
+            { path: 'settings/filtering', element: <RulesRedirect tab="filters" /> },
+            page(
+              'domains/advanced',
+              'rules',
+              () => import('./pages/domains/AdvancedPage'),
+              'AdvancedPage',
+            ),
             page(
               'domains/:domainId',
-              'domains',
+              'rules',
               () => import('./pages/domains/DomainDetailPage'),
               'DomainDetailPage',
             ),
             page(
               'allowlist/:allowlistId',
-              'domains',
+              'rules',
               () => import('./pages/domains/AllowlistPages'),
               'AllowlistEntryPage',
             ),
             page(
               'allowlist-groups/:groupId',
-              'domains',
+              'rules',
               () => import('./pages/domains/AllowlistPages'),
               'AllowlistGroupPage',
             ),
             page(
-              'categories',
-              'categories',
-              () => import('./pages/categories/CategoriesPage'),
-              'CategoriesPage',
-            ),
-            page(
               'categories/:categoryId',
-              'categories',
+              'rules',
               () => import('./pages/categories/CategoryDetailPage'),
               'CategoryDetailPage',
             ),
             page(
-              'schedules',
-              'schedules',
-              () => import('./pages/schedules/SchedulesPage'),
-              'SchedulesPage',
+              'schedules/holidays/:holidayId',
+              'rules',
+              () => import('./pages/schedules/HolidayDetailPage'),
+              'HolidayDetailPage',
             ),
             page(
               'schedules/:scheduleId',
-              'schedules',
+              'rules',
               () => import('./pages/schedules/ScheduleDetailPage'),
               'ScheduleDetailPage',
             ),
@@ -123,11 +124,16 @@ export const router = createBrowserRouter(
               () => import('./pages/devices/GroupDetailPage'),
               'GroupDetailPage',
             ),
-            { path: 'integrations', element: <Navigate to="/integrations/crunchyroll" replace /> },
+            page(
+              'integrations',
+              'integrations',
+              () => import('./pages/integrations/IntegrationsPage'),
+              'IntegrationsPage',
+            ),
             page(
               'integrations/crunchyroll',
               'crunchyroll',
-              () => import('./pages/integrations/CrunchyrollPage'),
+              () => import('./pages/integrations/crunchyroll/CrunchyrollPage'),
               'CrunchyrollPage',
             ),
             page(
@@ -142,42 +148,31 @@ export const router = createBrowserRouter(
               () => import('./pages/integrations/youtube/YouTubeKeyHelpPage'),
               'YouTubeKeyHelpPage',
             ),
-            { path: 'health', element: <Navigate to="/health/overview" replace /> },
             page(
-              'health/overview',
-              'health_overview',
-              () => import('./pages/health/HealthPages'),
-              'HealthOverviewPage',
+              'integrations/away-from-home',
+              'away_from_home',
+              () => import('./pages/integrations/away/AwayFromHomePage'),
+              'AwayFromHomePage',
             ),
             page(
-              'health/interception',
-              'health_interception',
-              () => import('./pages/health/HealthPages'),
-              'HealthInterceptionPage',
+              'integrations/away-from-home/phone-setup',
+              'away_from_home',
+              () => import('./pages/devices/away/PhoneSetupGuidePage'),
+              'PhoneSetupGuidePage',
             ),
-            page(
-              'health/host',
-              'health_host',
-              () => import('./pages/health/HealthPages'),
-              'HealthHostPage',
-            ),
-            page(
-              'health/events',
-              'events',
-              () => import('./pages/events/EventsPage'),
-              'EventsPage',
-            ),
-            // Old links and bookmarks (Events was top-level until 2026-10-02).
-            { path: 'events', element: <Navigate to="/health/events" replace /> },
-            { path: 'settings', element: <Navigate to="/settings/general" replace /> },
-            ...SETTINGS_PAGES.map(([path, titleKey, name]) =>
-              page(
-                `settings/${path}`,
-                titleKey,
-                () => import('./pages/settings/SettingsPages'),
-                name,
+            // Each integration folder's pages (spa/src/integrations).
+            ...ADMIN_FOLDERS.flatMap((folder) =>
+              folder.pages.map((p) =>
+                page(
+                  p.path ? `integrations/${folder.key}/${p.path}` : `integrations/${folder.key}`,
+                  `integration:${folder.key}`,
+                  p.load,
+                  p.name,
+                ),
               ),
             ),
+            page('system', 'system', () => import('./pages/system/SystemPage'), 'SystemPage'),
+            ...OLD_SYSTEM_ADDRESSES,
             { path: '*', element: <NotFoundPage /> },
           ],
         },

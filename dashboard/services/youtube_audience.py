@@ -18,28 +18,25 @@ Used by services/youtube.py (admin) and services/youtube_watch.py (kid).
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime
 
 import db
 import integration_registry
 import yt_policy
 from services.result import Notice, ServiceError
 from services.timefmt import iso_utc
+from services.unwatched_rows import UnwatchedRows
 
 KINDS = ("channel", "video")
-REMIND_DAYS = 30
+REMIND_DAYS = UnwatchedRows.REMIND_DAYS
 _DIRECT_VIDEOS = (
     "SELECT video_id FROM yt_video_users UNION SELECT video_id FROM yt_video_groups "
     "UNION SELECT video_id FROM yt_video_devices"
 )
 
 
-def _parse(value: str) -> datetime:
-    return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-
-
-def _stamp(now: datetime | None) -> str:
-    return now.strftime("%Y-%m-%dT%H:%M:%SZ") if now is not None else db.now_iso()
+def _rows(conn: sqlite3.Connection, now: datetime | None) -> UnwatchedRows:
+    return UnwatchedRows(conn, "yt_unwatched", {}, now)
 
 
 # ---- a kid's own removals ----
@@ -124,7 +121,7 @@ def people_with(conn: sqlite3.Connection, kind: str, target_id: str) -> set[int]
     """The people one approval reaches: by name, through a device of
     theirs, or as everyone (each person switched on right now). A group
     reaches nobody by name: a device in a group has no person."""
-    root, key, users_t, _, devices_t = yt_policy.SCOPE_TABLES[kind]
+    root, key, users_t, _, devices_t = yt_policy.SCOPE.tables(kind)
     row = conn.execute(f"SELECT everyone FROM {root} WHERE {key} = ?", (target_id,)).fetchone()
 
     if row is None:
@@ -137,6 +134,10 @@ def people_with(conn: sqlite3.Connection, kind: str, target_id: str) -> set[int]
         f"WHERE x.{key} = :t AND d.user_id IS NOT NULL AND d.ignored = 0",
         {"t": target_id},
     )}
+
+    # Live streams reach only people who also have the channel (internal #310).
+    if kind == "live":
+        people &= people_with(conn, "channel", target_id)
 
     return people
 
@@ -175,7 +176,7 @@ def _changes(conn: sqlite3.Connection, now: datetime | None = None) -> list[tupl
     if not integration_registry.enabled(conn, integration_registry.YOUTUBE):
         return []
 
-    stamp = _stamp(now)
+    rows = _rows(conn, now)
     changes: list[tuple[str, tuple]] = []
     for kind in KINDS:
         approved = _approved(conn, kind)
@@ -186,13 +187,7 @@ def _changes(conn: sqlite3.Connection, now: datetime | None = None) -> list[tupl
             if row[0] not in approved and (kind != "video" or _channel_of(conn, row[0]) not in channels):
                 changes.append(("DELETE FROM yt_user_removed WHERE kind = ? AND target_id = ?", (kind, row[0])))
 
-        unwatched = approved - _watched(conn, kind)
-        known = {r[0] for r in conn.execute("SELECT target_id FROM yt_unwatched WHERE kind = ?", (kind,))}
-        for target_id in sorted(known - unwatched):
-            changes.append(("DELETE FROM yt_unwatched WHERE kind = ? AND target_id = ?", (kind, target_id)))
-        for target_id in sorted(unwatched - known):
-            changes.append(("INSERT OR IGNORE INTO yt_unwatched (kind, target_id, since) VALUES (?, ?, ?)",
-                            (kind, target_id, stamp)))
+        changes += rows.changes(kind, approved - _watched(conn, kind))
 
     return changes
 
@@ -212,26 +207,22 @@ def unwatched(conn: sqlite3.Connection, now: datetime | None = None) -> list[dic
     unwatched approval that was never kept, or was kept REMIND_DAYS or
     more ago (`reminder` true: it is being raised again)."""
     reconcile(conn, now)
-    current = now or datetime.now(timezone.utc)
     items = []
-    for row in conn.execute("SELECT * FROM yt_unwatched ORDER BY since, kind, target_id"):
-        kept_days = (current - _parse(row["kept_at"])).days if row["kept_at"] else None
-        if kept_days is not None and kept_days < REMIND_DAYS:
-            continue
-        title, channel_id, channel_title = _titles(conn, row["kind"], row["target_id"])
+    for row in _rows(conn, now).due():
+        title, channel_id, channel_title = _titles(conn, row.kind, row.target_id)
         items.append({
-            "kind": row["kind"],
-            "target_id": row["target_id"],
+            "kind": row.kind,
+            "target_id": row.target_id,
             "title": title,
             "channel_id": channel_id,
             "channel_title": channel_title,
-            "since": iso_utc(row["since"]),
-            "days": max(0, (current - _parse(row["since"])).days),
-            "reminder": kept_days is not None,
+            "since": iso_utc(row.since),
+            "days": row.days,
+            "reminder": row.reminder,
             "removed_by": [r[0] for r in conn.execute(
                 "SELECT u.display_name FROM yt_user_removed r JOIN users u ON u.id = r.user_id "
                 "WHERE r.kind = ? AND r.target_id = ? ORDER BY u.display_name COLLATE NOCASE",
-                (row["kind"], row["target_id"]))],
+                (row.kind, row.target_id))],
         })
     return items
 
@@ -239,9 +230,7 @@ def unwatched(conn: sqlite3.Connection, now: datetime | None = None) -> list[dic
 def keep(conn: sqlite3.Connection, kind: str, target_id: str, now: datetime | None = None) -> Notice:
     """The parent wants the approval kept: hide its row for REMIND_DAYS."""
     with db.transaction(conn):
-        changed = conn.execute(
-            "UPDATE yt_unwatched SET kept_at = ? WHERE kind = ? AND target_id = ?", (_stamp(now), kind, target_id)
-        ).rowcount
+        changed = _rows(conn, now).keep(kind, target_id)
     if not changed:
         raise ServiceError("youtube.unwatched.not_found", "That is no longer on the list.", status=404)
     return Notice("youtube.unwatched.kept",

@@ -23,7 +23,8 @@ export function ConfirmDialog() {
       {request && (
         <>
           <DialogTitle id="confirm-title">{request.title}</DialogTitle>
-          <DialogContent>
+          {/* Focusable, so the arrow keys scroll a long one on a small screen. */}
+          <DialogContent tabIndex={0} role="group" aria-labelledby="confirm-title">
             <DialogContentText>{request.body}</DialogContentText>
             {request.points && request.points.length > 0 && (
               <DialogContentText component="ul" sx={{ mt: 1, mb: 0, pl: 3, '& li': { mb: 0.75 } }}>
@@ -41,7 +42,7 @@ export function ConfirmDialog() {
                 close(false);
               }}
             >
-              {t('actions.cancel')}
+              {request.cancelLabel ?? t('actions.cancel')}
             </Button>
             <Button
               variant="contained"

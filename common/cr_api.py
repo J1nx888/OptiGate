@@ -8,11 +8,16 @@ from __future__ import annotations
 
 import http.client
 import json
+import logging
 import time
 import urllib.parse
 from typing import Any, Iterable
 from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener
+
+from http_errors import error_body
+
+log = logging.getLogger("cr_api")
 
 TOKEN_URL = "https://www.crunchyroll.com/auth/v1/token"
 OBJECTS_URL = "https://www.crunchyroll.com/content/v2/cms/objects/{ids}"
@@ -29,6 +34,7 @@ USER_AGENT = (
 DEFAULT_TIMEOUT = 5.0
 TOKEN_REFRESH_MARGIN = 300.0
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+ERROR_DETAIL_BYTES = 300
 
 
 class ResolutionError(RuntimeError):
@@ -45,7 +51,7 @@ def _read_json(request: Request, timeout: float) -> dict[str, Any]:
         with _OPENER.open(request, timeout=timeout) as response:
             body = response.read(MAX_RESPONSE_BYTES)
     except HTTPError as exc:
-        detail = exc.read(300).decode("utf-8", errors="replace")
+        detail = error_body(exc, ERROR_DETAIL_BYTES).decode("utf-8", errors="replace")
         raise ResolutionError(f"HTTP {exc.code} from {request.full_url}: {detail}")
     except URLError as exc:
         raise ResolutionError(f"could not reach {request.full_url}: {exc.reason}")
@@ -192,9 +198,11 @@ def series_title(series_id: str, timeout: float = DEFAULT_TIMEOUT) -> str | None
         payload = _shared_resolver._get_json(
             OBJECTS_URL.format(ids=series_id.upper()) + "?" + query
         )
-    except Exception:  # display-only helper -- never propagate into a request
+    except Exception as exc:  # display-only helper -- never propagate into a request
+        log.warning("no title for Crunchyroll series %s: %s: %s", series_id, type(exc).__name__, exc)
         return None
-    for entry in payload.get("data", []):
+    entries = payload.get("data")
+    for entry in entries if isinstance(entries, list) else []:
         if isinstance(entry, dict) and str(entry.get("id", "")).upper() == series_id.upper():
             title = entry.get("title")
             if isinstance(title, str) and title:

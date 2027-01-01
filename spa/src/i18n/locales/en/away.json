@@ -1,0 +1,1101 @@
+{
+  "app": {
+    "what": "The app on managed phones. Upload each new version here after signing it on your PC: phones install it at their next check-in, within a few minutes while they are on. Android only accepts an update signed with the same key as the app on the phone.",
+    "none": "No app uploaded yet. The first upload sets the signing key every later one must use.",
+    "version": "Version {{version}} (build {{code}}), uploaded",
+    "size": "{{mb}} MB",
+    "signer": "Signing key: {{sha256}}. It should match what apksigner prints on your PC.",
+    "choose": "Choose APK",
+    "phone": "{{name}} has version {{version}}.",
+    "refused": "{{name}} couldn't install version {{version}}: {{why}}.",
+    "refused_why": {
+      "too_large": "it is larger than the app on the phone accepts. Install it once with the setup kit (the phone setup guide, Fixing a phone that's already set up)",
+      "no_room": "the phone hasn't enough free storage. It tries again within a day",
+      "changed": "what it downloaded isn't the file on this box. It tries again within a day",
+      "unreadable": "the file can't be read. Sign and upload it again",
+      "other_app": "the file is another app",
+      "other_version": "the file isn't the version this box offered",
+      "other_key": "it is signed with another key than the app on the phone",
+      "not_downloaded": "the download failed. It tries again within a day",
+      "not_installed": "Android refused to install it. It tries again within a day"
+    },
+    "too_large_for": "{{name}} can't take this {{size}} MB file: it has room for {{room}} MB. Free some storage on it first, or it keeps the version it has.",
+    "upload": "Upload",
+    "remove": "Remove from box",
+    "remove_confirm": {
+      "title": "Remove the app from the box?",
+      "body": "Phones keep the version they have. The next upload sets the signing key again, so use this only if the key has changed.",
+      "confirm": "Remove"
+    }
+  },
+  "intro": "Keeps protected phones and tablets filtered on mobile data and other Wi-Fi, through a VPN tunnel to this box. At home the tunnel goes straight to the box. If a device can't reach the box, it has no internet.",
+  "status": {
+    "pending": "Waiting for the phone",
+    "connected": "Connected",
+    "not_seen": "Not seen",
+    "vpn_off": "Asleep or VPN off"
+  },
+  "explain": {
+    "pending": "Scan the QR code on the device and turn its tunnel on.",
+    "not_seen": "It hasn't checked in for longer than the alert time. It may be off or out of signal, or its VPN was turned off. With Block connections without VPN on, it has no internet until it reconnects.",
+    "vpn_off": "It's at home but its VPN hasn't checked in for a while: the phone is asleep, or its VPN is off. Either way it's filtered as usual here, and no alert is sent. If it's quiet for longer than the asleep time, you get an alert. If the VPN is off, turn it back on in the app on the device, and check that the VPN app's battery setting is Unrestricted."
+  },
+  "where": {
+    "home": "At home",
+    "away": "Away",
+    "unknown": "Not known yet"
+  },
+  "devices": {
+    "title": "Phones protected away from home",
+    "set_up": "Set up a phone",
+    "empty": "No device is protected yet.",
+    "hint": "Turn protection on for a device from that device's page.",
+    "protected": "Protected",
+    "not_protected": "Protection is off",
+    "bypassed": "Bypassed",
+    "checked_in": "Checked in {{since}} ago.",
+    "not_seen_for": "Not seen for {{since}}.",
+    "alerted": "You were alerted {{at}}.",
+    "acknowledge": "Acknowledge",
+    "acknowledge_for": "Acknowledge that {{name}} is not seen",
+    "acknowledged": "Acknowledged"
+  },
+  "setup": {
+    "enabled": "Away from home is on",
+    "off_hint": "While it's off, no device has a tunnel and protected devices have no internet away from home.",
+    "endpoint": "Public address and port",
+    "endpoint_hint": "Your home connection's public name and the UDP port your router forwards to this box, like home.example.net:{{port}}. Devices need it to connect. If you enter your home's address as a number, the box updates it when your internet provider changes it.",
+    "range": "Tunnel range",
+    "range_hint": "Protected devices get addresses from this private range. It can't change while a device is protected.",
+    "not_seen": "Alert after not seen for (minutes)",
+    "not_seen_hint": "How long a protected device can go without checking in before you get an alert.",
+    "asleep": "Alert after asleep at home for (minutes)",
+    "asleep_hint": "A phone asleep at home checks in less often. When its last check-in was from home, you get an alert only after this long.",
+    "save": "Save"
+  },
+  "alerts": {
+    "what": "Alerts go to the ntfy app on your phone. They never name a person or device: this page shows which one needs attention.",
+    "server": "ntfy server",
+    "topic": "Topic",
+    "token": "Access token",
+    "saved_hidden": "Saved and hidden. Type a new one to replace it.",
+    "not_set": "Not set.",
+    "clear_topic": "Clear the topic",
+    "clear_token": "Clear the token",
+    "save": "Save",
+    "test": "Send a test alert"
+  },
+  "ddns": {
+    "what": "If the public address is a name hosted on deSEC, the box points it at your home connection whenever that address changes. Make a deSEC token that can only change this name.",
+    "token": "deSEC token",
+    "no_name": "Set the public address, under Protection away from home, to a name first.",
+    "name": "Name: {{name}}",
+    "updated": "Points at {{address}} since",
+    "checked": "Last checked",
+    "waiting": "Not checked yet. The box checks within a minute.",
+    "error": "Last check failed: {{error}}",
+    "save": "Save",
+    "remove": "Remove token"
+  },
+  "card": {
+    "title": "Protect away from home",
+    "what": "Keeps this device filtered on mobile data and other Wi-Fi. If it can't reach OptiGate, it has no internet.",
+    "feature_off": "Away from home is off for the household.",
+    "open_page": "Open Away from home",
+    "aria": "Away from home",
+    "turn_on": "Turn on",
+    "vpn_only": "VPN only, for a device without the OptiGate app",
+    "vpn_only_hint": "Turn on puts the OptiGate app on an Android phone. For an iPhone, tablet or computer that can't run it, use the VPN app instead.",
+    "new_qr": "New QR code",
+    "turn_off": "Turn off",
+    "last_seen": "Last check-in",
+    "address": "Tunnel address",
+    "where": "Where",
+    "alert": "Alerts",
+    "alert_open": "A \"not seen\" alert was sent",
+    "no_alert": "None open",
+    "never": "Never",
+    "new_qr_confirm": {
+      "title": "Make a new QR code?",
+      "body": "The device's current setup stops working at once.",
+      "confirm": "Make a new code",
+      "point_1": "Scan the new code on the device to reconnect it.",
+      "point_2": "Until then it has no internet."
+    },
+    "off_confirm": {
+      "title": "Turn off protection away from home?",
+      "body": "The device loses its tunnel.",
+      "confirm": "Turn off",
+      "point_1": "With Block connections without VPN still on, it has no internet until the VPN is removed from the device.",
+      "point_2": "You can turn it on again later with a new QR code."
+    }
+  },
+  "managed": {
+    "manage": "Manage this phone",
+    "aria": "OptiGate app",
+    "protection": "Protection",
+    "protection_on": "On: the VPN stays on and blocks everything outside it",
+    "protection_off": "Off: the VPN's always-on or lockdown was turned off",
+    "protection_bypassed": "Bypassed: a parent turned filtering off on the phone",
+    "no_report": "No report yet",
+    "last_report": "Last report",
+    "app_version": "App version",
+    "this_phone": "This phone",
+    "battery": "Battery",
+    "battery_ok": "{{percent}}%, never put to sleep",
+    "battery_saver": "{{percent}}%, battery saving can stop the app",
+    "battery_doze": "{{percent}}%, Unrestricted, but deep sleep can delay its reports. In the app, tap Let OptiGate run in the background.",
+    "recovery": "Recovery code",
+    "recovery_not_set": "Not set",
+    "enrolled": "Managed since",
+    "protection_alert": "This phone reported its protection off and a \"protection was changed\" alert was sent. Android shouldn't allow that on a managed phone, so check it.",
+    "removal_waiting": "Waiting for the phone to remove management. It does that the next time it checks in, within a few minutes while it is on.",
+    "remove": "Remove management",
+    "remove_confirm": {
+      "title": "Remove management from this phone?",
+      "body": "The OptiGate app lifts every restriction it set, the VPN's included, the next time the phone checks in.",
+      "confirm": "Remove management",
+      "point_1": "Then uninstall the OptiGate app. The phone has no protection away from home after that.",
+      "point_2": "If the phone can't reach OptiGate, type its parent code or recovery code into the app instead."
+    },
+    "forget": "Forget this phone",
+    "forget_hint": "For a phone that is lost or wiped, or that was freed on the phone itself while OptiGate didn't hear of it.",
+    "forget_confirm": {
+      "title": "Forget {{name}}?",
+      "body": "OptiGate stops managing this phone without telling it. If the phone is still in use, it is left without internet until someone removes OptiGate on it with its parent code or recovery code.",
+      "point_1": "To take OptiGate off a phone you still have, use Remove management instead.",
+      "point_2": "This page can't show its parent code afterwards.",
+      "point_3": "What OptiGate kept about the phone is deleted, its safety alerts included.",
+      "confirm": "Forget this phone"
+    },
+    "replace_confirm": {
+      "title": "Set up {{name}} again?",
+      "body": "The OptiGate app already manages this phone. Once the new code is scanned, the phone it manages now is cut off: it is left without internet until someone removes OptiGate on it with its parent code or recovery code.",
+      "point_1": "Go on only if this phone was reset, or another phone takes its place.",
+      "point_2": "Settings made for the phone managed now start again, such as safety scanning and location sharing.",
+      "confirm": "Set up again"
+    },
+    "dialog": {
+      "title": "Put the OptiGate app on {{name}}",
+      "prep_supervision": "If Family Link supervises the child's account, stop it.",
+      "prep_accounts": "Remove every account from the phone.",
+      "prep_debugging": "Turn on USB debugging on the phone and plug it into this computer.",
+      "prep_kit": "Download the setup kit and run it on this computer. The phone setup guide says how.",
+      "ready": "When the kit says All done on the computer, the OptiGate app on the phone shows a recovery code. Then show the QR code: it works once, for a short time.",
+      "show_qr": "Show the QR code",
+      "close": "Close",
+      "alt": "QR code holding this phone's one-time enrolment code",
+      "step_recovery": "Write down the recovery code the app shows and type it back. Keep it in the password manager and on paper: it frees the phone if OptiGate is ever gone. Stay on that screen until you scan, or the app makes a new code. Day to day, the parent code on this page opens Parent options instead.",
+      "step_scan": "In the app, tap Scan the code on the dashboard and scan the code below.",
+      "step_account_back": "Add the child's account back, then remove Bark the same day.",
+      "expires": "The code works once and stops working at",
+      "enrolled": "{{name}} is set up: the OptiGate app manages it and protection is on. Next, add the child's account back on the phone (guide part 6)."
+    },
+    "protection_lost": "This phone's protection is off: the VPN's always-on or lockdown was turned off. Check the phone."
+  },
+  "parent_code": {
+    "title": "Parent code",
+    "hint": "A 6-digit code that opens Parent options in the OptiGate app on the phone, even with no internet. It changes every 30 seconds. Showing it needs the admin password, at home only, and goes into Events.",
+    "none": "This phone has no parent code: it was set up before parent codes, or OptiGate was restored from a configuration-only backup. Use its recovery code, or set the phone up again.",
+    "show": "Show parent code",
+    "dialog_title": "Parent code for {{name}}",
+    "dialog_body": "Type the admin password again. The code opens Parent options on the phone, where its restrictions can be lifted.",
+    "password": "Admin password",
+    "password_required": "Type the admin password.",
+    "confirm": "Show code",
+    "busy": "Checking…",
+    "code_aria": "Parent code",
+    "expires": "It changes in {{seconds}} seconds. A code that has opened Parent options once doesn't work again.",
+    "add_authenticator": "Add to an authenticator app",
+    "qr_alt": "QR code for an authenticator app holding this phone's parent code secret",
+    "qr_warning": "Scan this in your authenticator app, then close this window. Anyone who scans it can make this phone's parent codes for good, until the phone is set up again."
+  },
+  "hold": {
+    "title": "Pause or lock",
+    "hint": "Pause: only calls, texts, the clock and bedtime apps work. Lock: only calls. Either lasts until you end it, and the phone applies it at its next check-in, within a few minutes while it is on.",
+    "pause": "Pause phone",
+    "lock": "Lock phone (calls only)",
+    "pause_instead": "Pause instead",
+    "lock_instead": "Lock instead (calls only)",
+    "end_pause": "End pause",
+    "end_lock": "Unlock",
+    "pause_on": "{{name}} is paused: only calls, texts, the clock and bedtime apps work. Since",
+    "lock_on": "{{name}} is locked: only calls work. Since",
+    "pause_confirm": {
+      "title": "Pause {{name}}?",
+      "body": "Every app pauses except calls, texts, the clock and the bedtime apps, until you end it. Emergency calls always work."
+    },
+    "lock_confirm": {
+      "title": "Lock {{name}} to calls only?",
+      "body": "Every app pauses except the phone app, texts and the clock included, until you unlock it. Emergency calls always work."
+    },
+    "pause_chip": "Paused",
+    "lock_chip": "Locked"
+  },
+  "location": {
+    "title": "Location",
+    "off": "Off. When on, the phone sends where it is with each check-in, about every 5 minutes, through its own tunnel to this box. Positions stay on the box for 14 days and never go to anyone else. Only admins can see them, and Events records every look. The phone always shows the child that its location is shared.",
+    "on_locked": "On. Location is locked on: the child can't turn it off. Positions stay on the box for 14 days, and Events records every look.",
+    "on_unlocked": "On. The child can turn Location off; the phone then says so here. Positions stay on the box for 14 days, and Events records every look.",
+    "turn_on": "Turn on location sharing",
+    "turn_off": "Turn off location sharing",
+    "unlock": "Let the child turn Location off",
+    "lock": "Lock Location on",
+    "locate": "Locate now",
+    "locating": "Waiting for the phone to answer with where it is now. This usually takes under a minute.",
+    "locate_late": "The phone didn't answer in time, so this is the last position it sent. It may be out of signal or switched off.",
+    "show": "Show last position",
+    "refresh": "Check again",
+    "hide": "Hide",
+    "none_yet": "No position yet. The phone sends one at its next check-in, within a few minutes while it is on.",
+    "fixed": "Position from",
+    "stale": "This position is old: the phone may have moved since. From",
+    "coordinates": "{{latitude}}, {{longitude}}, within about {{accuracy}} m",
+    "open_maps": "Open in Google Maps",
+    "state": {
+      "waiting": "Sharing has started. The phone is finding its first position.",
+      "location_off": "Location is turned off on the phone, so it can't say where it is.",
+      "no_permission": "The phone couldn't give OptiGate the location permission. Check in the app on the phone, then try again."
+    },
+    "on_confirm": {
+      "title": "Share where {{name}} is?",
+      "body": "The phone starts sending its position at its next check-in, and Location is locked on. The phone shows the child that location is shared. Positions stay on this box for 14 days."
+    },
+    "off_confirm": {
+      "title": "Stop sharing where {{name}} is?",
+      "body": "The phone stops at its next check-in, and every saved position is deleted now."
+    }
+  },
+  "messages": {
+    "title": "Messages",
+    "device_hint": "Send {{name}} a message. It shows as a notification on the phone within seconds while the phone is on, at home or away, and stays in the OptiGate app's Messages.",
+    "person_title": "Message {{name}}",
+    "person_hint_one": "Goes to {{name}}'s phone as a notification, within seconds while it is on.",
+    "person_hint_other": "Goes to all {{count}} of {{name}}'s phones as a notification, within seconds while they are on.",
+    "everyone_title": "Message every phone",
+    "everyone_hint_one": "One message to the phone with the OptiGate app.",
+    "everyone_hint_other": "One message to all {{count}} phones with the OptiGate app, such as “Dinner is ready”.",
+    "text": "Message",
+    "sender": "From",
+    "sender_hint": "Shown on the phone, e.g. Mom",
+    "send": "Send",
+    "log": "Recent messages",
+    "none": "No messages in the last 30 days.",
+    "from": "From {{sender}}",
+    "show_all": "Show all",
+    "show_fewer": "Show fewer",
+    "state": {
+      "sent": "Waiting for the phone",
+      "delivered": "Delivered",
+      "opened": "Opened or dismissed",
+      "blocked": "Not shown: notifications are off on the phone"
+    },
+    "quick": {
+      "dinner": "Dinner is ready",
+      "come_home": "Time to come home",
+      "call_me": "Call me when you can",
+      "bedtime": "Time to get ready for bed"
+    }
+  },
+  "bypass": {
+    "title": "Emergency bypass",
+    "off": "Off. When OptiGate is down and the phone has no internet, a parent can turn OptiGate's filtering off on the phone itself: Parent options, then Emergency: OptiGate is down, with the parent code or the recovery code. A backup filter (Cloudflare for Families) still blocks adult and malware sites. It ends when OptiGate is back, or after 1, 4 or 12 hours, and every start and end is in Events and sent as an alert.",
+    "on_since": "OptiGate's filtering is off on the phone since",
+    "until": "until",
+    "until_back": "until OptiGate is back",
+    "code": {
+      "parent_code": "Turned off with the parent code.",
+      "recovery_code": "Turned off with the recovery code."
+    },
+    "restore": "Restore filtering now",
+    "restore_waiting": "The phone turns OptiGate's filtering back on at its next check-in, within seconds while it is on.",
+    "recent": "Past emergencies",
+    "to": "to",
+    "ending": {
+      "box_back": "ended when OptiGate was back",
+      "time_up": "ended when the time ran out",
+      "phone": "ended on the phone",
+      "dashboard": "ended from this dashboard",
+      "removed": "ended when management was removed",
+      "superseded": "ended when a newer one started"
+    }
+  },
+  "single_app": {
+    "on_since": "Single-app mode is on since",
+    "only": "Only {{app}} and calls work on the phone. Its owner turned it on to hand the phone to someone younger, and ends it with their PIN or fingerprint.",
+    "end": "End single-app mode",
+    "end_waiting": "The phone ends it at its next check-in, within seconds while it is on, and locks its screen."
+  },
+  "debugging": {
+    "title": "USB debugging",
+    "off": "Locked. Turn it on for an hour when someone needs to look at the phone with a computer. The phone locks it again on its own when the hour is up, even without a connection to this box.",
+    "on_until": "On until",
+    "phone_open": "The phone says USB debugging is open.",
+    "phone_locked": "The phone hasn't opened it yet. It does at its next check-in, within a few minutes.",
+    "still_open": "The phone says USB debugging is still open, but no window is. Check the phone.",
+    "turn_on": "Turn on for 1 hour",
+    "turn_off": "Turn off now",
+    "on_confirm": {
+      "title": "Turn on USB debugging on {{name}}?",
+      "body": "For the next hour, anyone with a computer and this phone could change it, including removing its protection. Turn it off as soon as you're done."
+    },
+    "on_chip": "On"
+  },
+  "safety": {
+    "title": "Safety scanning",
+    "off": "Off. Safety scanning checks new photos on the phone itself and sends you a text alert about what it finds. A picture comes with the alert only when the phone flagged it as possible weapons or drugs, or for the words in it, and not as possibly sexual; for its words, only after a stricter check. Every other picture stays on the phone.",
+    "on": "On. The phone checks new photos as they arrive; videos wait for a later version. It sends the counts below and a text alert about what it finds. A picture comes with the alert only when the phone flagged it as possible weapons or drugs, or for the words in it, and not as possibly sexual; for its words, only after a stricter check. Every other picture stays on the phone.",
+    "found": {
+      "none": "No new photos or videos since it was turned on.",
+      "checked_one": "{{count}} photo checked since it was turned on.",
+      "checked_other": "{{count}} photos checked since it was turned on.",
+      "none_waiting": "None waits to be checked.",
+      "waiting_one": "{{count}} new photo or video waits to be checked, found {{since}}.",
+      "waiting_other": "{{count}} new photos and videos wait to be checked, the oldest found {{since}}.",
+      "vanished_one": "{{count}} was deleted before it could be checked.",
+      "vanished_other": "{{count}} were deleted before they could be checked."
+    },
+    "setup": {
+      "none": "The last 60 days: there were no photos on the phone from then to check.",
+      "done_one": "The last 60 days: {{count}} photo that was already on the phone is checked.",
+      "done_other": "The last 60 days: all {{count}} photos that were already on the phone are checked.",
+      "left_one": "The last 60 days: {{left}} of {{count}} photo already on the phone is left to check.",
+      "left_other": "The last 60 days: {{left}} of {{count}} photos already on the phone are left to check.",
+      "running": "It's being checked now, while the phone charges.",
+      "charging": "It goes on the next time the phone charges.",
+      "room": "It goes on once the flagged photos waiting on the phone have reached this box."
+    },
+    "unsent_one": "{{count}} safety alert on the phone hasn't reached OptiGate since {{since}}. The phone keeps trying; until then it isn't in the list here, and nobody was told of it.",
+    "unsent_other": "{{count}} safety alerts on the phone haven't reached OptiGate, the oldest since {{since}}. The phone keeps trying; until then they aren't in the list here, and nobody was told of them.",
+    "reads": {
+      "intro": "Texts and searches read since it was turned on (counts only, never the words). One that stays at none for days while the others count may not be able to read on this phone.",
+      "name": {
+        "sms": "Texts (SMS)",
+        "mms": "Picture texts (MMS)",
+        "screen": "Texts on Google Messages' screen (RCS, and what the child sends)",
+        "notification": "Texts in Google Messages' notifications",
+        "chrome": "Searches in Chrome",
+        "google_app": "Searches in the Google app",
+        "conversation": "Conversations sent to this box to be checked for grooming or bullying (none is usual)"
+      },
+      "count_one": "{{name}}: {{count}}, the last {{last}}.",
+      "count_other": "{{name}}: {{count}}, the last {{last}}.",
+      "none": "{{name}}: none yet."
+    },
+    "turn_on": "Turn on",
+    "turn_off": "Turn off",
+    "old_app": "The phone didn't say how safety scanning stands. It restarted and hasn't been unlocked since, or its OptiGate app doesn't know safety scanning yet (it updates on its own from this box).",
+    "not_yet_on": "The phone hasn't turned it on yet. It does within seconds while it is on.",
+    "not_yet_off": "The phone hasn't turned it off yet. It does within seconds while it is on.",
+    "state": {
+      "scanning": "The phone is checking new photos and videos.",
+      "waiting": "The phone has access to its photos and videos, locked so the child can't take it away.",
+      "no_permission": "The phone couldn't give OptiGate access to its photos and videos. Check in the app on the phone, then try again.",
+      "degraded": "Scanning on the phone is limited:"
+    },
+    "reason": {
+      "no_all_files": "All-files access is off, so photos in hidden folders, where chat apps keep theirs, can't be checked. Open USB debugging for an hour on this page, then run the setup kit again on a computer.",
+      "model_failed": "A model failed its check on the phone, so what it checks waits for it (below). A model from this box is downloaded again on its own; one inside the app is repaired by the next app update.",
+      "no_texts": "OptiGate can't read the phone's text messages, so texts aren't checked. Tap Check in now in the app on the phone.",
+      "no_screen": "OptiGate's screen reader for Google Messages is off, so texts sent over RCS and what the child sends there aren't checked. Open USB debugging for an hour on this page, then run the setup kit again on a computer.",
+      "no_notifications": "OptiGate's notification reader for Google Messages is off, so RCS texts that arrive while the screen is off aren't checked. Open USB debugging for an hour on this page, then run the setup kit again on a computer."
+    },
+    "models": {
+      "name": {
+        "marqo": "Nudity check (Marqo)",
+        "nudenet": "Body check (NudeNet)",
+        "siglip": "Scene check (SigLIP)",
+        "ocr": "Checking words in pictures",
+        "ocr-tiny-det": "Finding words (PP-OCR)",
+        "ocr-tiny-rec": "Reading words (PP-OCR)",
+        "hap": "Word check (Granite Guardian)",
+        "signs": "Conversation filter (Granite Embedding)"
+      },
+      "checking": "{{name}}: being checked",
+      "ready": "{{name}}: ready",
+      "downloading": "{{name}}: downloading from this box, {{received}} of {{size}} MB",
+      "failed": "{{name}}: failed, {{reason}}",
+      "reason": {
+        "mismatch": "its file isn't the one the app expects",
+        "self_check": "it gave the wrong answers on its test picture",
+        "unloadable": "it couldn't be loaded"
+      }
+    },
+    "alerts": {
+      "title": "Safety alerts",
+      "none": "No safety alerts in the last 14 days.",
+      "none_waiting": "No alerts are waiting for you.",
+      "message_source": {
+        "sms": "Text message (SMS)",
+        "mms": "Picture message (MMS)",
+        "screen": "Read on screen in Google Messages",
+        "notification": "Google Messages notification"
+      },
+      "browser": {
+        "chrome": "Chrome",
+        "google_app": "Google app"
+      },
+      "engine": {
+        "google": "Google",
+        "bing": "Bing",
+        "duckduckgo": "DuckDuckGo",
+        "yahoo": "Yahoo",
+        "ecosia": "Ecosia",
+        "brave": "Brave Search"
+      },
+      "conversation": {
+        "intro": "A text in {{name}}'s conversation with {{party}}, with the texts around it. Only these few texts were kept, for 14 days.",
+        "intro_judged": "The last texts of {{name}}'s conversation with {{party}}, which the box judged together. The marked text is the one that sent it to the box. Only these texts were kept, for 14 days.",
+        "someone": "someone",
+        "who": "{{who}}, {{when}}",
+        "flagged": "flagged",
+        "waiting_after": "The next texts in this conversation are added when they arrive, for up to an hour."
+      },
+      "searches": {
+        "intro": "A search made on {{name}}, with the searches made around it. Only these few searches were kept, for 14 days.",
+        "who": "{{browser}}, {{when}}",
+        "flagged": "flagged",
+        "waiting_after": "The next searches are added when they are made, for up to an hour."
+      },
+      "show_handled_one": "Show {{count}} handled alert",
+      "show_handled_other": "Show {{count}} handled alerts",
+      "hide_handled": "Hide handled alerts",
+      "clear": "Clear handled alerts",
+      "clear_title_one": "Delete {{count}} handled alert?",
+      "clear_title_other": "Delete {{count}} handled alerts?",
+      "clear_body": "Their text is deleted from this box and can't be brought back. New alerts stay, and so does any whose picture is still on this box.",
+      "clear_confirm": "Delete them",
+      "delete_alert": {
+        "button_one": "Delete this alert",
+        "button_other": "Delete all {{count}}",
+        "title_one": "Delete this alert?",
+        "title_other": "Delete these {{count}} alerts?",
+        "text_one": "Its text is deleted from this box and can't be brought back. Nothing on the phone is touched.",
+        "text_other": "Their text is deleted from this box and can't be brought back. Nothing on the phone is touched.",
+        "with_picture_one": "Its text and its picture are deleted from this box and can't be brought back. Nothing on the phone is touched.",
+        "with_picture_other": "Their text and their pictures are deleted from this box and can't be brought back. Nothing on the phone is touched.",
+        "unopened_one": "{{count}} of them was never opened.",
+        "unopened_other": "{{count}} of them were never opened.",
+        "keep_for_report_one": "{{count}} alert of possible sexual content would go. If you may report it to the police or NCMEC, keep it: its text is the only record here of which file it is.",
+        "keep_for_report_other": "{{count}} alerts of possible sexual content would go. If you may report them to the police or NCMEC, keep them: their text is the only record here of which files they are.",
+        "confirm_one": "Delete it",
+        "confirm_other": "Delete them",
+        "failed": "Not everything could be deleted. What is left is still listed. Try again."
+      },
+      "open": "Open",
+      "close": "Close",
+      "kind": {
+        "sexual_path": "Possible sexual content",
+        "other_flag": "Possible {{category}}",
+        "deleted_unscanned_one": "An item was deleted before it could be checked",
+        "deleted_unscanned_other": "{{count}} items deleted before they could be checked",
+        "queue_expired_one": "A flagged item never reached the box",
+        "queue_expired_other": "{{count}} flagged items never reached the box",
+        "degraded": "Safety scanning wasn't fully working"
+      },
+      "category": {
+        "nudity": "nudity",
+        "weapons": "weapons",
+        "violence": "violence or threats",
+        "drugs": "drugs",
+        "self_harm": "self-harm",
+        "sexual_talk": "sexual talk",
+        "grooming": "grooming",
+        "bullying": "bullying",
+        "profanity": "swearing"
+      },
+      "state": {
+        "reviewed": "Reviewed",
+        "talked": "Talked about it",
+        "dismissed": "Dismissed",
+        "false_alarm": "False alarm"
+      },
+      "mark": {
+        "talked": "We talked about it",
+        "reviewed": "Reviewed",
+        "false_alarm": "False alarm"
+      },
+      "words": {
+        "title": "Words the phone read in the picture",
+        "hint": "Read by the phone, so some may be wrong. Deleted with this alert after 14 days."
+      },
+      "self_harm": {
+        "title": "Possible self-harm: next steps",
+        "text": "The detector often misreads jokes and slang, or song lyrics. Treat this as a reason to check in, not proof.",
+        "step": {
+          "ask": "Ask {{name}} directly and calmly whether they are thinking about hurting themselves. Asking doesn't put the idea in their head; it opens the door.",
+          "now": "If someone is in immediate danger, call 911.",
+          "lifeline": "988 Suicide & Crisis Lifeline: call or text 988, or chat at 988lifeline.org. Free, confidential, 24 hours, and also for worried family members.",
+          "text_line": "Crisis Text Line: text HOME to 741741 (Spanish: HOLA).",
+          "safe": "Keep medicines, sharp objects and firearms locked away while you work it out.",
+          "calm": "Avoid punishment or arguments about the phone in the moment; the goal is that {{name}} keeps talking to you."
+        }
+      },
+      "fact": {
+        "categories": "Flagged for",
+        "found": "Found",
+        "name": "File name",
+        "folder": "Folder",
+        "type": "Type",
+        "size": "Size",
+        "dimensions": "Size in pixels",
+        "found_by": "Found by",
+        "dated": "Taken or added",
+        "length": "Length",
+        "frames": "Frames checked",
+        "flagged_at": "Flagged at",
+        "heard": "Heard in its sound",
+        "with": "With",
+        "message_source": "Found in",
+        "browser": "Searched in",
+        "engine": "Search engine"
+      },
+      "setup": "The check of the last 60 days' photos that were already on the phone",
+      "setup_messages": "The check of the last 60 days' texts that were already on the phone",
+      "find": "To find it on the phone: {{name}}, in {{folder}}.",
+      "find_sexual": "To find it on the phone: {{name}}, in {{folder}}. Open it there only to delete it or to show it to police; don't copy or send it.",
+      "sexual": {
+        "not_copied": "OptiGate did not copy this image or video. It is only on {{name}}'s phone. The detector can be wrong: swimwear, medical photos and art sometimes trigger it.",
+        "one_model": "Only one of the two nudity detectors flagged this video, and the other found nothing, so it was listed without a push. It may well be a false alarm. The video was not sent: it is only on {{name}}'s phone.",
+        "placeholder": "No picture: it never leaves the phone",
+        "next_steps": "Next steps",
+        "step": {
+          "copy": "Don't screenshot, forward, save, upload or AirDrop it, not even to your own phone or to another parent. In the US, copying or sending a sexual image of anyone under 18 is illegal, even to help.",
+          "talk": "Talk calmly with {{name}}. Ask whether someone sent it, asked for it or is pressuring them, or whether it was shared between friends. They are not in trouble for telling you, and if someone is threatening them, it is not their fault.",
+          "adult": "If an adult, a stranger, or anyone demanding money or more pictures is involved: don't pay and don't send anything; don't delete the messages or the account (block the person if you need to, but keep everything, it is evidence); report the account with the app's own report button.",
+          "report": "Report and get help: a child in immediate danger, call 911. Report to NCMEC's CyberTipline at report.cybertip.org or 1-800-843-5678 (24 hours), or to the FBI at tips.fbi.gov or 1-800-CALL-FBI, or your local police. Take It Down (takeitdown.ncmec.org) helps remove images taken under 18: use it on {{name}}'s phone, without moving the image to another device first.",
+          "police": "If police are already involved, leave the phone as it is and follow their advice."
+        }
+      },
+      "expired": {
+        "text": "The phone tried for 3 days to send a flagged picture to this box and couldn't, so it deleted its copy. The picture's own alert, sent earlier, says which file it is."
+      },
+      "deleted": {
+        "text": "Nothing about its content is known."
+      },
+      "other": {
+        "text": "The detector can be wrong: look before you decide anything.",
+        "text_only": "This box has no picture for this alert. Only an ordinary photo flagged for possible weapons or drugs, or for its words when a stricter check finds nothing possibly sexual, is sent, within 3 days; for anything else, only this text record leaves the phone.",
+        "receiving": "The picture is still on its way from the phone.",
+        "deleted": "The picture was deleted from this box.",
+        "stored": "The picture is on this box, encrypted, until {{until}} at the latest. Marking the alert doesn't delete it. Each look at it is written to Events.",
+        "show": "Show the picture",
+        "loading": "Opening the picture",
+        "alt": "The picture from this alert",
+        "unreadable": "The picture couldn't be shown.",
+        "delete_failed": "The picture couldn't be deleted. Try again.",
+        "delete": "Reviewed, delete now",
+        "still_here_title": "The picture is still on this box",
+        "still_here_body": "Marking the alert didn't delete it: it stays until {{until}} at the latest. Deleting it now can't be undone. The alert's text stays, and the photo on {{name}}'s phone isn't touched.",
+        "still_here_delete": "Delete it now",
+        "still_here_keep": "Keep it",
+        "delete_title": "Delete this picture?",
+        "delete_body": "It's deleted from this box now and can't be brought back. The alert's text stays. The photo on {{name}}'s phone isn't touched."
+      },
+      "video": {
+        "text_only": "This box has no video for this alert. Only an ordinary video flagged for possible weapons or drugs, or for its words when a stricter check finds nothing possibly sexual, is sent, over Wi-Fi, within 3 days; for anything else, only this text record leaves the phone.",
+        "receiving": "The video is still on its way from the phone.",
+        "deleted": "The video was deleted from this box.",
+        "stored": "The video is on this box, encrypted, until {{until}} at the latest. Marking the alert doesn't delete it. Watching it is written to Events.",
+        "show": "Watch the video",
+        "alt": "The video from this alert",
+        "flagged_at": "Flagged at",
+        "unplayable": "The video couldn't be played here. This browser may not play its format.",
+        "delete_failed": "The video couldn't be deleted. Try again.",
+        "still_here_title": "The video is still on this box",
+        "still_here_body": "Marking the alert didn't delete it: it stays until {{until}} at the latest. Deleting it now can't be undone. The alert's text stays, and the video on {{name}}'s phone isn't touched.",
+        "delete_title": "Delete this video?",
+        "delete_body": "It and its transcript are deleted from this box now and can't be brought back. The alert's text stays. The video on {{name}}'s phone isn't touched.",
+        "frame_only": "The video is larger than this box takes (500 MB), so the phone sent only the frame that flagged it, as a photo. The whole video is still on the phone.",
+        "file_changed": "The video changed on the phone after it was checked, so nothing was sent. If it's flagged again, a new alert comes."
+      },
+      "transcript": {
+        "title": "Transcript",
+        "waiting": "Its transcript will be made when the box is quiet. Only this box makes it; nothing leaves the house.",
+        "working": "Its transcript is being made on this box.",
+        "none": "The video has no sound, so it has no transcript.",
+        "failed": "Its transcript couldn't be made.",
+        "show": "Read the transcript",
+        "loading": "Opening the transcript",
+        "unreadable": "The transcript couldn't be shown.",
+        "search": "Search the transcript",
+        "empty": "No words were heard in it.",
+        "jump": "Play from {{at}}",
+        "no_checker": "This box doesn't have safety scanning's checker, so there's no transcript."
+      },
+      "to_review_one": "{{count}} to review",
+      "to_review_other": "{{count}} to review",
+      "show_all": "Show all {{count}}",
+      "show_fewer": "Show fewer",
+      "none_handled": "No handled alerts in the last 14 days.",
+      "waiting_aria": "Alerts waiting for you",
+      "handled_aria": "Handled alerts",
+      "filter": {
+        "child": "Child",
+        "everyone": "All children",
+        "which": "Alerts",
+        "waiting": "Waiting for you ({{number}})",
+        "handled": "Handled"
+      },
+      "look_first": "Look at this first",
+      "picture_here": "Picture or video still on this box",
+      "span": "{{from}} to {{to}}",
+      "usually_nothing": "Usually nothing.",
+      "times": "The alerts in this group",
+      "title_text_with": "{{what}}, in a text with {{party}}",
+      "title_in": {
+        "text": "{{what}}, in a text",
+        "search": "{{what}}, in a search",
+        "picture": "{{what}}, in a picture",
+        "video": "{{what}}, in a video"
+      },
+      "title_several": "{{what}}, {{count}} alerts",
+      "title_several_with": "{{what}}, {{count}} alerts with {{party}}",
+      "media": {
+        "text": "texts",
+        "search": "searches",
+        "picture": "pictures",
+        "video": "videos"
+      },
+      "unopened": {
+        "question_one": "{{count}} of these {{all}} alerts hasn't been opened. Mark all {{all}}?",
+        "question_other": "{{count}} of these {{all}} alerts haven't been opened. Mark all {{all}}?",
+        "open_first_one": "Open it first",
+        "open_first_other": "Open them first",
+        "mark_all": "Mark all {{count}}"
+      },
+      "still_here_several": {
+        "title_one": "{{count}} picture is still on this box",
+        "title_other": "{{count}} pictures are still on this box",
+        "delete_one": "Delete it now",
+        "delete_other": "Delete them now",
+        "keep_one": "Keep it",
+        "keep_other": "Keep them",
+        "body_one": "Marking the alerts didn't delete it: it stays until its alert goes, 14 days after it came. Deleting it now can't be undone. The alert's text stays, and nothing on {{name}}'s phone is touched.",
+        "body_other": "Marking the alerts didn't delete them: each stays until its alert goes, 14 days after it came. Deleting them now can't be undone. The alerts' text stays, and nothing on {{name}}'s phone is touched."
+      },
+      "steps": {
+        "title": "What you could do",
+        "grooming_title": "The grooming steps",
+        "grooming": [
+          "Stay calm and tell {{name}} they're not in trouble.",
+          "Ask who this person is and how they met.",
+          "Don't reply to the person or delete the texts.",
+          "If it's an adult or a stranger, report it at report.cybertip.org or call 1-800-843-5678."
+        ],
+        "sexual_talk": [
+          "Ask {{name}} who this is and whether they feel pressured.",
+          "If the other person is an adult, follow the grooming steps."
+        ],
+        "bullying": [
+          "Ask {{name}} how things are going with this person before you mention the texts.",
+          "Let {{name}} help decide what happens next, and don't take the phone away for being the target.",
+          "If it carries on, keep the texts and talk to the school.",
+          "If {{name}} is the one sending them: Ask what happened before you decide on a consequence."
+        ],
+        "violence": [
+          "Read the texts around it first; jokes and games often set this off.",
+          "If someone could be in danger now, call 911.",
+          "If it's about school, tell the school today."
+        ],
+        "weapons": [
+          "Check whether it's a game, a toy or a film.",
+          "If it's real, ask whose it is and where it is now."
+        ],
+        "drugs": [
+          "Ask what it is and where it came from, without accusing.",
+          "If {{name}} may have taken something and seems unwell, call 911."
+        ],
+        "profanity": ["Usually nothing to act on. Look for a pattern, not one word."],
+        "deleted": ["One is usually nothing. Several in a row may be worth a calm talk."]
+      }
+    },
+    "categories": {
+      "title": "Which alerts reach you",
+      "hint": "Push: sent to your phone at once, and a banner here. List only: here, with neither. Off: none is kept, and no picture is sent for it. Alerts about deleted or unsent items always reach you. No choice here sends a picture that wouldn't be sent anyway.",
+      "handling": {
+        "push": "Push",
+        "list": "List only",
+        "off": "Off"
+      },
+      "name": {
+        "nudity": "Sexual pictures",
+        "weapons": "Weapons",
+        "violence": "Violence and threats",
+        "drugs": "Drugs",
+        "self_harm": "Self-harm",
+        "sexual_talk": "Sexual talk",
+        "grooming": "Grooming",
+        "bullying": "Bullying",
+        "profanity": "Swearing"
+      },
+      "search_push": {
+        "label": "Push search alerts",
+        "hint": "Off: alerts about searches are listed here only, with no push and no banner. On: they reach you as chosen above."
+      }
+    },
+    "on_confirm": {
+      "title": "Turn on safety scanning for {{name}}?",
+      "body": "OptiGate on the phone gets access to its photos and videos, locked so the child can't take it away, and checks the new photos on the phone itself. The child isn't told. It sends counts, and a text alert about what it finds. A picture comes with the alert only when the phone flagged it as possible weapons or drugs, or for the words in it, and not as possibly sexual; for its words, only after a stricter check. Every other picture stays on the phone."
+    },
+    "checker": {
+      "stopped": "The box's own checker isn't running, so conversations aren't checked for bullying and grooming. <health>See Health</health>.",
+      "left_out": "This box doesn't have the checker, so conversations aren't checked for bullying and grooming. <health>See Health</health>."
+    }
+  },
+  "screen_time_off": {
+    "on": "Bedtime and downtime are off until {{at}}, turned off on the phone with the parent code.",
+    "end": "Turn back on"
+  },
+  "qr": {
+    "title": "Scan this on {{name}}",
+    "alt": "QR code holding this device's VPN setup",
+    "warning": "This code works like a password. It won't be shown again: closing this window discards it.",
+    "show_text": "Show as text",
+    "text_label": "VPN setup",
+    "done": "Done",
+    "step_import": "In the VPN app on the device, add a tunnel and choose Scan from QR code.",
+    "step_always_on": "In Android settings, open Network & internet > VPN, tap the gear next to the VPN app and turn on Always-on VPN.",
+    "step_lockdown": "On the same screen, turn on Block connections without VPN.",
+    "step_battery": "In Android settings, open Apps > the VPN app > Battery and choose Unrestricted, so power saving never stops it.",
+    "step_data": "On the same app page, open Mobile data and turn on Allow background data usage and Allow data usage while Data saver is on.",
+    "step_mac": "In Wi-Fi settings, tap the gear next to the home network and set MAC address type to Phone MAC, so the box keeps knowing the device at home.",
+    "one_vpn": "Android runs one VPN at a time: another app's VPN, such as a parental-control app, replaces this one."
+  },
+  "admin": {
+    "title": "Your own phones",
+    "on": "On",
+    "off": "Off",
+    "what": "Manage OptiGate from your phone at home and away, through the same tunnel the children's devices use. On the home network it has full access; away, a few settings stay home-only.",
+    "switch": "Open this dashboard from your phones",
+    "warning": "Anyone with one of these phones and the admin password can change OptiGate from anywhere. You get an alert the first time each sign-in on a phone is used away from home.",
+    "bookmark": "The dashboard is at {{address}} on every device. On your own phone with its tunnel on, the same address works away from home too.",
+    "remove_all": "Remove all of your phones",
+    "ready": {
+      "aria": "What your own phones need",
+      "ok": "Done:",
+      "missing": "Still needed:",
+      "away_on": "Away from home is on",
+      "endpoint_set": "The public address phones use is set",
+      "alerts_set": "Alerts are set up",
+      "dashboard_reachable": "The dashboard can be reached on the tunnel (DASHBOARD_BIND isn't this box only)"
+    },
+    "phones": {
+      "last_sign_in": "Last sign-in:",
+      "at_home": "At home",
+      "away": "Away",
+      "never": "Not connected yet",
+      "never_signed_in": "never",
+      "new_qr": "New QR code",
+      "new_qr_for": "New QR code for {{name}}",
+      "remove": "Remove",
+      "remove_for": "Remove {{name}}",
+      "empty": "None of your phones is set up yet.",
+      "connected": "Last connected:",
+      "never_connected": "never",
+      "address": "Tunnel address: {{address}}",
+      "opens": "Opens this dashboard from anywhere.",
+      "opens_not": "Can't open this dashboard while it is off.",
+      "opens_not_away": "Can't open this dashboard while Away from home is off."
+    },
+    "add": {
+      "button": "Add your phone",
+      "title": "Add your phone",
+      "name": "Name",
+      "placeholder": "Sam's phone",
+      "name_hint": "Shown in Events. Alerts never include it.",
+      "name_required": "Give the phone a name.",
+      "cancel": "Cancel",
+      "submit": "Add"
+    },
+    "qr": {
+      "title": "Scan this on {{name}}",
+      "alt": "QR code holding this phone's VPN setup",
+      "step_import": "Install the VPN app the children's devices use, add a tunnel and choose Scan from QR code.",
+      "step_no_lockdown": "Leave Always-on VPN and Block connections without VPN off: this tunnel carries only the dashboard, so the rest of the phone's traffic goes as usual.",
+      "step_ca": "Install the OptiGate certificate on this phone if it doesn't have it. Then a certificate warning on the dashboard's address means it isn't your OptiGate box: don't sign in.",
+      "step_bookmark": "Bookmark {{address}}, the same address as on the home network, and use it at home and away.",
+      "step_password": "Don't let the browser save the admin password, or make it ask for your fingerprint first: the password is what keeps a lost phone out.",
+      "warning": "This code works like a key to the dashboard. It won't be shown again: closing this window discards it."
+    },
+    "new_qr_confirm": {
+      "title": "Make a new QR code for {{name}}?",
+      "body": "The phone's current setup stops working at once and it is signed out. Scan the new code on the phone.",
+      "confirm": "Make a new code"
+    },
+    "remove_confirm": {
+      "title": "Remove {{name}}?",
+      "body": "It can't reach OptiGate any more and is signed out at once. You can add it again at home.",
+      "confirm": "Remove"
+    },
+    "remove_all_confirm": {
+      "title": "Remove all of your phones?",
+      "body": "None of them can reach OptiGate any more, and each is signed out at once. You can add them again at home.",
+      "confirm": "Remove all"
+    }
+  },
+  "screen_time": {
+    "no_apps": "No managed phone has reported its apps yet.",
+    "save": "Save apps",
+    "bedtime_title": "Bedtime apps for {{name}}",
+    "bedtime_hint": "During a full-lockout schedule every app on {{name}}'s managed phones is paused except calls, texts and the clock. Tick apps that should keep working too."
+  },
+  "limits": {
+    "title": "Limits for {{name}}",
+    "hint": "Minutes a day on all of {{name}}'s managed phones. When they run out, apps pause like at bedtime until midnight. Bedtime apps count too, though they still open once the time is used up. Calls, texts and the clock never count, nor do apps Android won't let OptiGate pause, such as Settings and the Play Store.",
+    "usage_off": "Usage access is off on this phone, so it acts as if the limit is reached. Open USB debugging for an hour on this page, then run the setup kit again on a computer.",
+    "today_limit": "Today: {{used}} of {{minutes}} minutes used",
+    "today_none": "Today: {{used}} minutes used, no limit",
+    "today_extra": "{{extra}} extra minutes added today",
+    "today_unlimited": "No limit for the rest of today",
+    "asks": "{{name}} asks for more time on {{what}}",
+    "whole_phone": "the whole phone",
+    "whole_phone_name": "Whole phone",
+    "grant": "{{minutes}} min",
+    "unlimited": "No limit today",
+    "custom": "Other amount…",
+    "custom_aria": "Minutes to give: {{what}}",
+    "custom_give": "Give",
+    "answers_title": "Today's answers",
+    "answer_asked": "{{what}}: {{result}} at {{at}}",
+    "answer_unasked": "{{what}}: {{result}} at {{at}}, added without asking",
+    "answer_on_phone": "{{what}}: {{result}} at {{at}}, added on the phone with the parent code",
+    "answer_no": "No",
+    "answer_minutes": "+{{minutes}} min",
+    "answer_unlimited": "no limit for the rest of today",
+    "answer_taken_back": "{{answer}} (taken back)",
+    "take_back": "Take back",
+    "end_unlimited": "End no limit",
+    "take_back_aria": "{{action}}: {{answer}}",
+    "take_back_confirm": {
+      "title": "Take back {{minutes}} minutes?",
+      "title_unlimited": "End no limit today?",
+      "body": "The phone counts today's usual limit again from its next check-in, within a few minutes while it is on. If today's time is already used up, its apps pause."
+    },
+    "decline": "No",
+    "add_title": "Add time for today",
+    "add_for": "For",
+    "add": "Add {{minutes}} min",
+    "days_title": "Minutes a day",
+    "days_hint": "Leave a day empty for no limit. A holiday counts as the day it is set to.",
+    "apps_title": "Minutes a day in one app",
+    "app_used": "{{used}} used today",
+    "app_extra": "+{{extra}} extra",
+    "app_unlimited": "no limit for the rest of today",
+    "add_app": "Limit an app",
+    "remove_app": "Remove {{app}}",
+    "remove": "Remove",
+    "minutes": "Minutes",
+    "save": "Save limits"
+  },
+  "apps": {
+    "title": "Install approvals for {{name}}",
+    "on": "New apps on {{name}}'s managed phones are paused until a parent approves them. An app you turn down is removed and can't come back.",
+    "off": "Off: {{name}} can install and use any app on their managed phones.",
+    "turn_on": "Turn on install approvals",
+    "turn_off": "Turn off install approvals",
+    "off_confirm": {
+      "title": "Turn off install approvals for {{name}}?",
+      "body": "Every paused or hidden app on their managed phones comes back, and new apps no longer wait for a parent. Apps already uninstalled stay uninstalled."
+    },
+    "no_person": "Assign this phone to a person to use install approvals: approvals belong to a person and cover all their managed phones.",
+    "no_report": "The phone hasn't reported its apps yet.",
+    "waiting_one": "Waiting for a parent ({{count}} app)",
+    "waiting_other": "Waiting for a parent ({{count}} apps)",
+    "waiting_aria_installed": "Apps installed later, waiting for a parent",
+    "waiting_aria_preloaded": "Apps that came with the phone, waiting for a parent",
+    "group_installed_one": "Installed later ({{count}} app)",
+    "group_installed_other": "Installed later ({{count}} apps)",
+    "group_preloaded_one": "Came with the phone ({{count}} app)",
+    "group_preloaded_other": "Came with the phone ({{count}} apps)",
+    "tick_all": "Tick all: {{group}}",
+    "none_ticked": "Tick the apps to decide on, then choose Approve or Not approved below.",
+    "ticked": "Ticked: {{apps}}",
+    "review": "Apps from setting up this phone are listed here to review once: they stay paused until you decide.",
+    "approve": "Approve",
+    "not_approve": "Not approved",
+    "approve_ticked_one": "Approve {{count}} app",
+    "approve_ticked_other": "Approve {{count}} apps",
+    "down_ticked_one": "Not approved: {{count}} app",
+    "down_ticked_other": "Not approved: {{count}} apps",
+    "down_many": {
+      "title_one": "Turn down {{count}} app?",
+      "title_other": "Turn down {{count}} apps?",
+      "body": "{{name}} is told a parent didn't approve them. Apps installed later are uninstalled from every one of {{name}}'s managed phones and removed again if installed again; apps that came with the phone are hidden instead."
+    },
+    "down_confirm": {
+      "title": "Turn down {{app}}?",
+      "body_removed": "It is uninstalled from every one of {{name}}'s managed phones and removed again if it is installed again. {{name}} is told a parent didn't approve it.",
+      "body_hidden": "It came with the phone, so it is hidden on every one of {{name}}'s managed phones instead of uninstalled. {{name}} is told a parent didn't approve it."
+    },
+    "decided_aria": "{{name}}'s decided apps",
+    "app": "App",
+    "decision": "Decision",
+    "approved": "Approved",
+    "not_approved": "Not approved",
+    "preloaded": "Came with the phone",
+    "play_store": "Open {{app}} on the Play Store (new tab)",
+    "not_on_phone": "Not on this phone",
+    "always": "Always allowed (part of Android): {{apps}}"
+  },
+  "kit": {
+    "download": "Download setup kit",
+    "no_app": "The setup kit holds the OptiGate app: upload it on Integrations > Away from home first.",
+    "guide": "Phone setup guide",
+    "how_to_fix": "How to fix it"
+  },
+  "guide": {
+    "back": "Back to Away from home",
+    "title": "Phone setup guide",
+    "intro": "This puts the OptiGate app on a child's Android phone. You do a few things on the phone, and a setup kit from this dashboard does the rest from a computer. You don't type any commands.",
+    "needs": {
+      "title": "You need",
+      "away": "Away from home turned on, with its public address and port set and that port forwarded by your router to the box (Integrations > Away from home).",
+      "app": "The OptiGate app uploaded on the Away from home page (OptiGate app), signed with your household's own key. The app signing guide (docs/features/app-signing.md in OptiGate's documentation) shows how; it is done once per release, not once per phone.",
+      "phone": "The child's Android phone (Android 11 or newer), charged to at least half.",
+      "computer": "A computer: Windows 10 or 11, a Mac, or Linux.",
+      "cable": "A USB cable that carries data. The cable that came with the phone does; some cheap charging cables don't.",
+      "passwords": "The passwords for the accounts on the phone (the child's Google account, and a Samsung account on a Samsung), to sign back in at the end.",
+      "time": "About 45 minutes, at home, on the home Wi-Fi."
+    },
+    "kept": "Nothing is deleted from the phone: apps, photos and files stay. Accounts are signed out and signed back in. If an app keeps something only on its own account, like chat history in some messaging apps, back it up in that app first.",
+    "supervision": {
+      "title": "1. Stop Family Link supervision (only if the child's account uses it)",
+      "text": "A phone has only one manager. Once OptiGate manages it, an account that Family Link supervises can't be added back: the phone keeps asking to allow supervision. So before you start, stop supervision in the Family Link app on your own phone: the child's profile, then Account info, then Stop supervision. Google allows that once the child is old enough (13 in the US). For a younger child, the supervised account can't go on the phone; in part 6, add a Google account that Family Link doesn't supervise instead, to get apps from the Play Store."
+    },
+    "accounts": {
+      "title": "2. Remove every account from the phone",
+      "why": "Android lets an app manage a phone only when no account is signed in.",
+      "open": "Open Settings > Accounts and backup > Manage accounts on a Samsung, or Settings > Passwords & accounts (on newer phones, Passwords, passkeys & accounts). If you can't find it, type accounts in the search box at the top of Settings.",
+      "remove": "Tap each account, then Remove account. Remove all of them: Google, Samsung, email and any others.",
+      "extra": "Also remove Secure Folder (Samsung), a private space, and any other user on the phone, if there are any. Search Settings for Secure Folder, private space or users."
+    },
+    "debugging": {
+      "title": "3. Turn on USB debugging",
+      "about": "Open Settings > About phone. On a Samsung, tap Software information too.",
+      "build": "Tap Build number seven times. Enter the phone's PIN if it asks. The phone says developer mode is on.",
+      "developer": "Go back to Settings. Developer options is now at the bottom (on a Pixel, in Settings > System).",
+      "usb": "Open it, turn on USB debugging, and tap OK.",
+      "plug": "Plug the phone into the computer with the USB cable."
+    },
+    "kit": {
+      "title": "4. Run the setup kit on the computer",
+      "download": "On the computer, download the setup kit. It is also on Integrations > Away from home, in OptiGate app.",
+      "unpack": "Unpack it. Windows: right-click the downloaded zip file, choose Extract All, then Extract. Mac: double-click the zip file.",
+      "start_windows": "Windows: double-click Set up the phone (Windows). If Windows asks whether to run the file, click Run. If a blue box says Windows protected your PC, click More info, then Run anyway.",
+      "start_mac": "Mac or Linux: open Terminal (on a Mac, press Command and Space, type Terminal, press Return). Type bash and a space, drag setup-phone.sh from the folder into the Terminal window, and press Return.",
+      "tools": "The first time, it asks to download Google's Android platform tools. Type Y and press Enter.",
+      "allow": "When the phone asks Allow USB debugging?, tick Always allow from this computer and tap Allow.",
+      "follow": "Follow the window. If it stops, it says what to change on the phone; do that and start it again. It is safe to run as many times as needed. When it says All done on the computer, the OptiGate app is open on the phone. Leave the cable in."
+    },
+    "connect": {
+      "title": "5. Connect the phone to OptiGate",
+      "wifi": "Make sure the phone is on the home Wi-Fi.",
+      "recovery": "The app shows a recovery code. Save it in your password manager and write it on paper: it frees the phone if OptiGate is ever gone. Type it back into the app from the saved copy. Stay on this screen in the app until you have scanned: leaving it makes a new code.",
+      "show_qr": "Then go to this dashboard on the computer: open Devices in the menu, then the phone. In its Protect away from home box click Turn on (or Manage this phone), then Show the QR code. The code works once, for 15 minutes; if it runs out, close the box and show a new one.",
+      "scan": "In the app, tap Scan the code on the dashboard and point the phone at the QR code. The app sets the phone up and turns USB debugging off by itself. Within a minute the phone's page says it is protected.",
+      "changed": "If the recovery code on the phone changes before you scan (the app restarted), save the new one: only the code shown when you scan works."
+    },
+    "account_back": {
+      "title": "6. Add the account back",
+      "add": "In the app, tap Add account and sign in with the child's Google account (and the Samsung account on a Samsung).",
+      "finish": "Tap Finish setup. Accounts are locked from now on.",
+      "background": "If the app shows Let OptiGate run in the background, tap it and choose Allow."
+    },
+    "finish": {
+      "title": "7. Finish",
+      "unplug": "Unplug the phone.",
+      "other_apps": "Remove any other parental-control app from the phone the same day.",
+      "check": "Check the phone's page in this dashboard: protected, a recent report, and the app version."
+    },
+    "fix": {
+      "title": "Fixing a phone that's already set up",
+      "when": "When the phone's page says something must be turned on again from a computer, or the phone can't take an app update by itself:",
+      "debugging": "On the phone's page, in USB debugging, click Turn on for 1 hour (at home only).",
+      "run": "Plug the phone into the computer and run the setup kit again (download a new one to get the newest app). It sees that OptiGate already manages the phone, skips what is done, and puts the permissions back. If the phone asks Allow USB debugging?, tap Allow.",
+      "wait": "The phone's page catches up within 15 minutes. USB debugging locks again by itself at the end of the hour."
+    },
+    "problems": {
+      "title": "Problems",
+      "seen": "What you see",
+      "do": "What to do",
+      "waiting": {
+        "seen": "The window keeps waiting for the phone, and the phone shows nothing",
+        "do": "Try another cable (it must carry data) or another USB port. Check USB debugging is still on (part 3). On Windows with a Samsung, install Samsung's Android USB driver from developer.samsung.com, then plug the phone in again."
+      },
+      "no_prompt": {
+        "seen": "The phone never asks Allow USB debugging?",
+        "do": "Unplug and plug in again with the phone unlocked. In Developer options, tap Revoke USB debugging authorizations, then plug in again."
+      },
+      "supervision_loop": {
+        "seen": "Adding the account keeps asking to allow supervision",
+        "do": "Family Link still supervises the account. Back out, remove the half-added account in Settings > Accounts if there is one, stop supervision (part 1), then tap Add account again."
+      },
+      "download": {
+        "seen": "The setup kit doesn't download",
+        "do": "Click Download setup kit again, or use another browser. Installing the OptiGate certificate on the computer (System > Settings, Certificate, Download) also stops it, but that computer then trusts every certificate the box makes, for any site."
+      },
+      "accounts": {
+        "seen": "These accounts are still on the phone",
+        "do": "Remove each one it lists (part 2), then run the kit again."
+      },
+      "users": {
+        "seen": "The phone has another user or a private space",
+        "do": "Remove Secure Folder, the private space or the other user (part 2, step 3), then run the kit again."
+      },
+      "other_owner": {
+        "seen": "Another app already manages this phone",
+        "do": "Stop Family Link (part 1). A phone from school or work, managed by its organization, can't be used."
+      },
+      "full": {
+        "seen": "The phone is too full for the app",
+        "do": "Free some space (photos to a computer, unused apps), then run the kit again."
+      },
+      "linux": {
+        "seen": "Linux: the phone shows as having no permissions",
+        "do": "Install your distribution's Android udev rules (on Debian or Ubuntu, the android-sdk-platform-tools-common package), then plug the phone in again."
+      },
+      "policy": {
+        "seen": "Windows: running scripts is disabled on this system",
+        "do": "The computer is managed by an organization (a work or school laptop) that blocks scripts. Use another computer."
+      },
+      "other": {
+        "seen": "Anything else",
+        "do": "setup-log.txt in the kit's folder has every answer the phone gave."
+      }
+    }
+  },
+  "key": {
+    "title": "This box can't read its own key",
+    "what": "Phones already set up may have no internet, and no new phone can be set up. This happens when the box was moved or its saved passwords were lost.",
+    "backup": "If you have a full backup, restore it under Settings > Backup and updates: every phone then works again as it is.",
+    "make": "Make a new key",
+    "confirm": {
+      "title": "Make a new key?",
+      "body": "Only do this if you have no full backup. No phone knows the new key:",
+      "point_1": "A VPN-only device, and each of your own phones, needs a new QR code.",
+      "point_2": "A phone with the OptiGate app has no internet until you remove OptiGate on it, with its parent code or recovery code, and set it up again.",
+      "confirm": "Make a new key"
+    }
+  },
+  "settings": {
+    "title": "Settings",
+    "on": "On",
+    "off": "Off",
+    "protection": "Protection away from home",
+    "address": "Home address",
+    "alerts": "Alerts to your phone",
+    "app": "The OptiGate app",
+    "address_none": "Not set yet",
+    "address_kept": "Kept up to date",
+    "address_not_kept": "Not kept up to date by OptiGate",
+    "address_failed": "The last check failed",
+    "address_waiting": "Not checked yet",
+    "address_checked": "Kept up to date, checked {{since}} ago",
+    "app_none": "No app uploaded yet",
+    "app_version": "Version {{version}} is uploaded",
+    "app_everywhere": "Version {{version}} is uploaded and on every phone",
+    "app_refused": "Version {{version}} is uploaded. {{names}} couldn't install it.",
+    "app_behind": "Version {{version}} is uploaded. Not on it yet: {{names}}."
+  }
+}

@@ -9,7 +9,8 @@ Every request goes through call(), which:
   - sends the key in the X-goog-api-key header, never in the URL, so it
     can't leak into a log line or an exception message;
   - writes one yt_api_calls row per request (method, units, purpose, who
-    for searches, outcome) -- the usage card and the quota guard read it.
+    for searches, outcome) -- the usage card and the quota guard read it;
+  - records whether Google took the key (KEY_CHECK), for the Setup tab.
 
 Playing a video costs no quota at all: the embedded player uses YouTube's
 own internal API with no key of ours. Only OptiGate's server-side calls
@@ -22,10 +23,10 @@ from __future__ import annotations
 import html
 import http.client
 import json
-import logging
 import re
 import sqlite3
 from datetime import datetime, timedelta, timezone
+from http import HTTPStatus
 from typing import Any, Iterable
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
@@ -33,10 +34,11 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 
 import db
 import system_events
+from credential_check import CredentialCheck
+from curated_tables import ApiCallLog
+from http_errors import error_body
 import stored_secrets
 import yt_policy
-
-log = logging.getLogger(__name__)
 
 API_BASE = "https://www.googleapis.com/youtube/v3/"
 SHORTS_URL = "https://www.youtube.com/shorts/{video_id}"
@@ -46,9 +48,11 @@ SHORTS_URL = "https://www.youtube.com/shorts/{video_id}"
 COSTS = {"search": 1, "videos": 1, "channels": 1, "playlistItems": 1}
 SEARCH_METHOD = "search"
 PURPOSES = frozenset({"search", "approval", "sync", "resolve"})
+CALLS = ApiCallLog("yt_api_calls")
 BATCH = 50  # ids per videos.list call / items per playlistItems page
 DEFAULT_TIMEOUT = 5.0
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+MAX_ERROR_BYTES = 4000
 USER_AGENT = "OptiGate"
 # A browser-like agent for the /shorts/ probe, which is a web page, not the API.
 BROWSER_AGENT = (
@@ -87,6 +91,15 @@ class ApiHttpError(YouTubeApiError):
         self.status = status
         self.reason = reason
 
+
+def _counts_against_key(exc: Exception) -> bool:
+    """Google knows a key it answers "quota used up" or "not found" to."""
+    if isinstance(exc, ApiHttpError):
+        return exc.status != HTTPStatus.NOT_FOUND
+    return isinstance(exc, YouTubeApiError) and not isinstance(exc, QuotaExceeded)
+
+
+KEY_CHECK = CredentialCheck(yt_policy.KEY_CHECK_SETTING, counts=_counts_against_key)
 
 # Bypass environment proxy variables, like cr_api.py: the proxy helper must
 # never call back through the Squid instance waiting for its verdict.
@@ -146,20 +159,12 @@ def search_limit(conn: sqlite3.Connection) -> int:
 
 def units_used(conn: sqlite3.Connection, day: str | None = None) -> int:
     """Units spent today by everything except searches."""
-    row = conn.execute(
-        "SELECT COALESCE(SUM(units), 0) FROM yt_api_calls WHERE quota_day = ? AND method <> ?",
-        (day or quota_day(), SEARCH_METHOD),
-    ).fetchone()
-    return int(row[0])
+    return CALLS.units(conn, day or quota_day(), SEARCH_METHOD, only=False)
 
 
 def searches_used(conn: sqlite3.Connection, day: str | None = None) -> int:
     """Searches counted against today's search allowance."""
-    row = conn.execute(
-        "SELECT COALESCE(SUM(units), 0) FROM yt_api_calls WHERE quota_day = ? AND method = ?",
-        (day or quota_day(), SEARCH_METHOD),
-    ).fetchone()
-    return int(row[0])
+    return CALLS.units(conn, day or quota_day(), SEARCH_METHOD, only=True)
 
 
 def is_exhausted(conn: sqlite3.Connection) -> bool:
@@ -195,15 +200,7 @@ def _record(
     conn: sqlite3.Connection, method: str, units: int, purpose: str, outcome: str,
     user_id: int | None, device_id: int | None, detail: str | None,
 ) -> None:
-    try:
-        conn.execute(
-            "INSERT INTO yt_api_calls (ts, quota_day, method, units, purpose, user_id, device_id, outcome, detail) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (db.now_iso(), quota_day(), method, units, purpose, user_id, device_id, outcome,
-             detail[:200] if detail else None),
-        )
-    except sqlite3.Error as exc:  # never let bookkeeping break the request itself
-        log.warning("yt_api: could not record a %s call: %s", method, exc)
+    CALLS.record(conn, quota_day(), method, units, purpose, outcome, user_id, device_id, detail)
 
 
 def _error_reason(body: str) -> str | None:
@@ -239,11 +236,20 @@ def call(
         API_BASE + method + "?" + urlencode(params, doseq=True),
         headers={"Accept": "application/json", "User-Agent": USER_AGENT, "X-goog-api-key": key},
     )
+    with KEY_CHECK.request(conn, key):
+        return _answer(conn, request, method, purpose, user_id, device_id, timeout)
+
+
+def _answer(
+    conn: sqlite3.Connection, request: Request, method: str, purpose: str,
+    user_id: int | None, device_id: int | None, timeout: float,
+) -> dict[str, Any]:
+    is_search = method == SEARCH_METHOD
     try:
         with _OPENER.open(request, timeout=timeout) as response:
             body = response.read(MAX_RESPONSE_BYTES)
     except HTTPError as exc:
-        reason = _error_reason(exc.read(4000).decode("utf-8", errors="replace"))
+        reason = _error_reason(error_body(exc, MAX_ERROR_BYTES).decode("utf-8", errors="replace"))
         if exc.code == 403 and reason in _QUOTA_REASONS:
             _record(conn, method, 0, purpose, "quota_exceeded", user_id, device_id, reason)
             mark_exhausted(conn, search=is_search)
@@ -442,6 +448,12 @@ def get_videos(conn: sqlite3.Connection, video_ids: Iterable[str], *, purpose: s
         data = call(conn, "videos", params, purpose=purpose)
         rows.extend(row for row in (video_row(item) for item in data.get("items") or []) if row)
     return rows
+
+
+def live_playlist_id(channel_id: str) -> str:
+    """A channel's live streams playlist: UULV + the id after "UC" (as
+    controller/yt_sync.py's LIVE kind reads it)."""
+    return "UULV" + channel_id[2:]
 
 
 def playlist_video_ids(

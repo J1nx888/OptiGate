@@ -8,6 +8,9 @@ export interface SessionInfo {
   csrf_token: string;
   expires_at: string;
   idle_timeout_seconds: number;
+  /** Signed in from an admin phone away from home (internal #247). */
+  remote: boolean;
+  admin_phone: string | null;
 }
 
 export interface LoginInput {

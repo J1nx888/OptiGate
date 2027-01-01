@@ -1,0 +1,11 @@
+# Starts optigate-upgrade.service when the dashboard asks for an upgrade
+# (internal #749): it can write only this one directory on the host.
+[Unit]
+Description=OptiGate upgrade request watch
+
+[Path]
+PathExists=/var/lib/optigate/upgrade-request/request.json
+Unit=optigate-upgrade.service
+
+[Install]
+WantedBy=multi-user.target

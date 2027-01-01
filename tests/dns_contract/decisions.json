@@ -1,0 +1,774 @@
+[
+  {
+    "block_page": true,
+    "client": "192.168.1.10",
+    "kind": "block",
+    "name": "crunchyroll.com",
+    "qtype": "A",
+    "reason": "dns_hard_deny"
+  },
+  {
+    "client": "192.168.1.20",
+    "kind": "allow",
+    "name": "crunchyroll.com",
+    "qtype": "A"
+  },
+  {
+    "client": "192.168.1.20",
+    "kind": "nodata",
+    "name": "www.crunchyroll.com",
+    "qtype": "HTTPS"
+  },
+  {
+    "client": "192.168.1.20",
+    "kind": "nodata",
+    "name": "www.unlisted.example",
+    "qtype": "HTTPS"
+  },
+  {
+    "client": "192.168.1.20",
+    "kind": "allow",
+    "name": "www.unlisted.example",
+    "qtype": "A"
+  },
+  {
+    "client": "192.168.1.10",
+    "kind": "allow",
+    "name": "www.unlisted.example",
+    "qtype": "HTTPS"
+  },
+  {
+    "client": "192.168.1.10",
+    "kind": "allow",
+    "name": "evilcrunchyroll.com",
+    "qtype": "A"
+  },
+  {
+    "block_page": true,
+    "client": "192.168.1.10",
+    "kind": "block",
+    "name": "WWW.CrunchyRoll.com.",
+    "qtype": "A",
+    "reason": "dns_hard_deny"
+  },
+  {
+    "block_page": true,
+    "client": "::ffff:192.168.1.10",
+    "kind": "block",
+    "name": "crunchyroll.com",
+    "qtype": "A",
+    "reason": "dns_hard_deny"
+  },
+  {
+    "block_page": true,
+    "client": "192.168.1.30",
+    "kind": "block",
+    "name": "example.com",
+    "qtype": "A",
+    "reason": "dns_hard_deny"
+  },
+  {
+    "client": "192.168.1.10",
+    "kind": "allow",
+    "name": "sub.example.com",
+    "qtype": "A"
+  },
+  {
+    "block_page": true,
+    "client": "192.168.1.40",
+    "kind": "block",
+    "name": "example.com",
+    "qtype": "A",
+    "reason": "dns_hard_deny"
+  },
+  {
+    "client": "192.168.1.30",
+    "kind": "bypass",
+    "name": "ads.example.net",
+    "qtype": "A"
+  },
+  {
+    "client": "192.168.1.30",
+    "kind": "bypass",
+    "name": "img.cdn.example.org",
+    "qtype": "A"
+  },
+  {
+    "client": "192.168.1.10",
+    "kind": "allow",
+    "name": "img.cdn.example.org",
+    "qtype": "A"
+  },
+  {
+    "client": "192.168.1.30",
+    "kind": "allow",
+    "name": "cdn.example.org",
+    "qtype": "A"
+  },
+  {
+    "block_page": false,
+    "client": "192.168.1.30",
+    "kind": "block",
+    "name": "dns.google",
+    "qtype": "A",
+    "reason": null
+  },
+  {
+    "block_page": false,
+    "client": "192.168.1.30",
+    "kind": "block",
+    "name": "mozilla.cloudflare-dns.com",
+    "qtype": "HTTPS",
+    "reason": null
+  },
+  {
+    "client": "192.168.1.30",
+    "kind": "nxdomain",
+    "name": "use-application-dns.net",
+    "qtype": "A"
+  },
+  {
+    "block_page": true,
+    "client": "192.168.1.20",
+    "kind": "block",
+    "name": "www.youtube.com",
+    "qtype": "A",
+    "reason": null
+  },
+  {
+    "client": "192.168.1.20",
+    "kind": "bypass",
+    "name": "www.youtube-nocookie.com",
+    "qtype": "A"
+  },
+  {
+    "client": "192.168.1.20",
+    "kind": "bypass",
+    "name": "www.youtube-nocookie.com",
+    "qtype": "AAAA"
+  },
+  {
+    "client": "192.168.1.20",
+    "kind": "nodata",
+    "name": "www.youtube-nocookie.com",
+    "qtype": "HTTPS"
+  },
+  {
+    "block_page": true,
+    "client": "192.168.1.10",
+    "kind": "block",
+    "name": "www.youtube-nocookie.com",
+    "qtype": "A",
+    "reason": null
+  },
+  {
+    "client": "192.168.1.40",
+    "kind": "allow",
+    "name": "www.youtube.com",
+    "qtype": "A"
+  },
+  {
+    "block_page": true,
+    "client": "192.168.1.50",
+    "kind": "block",
+    "name": "example.org",
+    "qtype": "A",
+    "reason": null
+  },
+  {
+    "block_page": true,
+    "client": "192.168.1.50",
+    "kind": "block",
+    "name": "ads.example.net",
+    "qtype": "A",
+    "reason": null
+  },
+  {
+    "block_page": true,
+    "client": "192.168.1.50",
+    "kind": "block",
+    "name": "optigate.home",
+    "qtype": "A",
+    "reason": null
+  },
+  {
+    "block_page": true,
+    "client": "192.168.1.50",
+    "kind": "block",
+    "name": ".",
+    "qtype": "NS",
+    "reason": null
+  },
+  {
+    "client": "192.168.1.50",
+    "kind": "nxdomain",
+    "name": "use-application-dns.net",
+    "qtype": "A"
+  },
+  {
+    "client": "192.168.1.99",
+    "kind": "allow",
+    "name": "crunchyroll.com",
+    "qtype": "A"
+  },
+  {
+    "block_page": false,
+    "client": "192.168.1.99",
+    "kind": "block",
+    "name": "dns.google",
+    "qtype": "A",
+    "reason": null
+  },
+  {
+    "client": "192.168.1.99",
+    "kind": "bypass",
+    "name": "ads.example.net",
+    "qtype": "A"
+  },
+  {
+    "client": "127.0.0.1",
+    "kind": "bypass",
+    "name": "dns.google",
+    "qtype": "A"
+  },
+  {
+    "client": "::1",
+    "kind": "bypass",
+    "name": "crunchyroll.com",
+    "qtype": "A"
+  },
+  {
+    "client": "0.0.0.0",
+    "kind": "bypass",
+    "name": "use-application-dns.net",
+    "qtype": "A"
+  },
+  {
+    "block_page": true,
+    "category": 1,
+    "client": "192.168.1.10",
+    "kind": "block",
+    "name": "tiktok.com",
+    "qtype": "A",
+    "reason": "dns_category_deny"
+  },
+  {
+    "block_page": true,
+    "category": 1,
+    "client": "192.168.1.20",
+    "kind": "block",
+    "name": "www.tiktok.com",
+    "qtype": "A",
+    "reason": "dns_category_deny"
+  },
+  {
+    "client": "192.168.1.30",
+    "kind": "allow",
+    "name": "tiktok.com",
+    "qtype": "A"
+  },
+  {
+    "block_page": true,
+    "category": 1,
+    "client": "192.168.1.10",
+    "kind": "block",
+    "name": "edge-mqtt.facebook.com",
+    "qtype": "A",
+    "reason": "dns_category_deny"
+  },
+  {
+    "client": "192.168.1.10",
+    "kind": "allow",
+    "name": "www.facebook.com",
+    "qtype": "A"
+  },
+  {
+    "client": "192.168.1.10",
+    "kind": "bypass",
+    "name": "app-measurement.com",
+    "qtype": "A"
+  },
+  {
+    "client": "192.168.1.30",
+    "kind": "allow",
+    "name": "app-measurement.com",
+    "qtype": "A"
+  },
+  {
+    "block_page": true,
+    "category": 1,
+    "client": "192.168.1.10",
+    "kind": "block",
+    "name": "ads.example.net",
+    "qtype": "A",
+    "reason": "dns_category_deny"
+  },
+  {
+    "block_page": false,
+    "category": 2,
+    "client": "192.168.1.30",
+    "kind": "block",
+    "name": "www.bigsite.example",
+    "qtype": "A",
+    "reason": "dns_category_deny"
+  },
+  {
+    "block_page": false,
+    "category": 2,
+    "client": "192.168.1.30",
+    "kind": "block",
+    "name": "ok.bigsite.example",
+    "qtype": "A",
+    "reason": "dns_category_deny"
+  },
+  {
+    "client": "192.168.1.10",
+    "kind": "bypass",
+    "name": "ok.bigsite.example",
+    "qtype": "A"
+  },
+  {
+    "block_page": false,
+    "category": 2,
+    "client": "192.168.1.40",
+    "kind": "block",
+    "name": "bulk05000.test",
+    "qtype": "A",
+    "reason": "dns_category_deny"
+  },
+  {
+    "block_page": false,
+    "category": 2,
+    "client": "192.168.1.99",
+    "kind": "block",
+    "name": "bulk00000.test",
+    "qtype": "A",
+    "reason": "dns_category_deny"
+  },
+  {
+    "client": "192.168.1.10",
+    "kind": "allow",
+    "name": "bulk5000.test",
+    "qtype": "A"
+  },
+  {
+    "category": 3,
+    "client": "192.168.1.30",
+    "kind": "nxdomain",
+    "name": "mask.relay.example",
+    "qtype": "A",
+    "reason": "dns_category_deny"
+  },
+  {
+    "category": 3,
+    "client": "192.168.1.30",
+    "kind": "nxdomain",
+    "name": "www.mask.relay.example",
+    "qtype": "HTTPS",
+    "reason": "dns_category_deny"
+  },
+  {
+    "category": 3,
+    "client": "192.168.1.99",
+    "kind": "nxdomain",
+    "name": "mask.relay.example",
+    "qtype": "A",
+    "reason": "dns_category_deny"
+  },
+  {
+    "block_page": true,
+    "category": 1,
+    "client": "192.168.1.10",
+    "kind": "block",
+    "name": "relay.tiktok.com",
+    "qtype": "A",
+    "reason": "dns_category_deny"
+  },
+  {
+    "category": 3,
+    "client": "192.168.1.30",
+    "kind": "nxdomain",
+    "name": "relay.tiktok.com",
+    "qtype": "A",
+    "reason": "dns_category_deny"
+  },
+  {
+    "category": 3,
+    "client": "192.168.1.30",
+    "kind": "nxdomain",
+    "name": "relay.bigsite.example",
+    "qtype": "A",
+    "reason": "dns_category_deny"
+  },
+  {
+    "block_page": false,
+    "client": "192.168.1.30",
+    "kind": "block",
+    "list": 1,
+    "name": "ads.example",
+    "qtype": "A",
+    "reason": "dns_native_filter_deny"
+  },
+  {
+    "block_page": false,
+    "client": "192.168.1.30",
+    "kind": "block",
+    "list": 1,
+    "name": "www.ads.example",
+    "qtype": "AAAA",
+    "reason": "dns_native_filter_deny"
+  },
+  {
+    "client": "192.168.1.30",
+    "kind": "allow",
+    "name": "ok.ads.example",
+    "qtype": "A"
+  },
+  {
+    "block_page": false,
+    "client": "192.168.1.30",
+    "kind": "block",
+    "list": 1,
+    "name": "tracker.example",
+    "qtype": "A",
+    "reason": "dns_native_filter_deny"
+  },
+  {
+    "block_page": false,
+    "client": "192.168.1.30",
+    "kind": "block",
+    "list": 1,
+    "name": "promo7.example",
+    "qtype": "A",
+    "reason": "dns_native_filter_deny"
+  },
+  {
+    "client": "192.168.1.30",
+    "kind": "allow",
+    "name": "promo.example",
+    "qtype": "A"
+  },
+  {
+    "block_page": false,
+    "client": "192.168.1.30",
+    "kind": "block",
+    "list": 1,
+    "name": "exact.example",
+    "qtype": "A",
+    "reason": "dns_native_filter_deny"
+  },
+  {
+    "client": "192.168.1.30",
+    "kind": "allow",
+    "name": "www.exact.example",
+    "qtype": "A"
+  },
+  {
+    "client": "192.168.1.10",
+    "kind": "bypass",
+    "name": "cdn.ads.example",
+    "qtype": "A"
+  },
+  {
+    "block_page": false,
+    "client": "192.168.1.30",
+    "kind": "block",
+    "list": 1,
+    "name": "cdn.ads.example",
+    "qtype": "A",
+    "reason": "dns_native_filter_deny"
+  },
+  {
+    "block_page": false,
+    "client": "192.168.1.99",
+    "kind": "block",
+    "list": 1,
+    "name": "ads.example",
+    "qtype": "A",
+    "reason": "dns_native_filter_deny"
+  },
+  {
+    "client": "192.168.1.10",
+    "cname": "forcesafesearch.google.com",
+    "kind": "safesearch",
+    "name": "www.google.com",
+    "qtype": "A"
+  },
+  {
+    "client": "192.168.1.10",
+    "cname": "forcesafesearch.google.com",
+    "kind": "safesearch",
+    "name": "www.google.com",
+    "qtype": "HTTPS"
+  },
+  {
+    "client": "192.168.1.20",
+    "cname": "strict.bing.com",
+    "kind": "safesearch",
+    "name": "www.bing.com",
+    "qtype": "AAAA"
+  },
+  {
+    "client": "192.168.1.30",
+    "kind": "allow",
+    "name": "www.google.com",
+    "qtype": "A"
+  },
+  {
+    "client": "192.168.1.10",
+    "kind": "allow",
+    "name": "images.google.com",
+    "qtype": "A"
+  },
+  {
+    "a": "192.168.1.50",
+    "client": "192.168.1.30",
+    "kind": "local",
+    "name": "printer.home",
+    "qtype": "A"
+  },
+  {
+    "a": "192.168.1.50",
+    "client": "192.168.1.30",
+    "kind": "local",
+    "name": "printer.home",
+    "qtype": "AAAA"
+  },
+  {
+    "client": "192.168.1.30",
+    "cname": "nas.home",
+    "kind": "local",
+    "name": "x.lab.home",
+    "qtype": "A"
+  },
+  {
+    "client": "192.168.1.30",
+    "cname": "nas.home",
+    "kind": "local",
+    "name": "a.b.lab.home",
+    "qtype": "A"
+  },
+  {
+    "client": "192.168.1.30",
+    "kind": "allow",
+    "name": "lab.home",
+    "qtype": "A"
+  },
+  {
+    "a": "192.168.1.60",
+    "client": "192.168.1.30",
+    "kind": "local",
+    "name": "nas.home",
+    "qtype": "A"
+  },
+  {
+    "a": "192.168.1.200",
+    "client": "192.168.1.10",
+    "kind": "local",
+    "name": "optigate.home",
+    "qtype": "A"
+  },
+  {
+    "a": "192.168.1.70",
+    "client": "192.168.1.10",
+    "kind": "local",
+    "name": "files.example.com",
+    "qtype": "A"
+  },
+  {
+    "block_page": true,
+    "client": "192.168.1.30",
+    "kind": "block",
+    "name": "files.example.com",
+    "qtype": "A",
+    "reason": "dns_hard_deny"
+  },
+  {
+    "a": "192.168.1.50",
+    "client": "192.168.1.99",
+    "kind": "local",
+    "name": "printer.home",
+    "qtype": "A"
+  },
+  {
+    "client": "127.0.0.1",
+    "kind": "bypass",
+    "name": "printer.home",
+    "qtype": "A"
+  },
+  {
+    "block_page": false,
+    "client": "192.168.1.10",
+    "kind": "block",
+    "list": 1,
+    "name": "homework.example",
+    "qtype": "A",
+    "reason": "dns_native_filter_deny"
+  },
+  {
+    "client": "192.168.1.30",
+    "kind": "allow",
+    "name": "homework.example",
+    "qtype": "A"
+  },
+  {
+    "block_page": false,
+    "client": "192.168.1.30",
+    "kind": "block",
+    "list": 1,
+    "name": "video.example",
+    "qtype": "A",
+    "reason": "dns_native_filter_deny"
+  },
+  {
+    "client": "192.168.1.40",
+    "kind": "allow",
+    "name": "video.example",
+    "qtype": "A"
+  },
+  {
+    "block_page": false,
+    "client": "192.168.1.30",
+    "kind": "block",
+    "list": 1,
+    "name": "chat.example",
+    "qtype": "A",
+    "reason": "dns_native_filter_deny"
+  },
+  {
+    "client": "192.168.1.99",
+    "kind": "allow",
+    "name": "chat.example",
+    "qtype": "A"
+  },
+  {
+    "block_page": false,
+    "client": "192.168.1.30",
+    "kind": "block",
+    "list": 1,
+    "name": "v6only.example",
+    "qtype": "AAAA",
+    "reason": "dns_native_filter_deny"
+  },
+  {
+    "client": "192.168.1.30",
+    "kind": "allow",
+    "name": "v6only.example",
+    "qtype": "A"
+  },
+  {
+    "block_page": false,
+    "client": "192.168.1.30",
+    "kind": "block",
+    "list": 1,
+    "name": "www.lockdown.example",
+    "qtype": "A",
+    "reason": "dns_native_filter_deny"
+  },
+  {
+    "client": "192.168.1.30",
+    "kind": "allow",
+    "name": "open.lockdown.example",
+    "qtype": "A"
+  },
+  {
+    "client": "192.168.1.30",
+    "kind": "rewrite",
+    "list": 1,
+    "name": "nas.example",
+    "qtype": "A",
+    "reason": "dns_filter_rewrite",
+    "records": [
+      "A 192.168.1.60"
+    ]
+  },
+  {
+    "client": "192.168.1.30",
+    "kind": "rewrite",
+    "list": 1,
+    "name": "nas.example",
+    "qtype": "AAAA",
+    "reason": "dns_filter_rewrite",
+    "records": []
+  },
+  {
+    "client": "192.168.1.30",
+    "kind": "rewrite",
+    "list": 1,
+    "name": "media.example",
+    "qtype": "A",
+    "reason": "dns_filter_rewrite",
+    "records": [
+      "A 192.168.1.61"
+    ]
+  },
+  {
+    "client": "192.168.1.30",
+    "kind": "nxdomain",
+    "list": 1,
+    "name": "gone.example",
+    "qtype": "A",
+    "reason": "dns_native_filter_deny"
+  },
+  {
+    "client": "192.168.1.30",
+    "kind": "rewrite",
+    "list": 1,
+    "name": "mail.example",
+    "qtype": "MX",
+    "reason": "dns_filter_rewrite",
+    "records": [
+      "MX 10 mx.mail.example"
+    ]
+  },
+  {
+    "client": "192.168.1.30",
+    "kind": "allow",
+    "name": "photos.example",
+    "qtype": "A"
+  },
+  {
+    "client": "192.168.1.30",
+    "kind": "allow",
+    "name": "mistake.example",
+    "qtype": "A"
+  },
+  {
+    "client": "192.168.1.30",
+    "kind": "allow",
+    "name": "redirect.example",
+    "qtype": "A"
+  },
+  {
+    "client": "192.168.1.30",
+    "kind": "refused",
+    "list": 2,
+    "name": "refuse.example",
+    "qtype": "A",
+    "reason": "dns_native_filter_deny"
+  },
+  {
+    "block_page": false,
+    "client": "192.168.1.30",
+    "kind": "block",
+    "list": 2,
+    "name": "sinkhole.example",
+    "qtype": "A",
+    "reason": "dns_native_filter_deny"
+  },
+  {
+    "block_page": false,
+    "client": "192.168.1.40",
+    "kind": "block",
+    "list": 2,
+    "name": "tvguide.example",
+    "qtype": "A",
+    "reason": "dns_native_filter_deny"
+  },
+  {
+    "client": "192.168.1.10",
+    "kind": "allow",
+    "name": "tvguide.example",
+    "qtype": "A"
+  }
+]

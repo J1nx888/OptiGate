@@ -18,21 +18,6 @@ def test_notify_returns_false_when_notify_socket_unset(monkeypatch):
     assert sdnotify.notify("READY=1") is False
 
 
-def test_watchdog_usec_returns_none_when_unset(monkeypatch):
-    monkeypatch.delenv("WATCHDOG_USEC", raising=False)
-    assert sdnotify.watchdog_usec() is None
-
-
-def test_watchdog_usec_parses_integer(monkeypatch):
-    monkeypatch.setenv("WATCHDOG_USEC", "15000000")
-    assert sdnotify.watchdog_usec() == 15000000
-
-
-def test_watchdog_usec_returns_none_for_garbage(monkeypatch):
-    monkeypatch.setenv("WATCHDOG_USEC", "not-a-number")
-    assert sdnotify.watchdog_usec() is None
-
-
 @af_unix_only
 def test_notify_sends_real_datagram_to_notify_socket(monkeypatch, tmp_path):
     sock_path = str(tmp_path / "notify.sock")

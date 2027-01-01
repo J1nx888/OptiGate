@@ -4,8 +4,12 @@ losing anything.
 """
 from __future__ import annotations
 
+import pytest
+
 import db
 import backup
+import filter_lists
+import integration_folders
 import stored_secrets
 
 
@@ -194,6 +198,14 @@ def test_restore_relinks_device_bindings_to_the_restored_devices(conn):
     assert row["ignored"] == 1
 
 
+def test_checking_for_new_versions_stays_off_after_a_restore(conn):
+    db.set_setting(conn, "update_check_enabled", "0")
+    data = backup.export_config(conn)
+    db.set_setting(conn, "update_check_enabled", "1")
+    backup.restore_config(conn, data)
+    assert db.get_setting(conn, "update_check_enabled") == "0"
+
+
 def test_restore_upserts_settings_without_wiping_non_allowlisted_keys(conn):
     db.set_setting(conn, "secret_key", "keep-me")
     data = backup.export_config(conn)  # secret_key never makes it into the export
@@ -201,6 +213,17 @@ def test_restore_upserts_settings_without_wiping_non_allowlisted_keys(conn):
     backup.restore_config(conn, data)
 
     assert db.get_setting(conn, "secret_key") == "keep-me"
+
+
+def test_a_restore_never_changes_the_live_technitium_alert(conn):
+    # The Technitium-trouble alert is this box's live state.
+    db.set_setting(conn, "dns_server_alert", '{"old": 1}')
+    data = backup.export_config(conn)
+    db.set_setting(conn, "dns_server_alert", '{"new": 1}')
+
+    backup.restore_config(conn, data)
+
+    assert db.get_setting(conn, "dns_server_alert") == '{"new": 1}'
 
 
 def test_restore_rejects_wrong_format_version_without_touching_data(conn):
@@ -213,6 +236,22 @@ def test_restore_rejects_wrong_format_version_without_touching_data(conn):
         assert False, "expected RestoreError"
     except backup.RestoreError:
         pass
+
+    assert conn.execute("SELECT COUNT(*) AS c FROM users").fetchone()["c"] == 1
+
+
+@pytest.mark.parametrize("damage", [
+    lambda data: data.update(format_version=[backup.FORMAT_VERSION]),
+    lambda data: data["integration_people"].append({"integration": ["a"], "user_id": 1}),
+], ids=["listed_version", "listed_integration"])
+def test_a_value_of_the_wrong_kind_is_a_restore_error(conn, damage):
+    """Not a TypeError, which the dashboard turns into a 500 (internal #463)."""
+    _add_user(conn, "should-survive")
+    data = backup.export_config(conn)
+    damage(data)
+
+    with pytest.raises(backup.RestoreError):
+        backup.restore_config(conn, data)
 
     assert conn.execute("SELECT COUNT(*) AS c FROM users").fetchone()["c"] == 1
 
@@ -239,10 +278,14 @@ def test_restore_rejects_a_non_dict_payload(conn):
 # ------------------------------------- coverage: every piece of config (2026-09-24)
 
 def _schema_tables():
+    """common/db.py's tables and each integration folder's (internal #152)."""
     import re
     from pathlib import Path
-    src = (Path(__file__).resolve().parent.parent / "common" / "db.py").read_text(encoding="utf-8")
-    return set(re.findall(r"CREATE TABLE IF NOT EXISTS (\w+)", src))
+    import integration_folders
+    sources = [Path(__file__).resolve().parent.parent / "common" / "db.py"]
+    sources += integration_folders.FOLDERS.files("schema.sql")
+    return {table for src in sources for table in re.findall(r"CREATE TABLE IF NOT EXISTS (\w+)",
+                                                              src.read_text(encoding="utf-8"))}
 
 
 def _setting_keys_used_in_code():
@@ -251,9 +294,14 @@ def _setting_keys_used_in_code():
     import re
     from pathlib import Path
     root = Path(__file__).resolve().parent.parent
+    import integration_folders
     keys = set()
-    for folder in ("common", "dashboard", "controller", "proxy", "defaults"):
-        for f in (root / folder).glob("*.py"):
+    folders = [root / folder for folder in ("common", "dashboard", "controller", "proxy", "defaults")]
+    folders += [integration_folders.FOLDERS.root / name for name in integration_folders.FOLDERS.names()]
+    for folder in folders:
+        for f in folder.rglob("*.py"):
+            if "tests" in f.relative_to(folder).parts:
+                continue
             src = f.read_text(encoding="utf-8")
             keys.update(re.findall(r"(?:get|set)_setting(?:_if_absent)?\(\s*\w+,\s*[\"']([a-z0-9_]+)[\"']", src))
             keys.update(re.findall(r"^_*[A-Z_]*(?:SETTING|_KEY)[A-Z_]* = [\"']([a-z0-9_]+)[\"']", src, re.M))
@@ -262,14 +310,16 @@ def _setting_keys_used_in_code():
 
 
 def test_every_table_is_backed_up_or_deliberately_excluded():
-    backed_up = set(backup._ALL_TABLES)
-    decided = backed_up | set(backup.EXCLUDED_TABLES)
+    backed_up = set(backup._ALL_TABLES) | {t for part in backup.FOLDER_BACKUPS for t in part.tables}
+    excluded = set(backup.EXCLUDED_TABLES) | {t for part in backup.FOLDER_BACKUPS for t, _ in part.excluded_tables}
+    decided = backed_up | excluded
     assert _schema_tables() - decided == set(), "new table: add it to the backup or to EXCLUDED_TABLES"
-    assert backed_up & set(backup.EXCLUDED_TABLES) == set()
+    assert backed_up & excluded == set()
 
 
 def test_every_setting_is_backed_up_or_deliberately_excluded():
     decided = set(backup.SETTINGS_ALLOWLIST) | set(backup.EXCLUDED_SETTINGS)
+    decided |= {k for part in backup.FOLDER_BACKUPS for k in part.settings + tuple(k for k, _ in part.excluded_settings)}
     assert _setting_keys_used_in_code() - decided == set(), "new setting: allowlist it or add it to EXCLUDED_SETTINGS"
     assert set(backup.SETTINGS_ALLOWLIST) & set(backup.EXCLUDED_SETTINGS) == set()
 
@@ -288,13 +338,16 @@ def test_every_credential_setting_declares_how_a_backup_protects_it():
     assert classified <= set(backup.SETTINGS_ALLOWLIST)
     assert set(backup.HASHED_SETTINGS) & set(backup.ENCRYPTED_SETTINGS) == set()
     # The ones known today, so emptying a list can't pass silently.
-    assert {"adguard_password", "yt_api_key"} <= set(backup.ENCRYPTED_SETTINGS)
+    assert {"ntfy_token", "yt_api_key"} <= set(backup.ENCRYPTED_SETTINGS)
     assert "admin_password_hash" in backup.HASHED_SETTINGS
+    # Each integration folder's own (internal #152); FolderBackup checks the rest.
+    for part in backup.FOLDER_BACKUPS:
+        unclassified = {k for k in part.settings if looks_secret.search(k)} - set(part.hashed) - set(part.encrypted)
+        assert unclassified == set(), f"{part.name}: credential setting not hashed or encrypted"
 
 
 def _set_secrets(conn):
-    db.set_setting(conn, "adguard_username", "optigate-api")
-    db.set_setting(conn, "adguard_password", "adguard-secret-pw")
+    db.set_setting(conn, "ntfy_token", "tk_secret-token")
     db.set_setting(conn, "yt_api_key", "AIzaSECRETKEY")
     db.set_setting(conn, "admin_password_hash", "pbkdf2_sha256$1$aa$bb")
 
@@ -304,31 +357,31 @@ def test_the_export_carries_no_usable_secret(conn):
     _set_secrets(conn)
     data = backup.export_config(conn)
     text = json.dumps(data)
-    assert "adguard-secret-pw" not in text and "AIzaSECRETKEY" not in text
+    assert "tk_secret-token" not in text and "AIzaSECRETKEY" not in text
     assert not set(backup.ENCRYPTED_SETTINGS) & set(data["settings"])
     # A hash stays: a restore must keep the login working.
     assert data["settings"]["admin_password_hash"] == "pbkdf2_sha256$1$aa$bb"
     assert backup.export_secrets(conn) == {
-        "adguard_username": "optigate-api", "adguard_password": "adguard-secret-pw", "yt_api_key": "AIzaSECRETKEY",
+        "ntfy_token": "tk_secret-token", "yt_api_key": "AIzaSECRETKEY",
     }
 
 
 def test_restore_without_secrets_keeps_this_installs_own(conn):
     _set_secrets(conn)
     data = backup.export_config(conn)
-    db.set_setting(conn, "adguard_password", "this-install")
+    db.set_setting(conn, "ntfy_token", "this-install")
     db.set_setting(conn, "yt_api_key", "this-install-key")
     backup.restore_config(conn, data)
-    assert stored_secrets.get_secret(conn, "adguard_password") == "this-install"
+    assert stored_secrets.get_secret(conn, "ntfy_token") == "this-install"
     assert stored_secrets.get_secret(conn, "yt_api_key") == "this-install-key"
 
 
 def test_restore_with_secrets_puts_them_back(conn):
     _set_secrets(conn)
     data, secrets = backup.export_config(conn), backup.export_secrets(conn)
-    conn.execute("DELETE FROM settings WHERE key IN ('adguard_username', 'adguard_password', 'yt_api_key')")
+    conn.execute("DELETE FROM settings WHERE key IN ('ntfy_token', 'yt_api_key')")
     backup.restore_config(conn, data, {**secrets, "secret_key": "must-not-be-written", "ui_default": "spa"})
-    assert stored_secrets.get_secret(conn, "adguard_password") == "adguard-secret-pw"
+    assert stored_secrets.get_secret(conn, "ntfy_token") == "tk_secret-token"
     assert stored_secrets.get_secret(conn, "yt_api_key") == "AIzaSECRETKEY"
     # Only the encrypted-class keys are taken from the secrets.
     assert db.get_setting(conn, "secret_key") != "must-not-be-written"
@@ -339,7 +392,7 @@ def test_malformed_secrets_are_refused_before_anything_changes(conn):
     import pytest
     _add_user(conn)
     data = backup.export_config(conn)
-    for bad in (["adguard_password"], {"adguard_password": 5}):
+    for bad in (["ntfy_token"], {"ntfy_token": 5}):
         with pytest.raises(backup.RestoreError):
             backup.restore_config(conn, data, bad)
     assert conn.execute("SELECT COUNT(*) AS c FROM users").fetchone()["c"] == 1
@@ -348,24 +401,28 @@ def test_malformed_secrets_are_refused_before_anything_changes(conn):
 def test_a_secret_written_into_a_version_7_config_is_ignored(conn):
     _set_secrets(conn)
     data = backup.export_config(conn)
-    data["settings"]["adguard_password"] = "smuggled"
+    data["settings"]["ntfy_token"] = "smuggled"
     backup.restore_config(conn, data)
-    assert stored_secrets.get_secret(conn, "adguard_password") == "adguard-secret-pw"
+    assert stored_secrets.get_secret(conn, "ntfy_token") == "tk_secret-token"
     assert not backup.has_unprotected_secrets(data)
 
 
 def test_a_version_6_backup_still_restores_its_plain_secrets_and_is_flagged(conn):
     data = backup.export_config(conn)
     data["format_version"] = 6
-    data["settings"].update(adguard_username="old", adguard_password="old-pw", yt_api_key="old-key")
+    data["settings"].update(ntfy_token="old-token", yt_api_key="old-key")
     assert backup.has_unprotected_secrets(data)
     backup.restore_config(conn, data)
-    assert stored_secrets.get_secret(conn, "adguard_password") == "old-pw"
+    assert stored_secrets.get_secret(conn, "ntfy_token") == "old-token"
     assert stored_secrets.get_secret(conn, "yt_api_key") == "old-key"
-    # A username by itself is not a secret.
-    del data["settings"]["adguard_password"], data["settings"]["yt_api_key"]
+    del data["settings"]["ntfy_token"], data["settings"]["yt_api_key"]
     assert not backup.has_unprotected_secrets(data)
     assert not backup.has_unprotected_secrets("not a backup")
+    # A retired service's password: the restore ignores it, but the file still holds it.
+    data["settings"]["old_dns_server_password"] = "plain-pw"
+    assert backup.has_unprotected_secrets(data)
+    backup.restore_config(conn, data)
+    assert db.get_setting(conn, "old_dns_server_password") is None
 
 
 def test_the_admin_toggles_found_missing_are_now_backed_up(conn):
@@ -508,7 +565,7 @@ def test_a_version_2_backup_missing_the_allowlist_section_is_rejected(conn):
 
 def test_restore_rejects_a_schedule_with_an_invalid_time_zone_or_time(conn):
     """internal #51: such a row makes schedule_eval raise, which stopped every
-    AdGuard sync cycle and froze its rules. Rejected before any write."""
+    DNS policy cycle and froze the policy. Rejected before any write."""
     import pytest
     data = backup.export_config(conn)
     good = {"id": 1, "name": "Bedtime", "time_zone": "America/New_York", "lockout_all": 1, "is_global": 1,
@@ -592,8 +649,6 @@ def test_restore_rejects_a_column_name_that_is_not_a_real_column(conn):
 
 import copy
 import json
-
-import pytest
 
 ROOTS = ("users", "groups", "devices", "domains", "categories", "schedules")
 
@@ -942,7 +997,10 @@ def test_every_integration_can_be_previewed():
     import integration_registry
     import integration_switch
     for entry in integration_registry.all_integrations():
-        assert integration_switch.manages_rows(entry.key) or entry.key in backup._PERSON_COLUMN, entry.key
+        # An integration folder's switch is its section's setting and its
+        # people are integration_people rows (_folder_switch_after()).
+        folder = entry.key in integration_folders.FOLDERS.names() and integration_switch.switches_people(entry.key)
+        assert integration_switch.manages_rows(entry.key) or entry.key in backup._PERSON_COLUMN or folder, entry.key
 
 
 def test_an_older_backup_is_told_apart(conn):
@@ -950,3 +1008,387 @@ def test_an_older_backup_is_told_apart(conn):
     assert backup.carries_switches(data)
     assert not backup.carries_switches(_as_format_7(data))
     assert not backup.carries_switches("nonsense")
+
+
+# ------------------------------------------------- filter lists (format 12)
+
+def _add_filter_list(conn, name, url):
+    return conn.execute(
+        "INSERT INTO filter_lists (name, url, created_at) VALUES (?, ?, ?)", (name, url, db.now_iso())
+    ).lastrowid
+
+
+def test_filter_lists_round_trip_and_a_restore_asks_the_controller_to_compile_them(conn):
+    list_id = _add_filter_list(conn, "Ads", "https://lists.example/ads.txt")
+    conn.execute("UPDATE filter_lists SET enabled = 0, rule_count = 7 WHERE id = ?", (list_id,))
+    data = backup.export_config(conn)
+    assert data["format_version"] >= 12
+    conn.execute("DELETE FROM filter_lists")
+    _add_filter_list(conn, "Added later", "https://lists.example/later.txt")
+
+    backup.restore_config(conn, data)
+
+    assert [tuple(r) for r in conn.execute("SELECT name, enabled, rule_count FROM filter_lists ORDER BY id")] == [
+        ("Ads", 0, 7), ("Custom rules", 1, 0)]
+    assert conn.execute("SELECT id FROM filter_lists WHERE name = 'Ads'").fetchone()[0] == list_id
+    assert db.get_setting(conn, "filter_lists_run_now_requested_at") is not None
+
+
+def test_a_restore_of_a_backup_without_the_custom_rules_list_adds_an_empty_one(conn):
+    data = backup.export_config(conn)
+    assert data["filter_lists"] == []
+    _add_filter_list(conn, "Added later", "https://lists.example/later.txt")
+
+    backup.restore_config(conn, data)
+
+    rows = conn.execute("SELECT name, url, rules_text, enabled, builtin FROM filter_lists").fetchall()
+    assert [tuple(row) for row in rows] == [("Custom rules", None, "", 1, 1)]
+
+
+def test_a_restore_keeps_the_custom_rules_lists_text(conn):
+    list_id = filter_lists.CustomRulesList(conn).ensure(db.now_iso())
+    conn.execute("UPDATE filter_lists SET rules_text = '||mine.example^' WHERE id = ?", (list_id,))
+    data = backup.export_config(conn)
+    conn.execute("UPDATE filter_lists SET rules_text = '' WHERE id = ?", (list_id,))
+
+    backup.restore_config(conn, data)
+
+    rows = conn.execute("SELECT id, rules_text FROM filter_lists WHERE builtin = 1 AND url IS NULL").fetchall()
+    assert [tuple(row) for row in rows] == [(list_id, "||mine.example^")]
+
+
+@pytest.mark.parametrize("version", [8, 10])
+def test_an_older_backup_leaves_the_filter_lists_as_they_are(conn, version):
+    """Format 8 (internal #172's integration switches) and 10 (main's newest, internal #310) have no filter_lists section."""
+    data = backup.export_config(conn)
+    data["format_version"] = version
+    del data["filter_lists"]
+    _add_filter_list(conn, "Kept", "https://lists.example/kept.txt")
+
+    backup.restore_config(conn, data)
+
+    assert [r["name"] for r in conn.execute("SELECT name FROM filter_lists")] == ["Kept"]
+    assert db.get_setting(conn, "filter_lists_run_now_requested_at") is None
+
+
+def test_the_update_now_request_is_never_backed_up(conn):
+    db.set_setting(conn, "filter_lists_run_now_requested_at", "2026-10-07T12:00:00Z")
+
+    assert "filter_lists_run_now_requested_at" not in backup.export_config(conn)["settings"]
+
+def test_a_persons_safesearch_choice_and_the_engine_choice_are_backed_up(conn):
+    user_id = _add_user(conn)
+    conn.execute("UPDATE users SET safesearch = 'on' WHERE id = ?", (user_id,))
+    db.set_setting(conn, "safesearch_engines", "google,bing")
+    data = backup.export_config(conn)
+
+    assert data["users"][0]["safesearch"] == "on"
+    assert data["settings"]["safesearch_engines"] == "google,bing"
+
+    conn.execute("DELETE FROM users")
+    conn.execute("DELETE FROM settings WHERE key = 'safesearch_engines'")
+    backup.restore_config(conn, data)
+
+    assert conn.execute("SELECT safesearch FROM users WHERE id = ?", (user_id,)).fetchone()["safesearch"] == "on"
+    assert db.get_setting(conn, "safesearch_engines") == "google,bing"
+
+
+# ------------------------------------------------- local DNS names (format 12)
+
+def _local_names(conn):
+    return [tuple(r) for r in conn.execute("SELECT id, name, answer, note, created_at FROM dns_local_names ORDER BY id")]
+
+
+def test_local_names_round_trip_in_format_12(conn):
+    for name, answer in (("printer.home", "192.168.1.50"), ("*.lab.home", "nas.home")):
+        conn.execute("INSERT INTO dns_local_names (name, answer, note, created_at) VALUES (?, ?, 'x', ?)",
+                     (name, answer, db.now_iso()))
+    before = _local_names(conn)
+    data = backup.export_config(conn)
+    assert data["format_version"] >= 12 and len(data["dns_local_names"]) == 2
+
+    conn.execute("DELETE FROM dns_local_names WHERE name = 'printer.home'")
+    conn.execute("INSERT INTO dns_local_names (name, answer, created_at) VALUES ('added.after.backup', '192.168.1.9', ?)",
+                 (db.now_iso(),))
+    backup.restore_config(conn, data)
+
+    assert _local_names(conn) == before
+
+
+@pytest.mark.parametrize("version", [6, 8, 9, 10])
+def test_an_older_backup_leaves_the_local_names_as_they_are(conn, version):
+    """Formats 6-10 are main's formats (production writes 10): no dns_local_names section."""
+    data = backup.export_config(conn)
+    data["format_version"] = version
+    conn.execute("INSERT INTO dns_local_names (name, answer, created_at) VALUES ('nas.home', '192.168.1.60', ?)",
+                 (db.now_iso(),))
+    backup.restore_config(conn, data)
+
+    assert [row[1] for row in _local_names(conn)] == ["nas.home"]
+
+
+
+
+# ---- holidays (format 9, internal #276) ----
+
+def _seed_holiday(conn):
+    kid = _add_user(conn, "alex")
+    holiday = conn.execute(
+        "INSERT INTO holidays (name, day_type, is_global, created_at) VALUES ('Spring break', 'sat', 0, ?)",
+        (db.now_iso(),),
+    ).lastrowid
+    conn.execute(
+        "INSERT INTO holiday_dates (holiday_id, start_date, end_date, yearly, created_at) "
+        "VALUES (?, '2027-03-22', '2027-03-26', 0, ?)", (holiday, db.now_iso()),
+    )
+    conn.execute("INSERT INTO holiday_users (holiday_id, user_id) VALUES (?, ?)", (holiday, kid))
+    conn.commit()
+    return kid
+
+
+def _holiday_state(conn):
+    return (
+        [tuple(r) for r in conn.execute("SELECT name, day_type, is_global FROM holidays")],
+        [tuple(r) for r in conn.execute("SELECT start_date, end_date, yearly FROM holiday_dates")],
+        [r[0] for r in conn.execute("SELECT u.username FROM holiday_users h JOIN users u ON u.id = h.user_id")],
+    )
+
+
+def test_holidays_round_trip_through_a_backup(conn):
+    _seed_holiday(conn)
+    before = _holiday_state(conn)
+    data = backup.export_config(conn)
+    conn.execute("DELETE FROM holidays")
+    conn.commit()
+
+    backup.restore_config(conn, data)
+
+    assert _holiday_state(conn) == before
+    assert before[2] == ["alex"]
+
+
+def test_restoring_a_backup_without_holidays_removes_the_current_ones(conn):
+    data = backup.export_config(conn)
+    _seed_holiday(conn)
+
+    backup.restore_config(conn, data)
+
+    assert _holiday_state(conn) == ([], [], [])
+
+
+def test_a_version_8_backup_leaves_the_current_holidays_and_who_they_are_for(conn):
+    _seed_holiday(conn)
+    before = _holiday_state(conn)
+    old = {k: v for k, v in backup.export_config(conn).items()
+           if k not in backup._HOLIDAY_TABLES + backup._HOLIDAY_SCOPE_TABLES}
+    old["format_version"] = 8
+
+    backup.restore_config(conn, old)
+
+    assert _holiday_state(conn) == before
+
+
+def test_a_backup_with_holiday_dates_that_cannot_be_evaluated_is_rejected(conn):
+    import pytest
+
+    _seed_holiday(conn)
+    data = backup.export_config(conn)
+    data["holiday_dates"][0]["start_date"] = "2027-02-30"
+
+    with pytest.raises(backup.RestoreError, match="Spring break"):
+        backup.restore_config(conn, data)
+    assert _holiday_state(conn)[1] == [("2027-03-22", "2027-03-26", 0)]
+
+
+def test_a_work_branch_backup_from_before_the_main_sync_is_refused_with_a_reason(conn):
+    """The Technitium work branch wrote filter lists and local names as format 9 until main took 9 for holidays."""
+    data = {k: v for k, v in backup.export_config(conn).items()
+            if k not in backup._HOLIDAY_TABLES + backup._HOLIDAY_SCOPE_TABLES + backup._LIVE_TABLES}
+    data["format_version"] = 9
+    _add_filter_list(conn, "Kept", "https://lists.example/kept.txt")
+
+    with pytest.raises(backup.RestoreError, match="new DNS engine"):
+        backup.restore_config(conn, data)
+    assert [r["name"] for r in conn.execute("SELECT name FROM filter_lists")] == ["Kept"]
+
+
+def test_a_work_branch_format_11_backup_is_refused_with_a_reason(conn):
+    """It wrote them as format 11 until main took 11 for alerts on the children's devices."""
+    data = {k: v for k, v in backup.export_config(conn).items() if k not in backup._ALERT_TABLES}
+    data["format_version"] = 11
+    _add_filter_list(conn, "Kept", "https://lists.example/kept.txt")
+
+    with pytest.raises(backup.RestoreError, match="format version 11 with filter lists and no alerts"):
+        backup.restore_config(conn, data)
+    assert [r["name"] for r in conn.execute("SELECT name FROM filter_lists")] == ["Kept"]
+
+
+def test_mains_format_11_backup_leaves_the_filter_lists_and_local_names(conn):
+    """Alerts on the children's devices, no filter lists: the current lists and names stay."""
+    data = {k: v for k, v in backup.export_config(conn).items() if k not in backup._FILTER_TABLES + backup._LOCAL_NAME_TABLES}
+    data["format_version"] = 11
+    _add_filter_list(conn, "Kept", "https://lists.example/kept.txt")
+    conn.execute("INSERT INTO dns_local_names (name, answer, created_at) VALUES ('printer.home', '192.168.1.50', ?)",
+                 (db.now_iso(),))
+
+    backup.restore_config(conn, data)
+
+    assert [r["name"] for r in conn.execute("SELECT name FROM filter_lists")] == ["Kept"]
+    assert [r["name"] for r in conn.execute("SELECT name FROM dns_local_names")] == ["printer.home"]
+
+
+
+# ------------------------------------------------- downloaded category lists (internal #356)
+
+def test_a_restore_asks_the_controller_to_download_every_category_list_again(conn):
+    """The backup carries only manual rows, and the restore deletes every
+    row: without the request, the lists stayed empty until the next daily
+    download."""
+    import category_fetch
+
+    category_id = _add_category(conn, "Gambling", "https://lists.example/gambling.txt")
+    conn.execute("INSERT INTO category_domains (category_id, pattern, source, created_at) "
+                 "VALUES (?, 'bet\\.example', 'subscription', ?)", (category_id, db.now_iso()))
+    data = backup.export_config(conn)
+    assert category_fetch.sync_pending(conn) is None
+
+    backup.restore_config(conn, data)
+
+    assert conn.execute("SELECT COUNT(*) FROM category_domains WHERE source = 'subscription'").fetchone()[0] == 0
+    assert category_fetch.sync_pending(conn) is not None
+
+
+@pytest.mark.parametrize("older", [_as_version_1, _as_format_7], ids=["format_1", "format_7"])
+def test_a_restore_of_an_older_backup_asks_for_the_category_lists_too(conn, older):
+    import category_fetch
+
+    backup.restore_config(conn, older(backup.export_config(conn)))
+    assert category_fetch.sync_pending(conn) is not None
+
+
+def test_the_category_download_request_and_its_answer_are_never_backed_up(conn):
+    import category_fetch
+
+    category_fetch.request_sync(conn)
+    category_fetch.answer_request(conn, "2026-10-30T12:00:00Z")
+    settings = backup.export_config(conn)["settings"]
+    assert category_fetch.RUN_NOW_SETTING not in settings
+    assert category_fetch.ANSWERED_SETTING not in settings
+
+
+def test_a_format_18_backup_made_before_skip_reasons_were_counted_restores_its_lists(conn):
+    list_id = _add_filter_list(conn, "Ads", "https://lists.example/ads.txt")
+    conn.execute("UPDATE filter_lists SET skipped_by = ?, excluded_count = 2 WHERE id = ?", ('{"cosmetic": 5}', list_id))
+    data = backup.export_config(conn)
+    [row] = data["filter_lists"]
+    assert (data["format_version"], row["skipped_by"], row["excluded_count"]) == (19, '{"cosmetic": 5}', 2)
+    data["format_version"] = 18
+    del row["skipped_by"], row["excluded_count"]
+
+    backup.restore_config(conn, data)
+
+    assert [tuple(r) for r in conn.execute(
+        "SELECT id, name, skipped_by, excluded_count FROM filter_lists WHERE url IS NOT NULL")] == [
+        (list_id, "Ads", "{}", 0)]
+    assert db.get_setting(conn, "filter_lists_run_now_requested_at") is not None
+
+
+def _add_service_category(conn, service_id="reddit", name="Reddit", enabled=1) -> int:
+    category_id = conn.execute(
+        "INSERT INTO categories (name, service_id, service_enabled, created_at) VALUES (?, ?, ?, ?)",
+        (name, service_id, enabled, db.now_iso()),
+    ).lastrowid
+    conn.execute("INSERT INTO category_domains (category_id, pattern, source, created_at) "
+                 "VALUES (?, 'reddit\\.com', 'subscription', ?)", (category_id, db.now_iso()))
+    return category_id
+
+
+def test_a_blocked_services_category_round_trips_and_its_entries_come_back_from_the_catalog(conn):
+    user_id = _add_user(conn)
+    on_id = _add_service_category(conn)
+    off_id = _add_service_category(conn, "tiktok", "TikTok", enabled=0)
+    conn.execute("INSERT INTO category_users (category_id, user_id) VALUES (?, ?)", (on_id, user_id))
+    data = backup.export_config(conn)
+    assert not data["category_domains"]
+
+    backup.restore_config(conn, data)
+
+    assert [tuple(r) for r in conn.execute(
+        "SELECT id, name, service_id, service_enabled FROM categories ORDER BY id")] == [
+        (on_id, "Reddit", "reddit", 1), (off_id, "TikTok", "tiktok", 0)]
+    assert [tuple(r) for r in conn.execute("SELECT category_id, user_id FROM category_users")] == [(on_id, user_id)]
+    assert conn.execute("SELECT COUNT(*) FROM category_domains").fetchone()[0] == 0
+    # The controller's next list update refills the entries from the stored catalog.
+    assert db.get_setting(conn, "filter_lists_run_now_requested_at") is not None
+
+
+def test_a_backup_without_the_service_columns_restores_ordinary_categories(conn):
+    category_id = _add_category(conn, "Games")
+    data = backup.export_config(conn)
+    for row in data["categories"]:
+        del row["service_id"], row["service_enabled"]
+
+    backup.restore_config(conn, data)
+
+    assert tuple(conn.execute(
+        "SELECT id, service_id, service_enabled FROM categories").fetchone()) == (category_id, None, 1)
+
+
+def test_the_service_catalog_and_its_status_are_never_backed_up(conn):
+    import service_catalog
+
+    conn.execute("INSERT INTO service_catalog (id, name, group_id, rules_json) VALUES ('reddit', 'Reddit', 'social', '[]')")
+    db.set_setting(conn, service_catalog.UPDATED_AT_SETTING, "2026-11-21T12:00:00Z")
+    db.set_setting(conn, service_catalog.ERROR_SETTING, "HTTP 503")
+    data = backup.export_config(conn)
+
+    assert "service_catalog" not in data
+    assert service_catalog.UPDATED_AT_SETTING not in data["settings"]
+    assert service_catalog.ERROR_SETTING not in data["settings"]
+
+    backup.restore_config(conn, data)
+    assert conn.execute("SELECT COUNT(*) FROM service_catalog").fetchone()[0] == 1
+
+
+# ---- what a restore refuses (internal #463) ----
+
+@pytest.mark.parametrize("key, value", [
+    ("optigate_hostname_prefix", "gate\nacl evil"),
+    ("optigate_hostname_prefix", "gate,DNS:evil.example"),
+    ("tunnel_range", "10.0.0.0/8"),
+    ("tunnel_range", "192.168.1.0/28"),
+], ids=["prefix-newline", "prefix-comma", "range-too-big", "range-on-the-lan"])
+def test_a_setting_its_settings_page_would_refuse_fails_the_restore(conn, key, value):
+    data = backup.export_config(conn)
+    data["settings"]["local_network"] = "192.168.1.0/24"
+    data["settings"][key] = value
+    with pytest.raises(backup.RestoreError):
+        backup.restore_config(conn, data)
+
+
+@pytest.mark.parametrize("change", [
+    lambda data: data["users"].append("kid"),
+    lambda data: data["users"].append({}),
+    lambda data: data["users"].append({"username": ["kid"]}),
+    lambda data: data["settings"].update(admin_username=7),
+    lambda data: data["categories"].append({"id": 9, "name": None, "created_at": "2026-01-01T00:00:00Z"}),
+], ids=["row-not-object", "row-empty", "value-a-list", "setting-not-text", "schema-refuses"])
+def test_a_wrongly_typed_backup_is_a_restore_error_not_a_crash(conn, change):
+    data = backup.export_config(conn)
+    change(data)
+    with pytest.raises(backup.RestoreError):
+        backup.restore_config(conn, data)
+
+
+def test_a_restore_without_secrets_keeps_where_this_installs_secrets_go(conn):
+    """internal #463: the backup's ntfy server would otherwise receive this
+    install's topic and token."""
+    db.set_setting(conn, "ntfy_server", "https://ntfy.household.example")
+    data = backup.export_config(conn)
+    data["settings"]["ntfy_server"] = "https://ntfy.elsewhere.example"
+
+    backup.restore_config(conn, data)
+    assert db.get_setting(conn, "ntfy_server") == "https://ntfy.household.example"
+
+    backup.restore_config(conn, data, secrets={})
+    assert db.get_setting(conn, "ntfy_server") == "https://ntfy.elsewhere.example"

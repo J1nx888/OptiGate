@@ -20,12 +20,13 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime
 
 import db
 import integration_registry
 from services.result import Notice, ServiceError
 from services.timefmt import iso_utc
+from services.unwatched_rows import UnwatchedRows
 
 
 @dataclass(frozen=True)
@@ -41,14 +42,14 @@ class PersonApprovals:
 class IntegrationAudience:
     """The removals and the unwatched list of one integration's approvals."""
 
-    REMIND_DAYS = 30
+    REMIND_DAYS = UnwatchedRows.REMIND_DAYS
 
     def __init__(self, conn: sqlite3.Connection, approvals: PersonApprovals, now: datetime | None = None) -> None:
         integration_registry.get(approvals.integration)
 
         self._conn = conn
         self._approvals = approvals
-        self._now = now or datetime.now(timezone.utc)
+        self._rows = UnwatchedRows(conn, "integration_unwatched", {"integration": approvals.integration}, now)
 
     # ---- one person's own removals ----
 
@@ -97,27 +98,19 @@ class IntegrationAudience:
         titles = {target_id: title for held in self._holdings().values() for target_id, title in held.items()}
         items = []
 
-        for row in self._conn.execute(
-            "SELECT * FROM integration_unwatched WHERE integration = ? AND kind = ? ORDER BY since, target_id",
-            (self._approvals.integration, self._approvals.kind),
-        ):
-            kept_days = (self._now - self._parse(row["kept_at"])).days if row["kept_at"] else None
-
-            if kept_days is not None and kept_days < self.REMIND_DAYS:
-                continue
-
+        for row in self._rows.due(self._approvals.kind):
             items.append({
-                "kind": row["kind"],
-                "target_id": row["target_id"],
-                "title": titles.get(row["target_id"], row["target_id"]),
-                "since": iso_utc(row["since"]),
-                "days": max(0, (self._now - self._parse(row["since"])).days),
-                "reminder": kept_days is not None,
+                "kind": row.kind,
+                "target_id": row.target_id,
+                "title": titles.get(row.target_id, row.target_id),
+                "since": iso_utc(row.since),
+                "days": row.days,
+                "reminder": row.reminder,
                 "removed_by": [r[0] for r in self._conn.execute(
                     "SELECT u.display_name FROM integration_removed r JOIN users u ON u.id = r.user_id "
                     "WHERE r.integration = ? AND r.kind = ? AND r.target_id = ? "
                     "ORDER BY u.display_name COLLATE NOCASE",
-                    (self._approvals.integration, self._approvals.kind, row["target_id"]))],
+                    (self._approvals.integration, self._approvals.kind, row.target_id))],
             })
 
         return items
@@ -125,10 +118,7 @@ class IntegrationAudience:
     def keep(self, target_id: str) -> Notice:
         """The parent wants the approval kept: hide its row for REMIND_DAYS."""
         with db.transaction(self._conn):
-            changed = self._conn.execute(
-                "UPDATE integration_unwatched SET kept_at = ? WHERE integration = ? AND kind = ? AND target_id = ?",
-                (self._stamp(), self._approvals.integration, self._approvals.kind, target_id),
-            ).rowcount
+            changed = self._rows.keep(self._approvals.kind, target_id)
 
         if not changed:
             raise ServiceError("integrations.unwatched.not_found", "That is no longer on the list.", status=404)
@@ -182,27 +172,8 @@ class IntegrationAudience:
             for user_id, held in holdings.items() if user_id in switched_on
             for target_id in held if (user_id, target_id) not in still_removed
         }
-        unwatched = approved - watched
-        known = {row[0] for row in self._conn.execute(
-            "SELECT target_id FROM integration_unwatched WHERE integration = ? AND kind = ?", (key, kind))}
-
-        for target_id in sorted(known - unwatched):
-            changes.append(("DELETE FROM integration_unwatched WHERE integration = ? AND kind = ? AND target_id = ?",
-                            (key, kind, target_id)))
-
-        for target_id in sorted(unwatched - known):
-            changes.append(("INSERT OR IGNORE INTO integration_unwatched (integration, kind, target_id, since) "
-                            "VALUES (?, ?, ?, ?)", (key, kind, target_id, self._stamp())))
-
-        return changes
+        return changes + self._rows.changes(kind, approved - watched)
 
     def _apply(self, changes: list[tuple[str, tuple]]) -> None:
         for sql, params in changes:
             self._conn.execute(sql, params)
-
-    def _stamp(self) -> str:
-        return self._now.strftime("%Y-%m-%dT%H:%M:%SZ")
-
-    @staticmethod
-    def _parse(value: str) -> datetime:
-        return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)

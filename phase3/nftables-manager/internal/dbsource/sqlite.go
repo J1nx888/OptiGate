@@ -23,8 +23,7 @@ import (
 	"strings"
 	"time"
 
-	_ "modernc.org/sqlite"
-
+	"github.com/J1nx888/parental_proxy/phase3/gocommon/sqlitedb"
 	"github.com/J1nx888/parental_proxy/phase3/nftables-manager/internal/policy"
 )
 
@@ -58,70 +57,173 @@ type desiredPolicyWire struct {
 	// never redirect any device to Squid no matter how many devices had
 	// bump_enabled set.
 	Bump []string `json:"bump"`
+
+	// DNS-pinned connections' blocking (internal #134 phase 2): the devices that
+	// block, and the allow-listed destinations (IPv4 CIDRs). Absent from a
+	// policy an older controller wrote, so empty: nothing blocks.
+	PinEnforce  []string `json:"pin_enforce"`
+	PinExpected []string `json:"pin_expected"`
+
+	// The tunnel addresses checked like authenticated devices (internal #214).
+	// Absent from an older controller's policy, so empty.
+	TunnelPin []string `json:"tunnel_pin"`
+
+	// Set while interception is turned off from the dashboard (internal #142).
+	InterceptionOff bool `json:"interception_off"`
 }
 
-// ReadDesiredPolicy opens dbPath read-only and reads the current
-// desired_policy_json column from interception_runtime's singleton
-// row. Returns ErrNoDesiredPolicy (see its own doc comment) if the row
-// or column doesn't exist/isn't set yet -- callers must NOT treat that
-// the same as a real, controller-computed empty policy.
-func ReadDesiredPolicy(dbPath string) (policy.DesiredPolicy, error) {
-	// _busy_timeout=5000 matches common/db.py's own PRAGMA
-	// busy_timeout=5000 on the Python side (this driver, modernc.org/
-	// sqlite, accepts a bare _busy_timeout DSN query param, applied as
-	// `pragma busy_timeout = <ms>`). Without this, a SQLITE_BUSY here
-	// fails immediately instead of waiting for whichever other process
-	// (dashboard, proxy, controller's own Python connection, which
-	// already sets this) briefly holds the write lock.
-	db, err := sql.Open("sqlite", "file:"+dbPath+"?mode=ro&_busy_timeout=5000")
-	if err != nil {
-		return policy.DesiredPolicy{}, fmt.Errorf("open %s: %w", dbPath, err)
-	}
-	defer db.Close()
+// Store is this process's connection to the shared database for one poll
+// cycle: every read and write in the cycle shares it, and the next cycle
+// opens a new one, so a database file put back by hand is picked up within
+// one poll interval. It used to open a handle per call, about 7 a cycle
+// (internal #463).
+type Store struct {
+	db *sql.DB
+}
 
-	var raw sql.NullString
-	err = db.QueryRow(
-		"SELECT desired_policy_json FROM interception_runtime WHERE singleton_id = 1",
-	).Scan(&raw)
-	if err == sql.ErrNoRows {
-		return policy.DesiredPolicy{}, ErrNoDesiredPolicy
-	}
+// Open returns a Store on dbPath. Nothing is read until a method runs.
+func Open(dbPath string) (*Store, error) {
+	db, err := sqlitedb.Open(dbPath, sqlitedb.ReadWriteCreate)
 	if err != nil {
-		return policy.DesiredPolicy{}, fmt.Errorf("query interception_runtime: %w", err)
+		return nil, err
 	}
-	if !raw.Valid {
-		return policy.DesiredPolicy{}, ErrNoDesiredPolicy
+
+	db.SetMaxOpenConns(1)
+	return &Store{db: db}, nil
+}
+
+// Close releases the connection.
+func (s *Store) Close() error {
+	return s.db.Close()
+}
+
+// Policy is one read of desired_policy_json: the sets to enforce and
+// whether interception is turned off from the dashboard (internal #142).
+type Policy struct {
+	Sets            policy.DesiredPolicy
+	InterceptionOff bool
+}
+
+// ReadPolicy reads and parses desired_policy_json once. Returns
+// ErrNoDesiredPolicy (see its own doc comment) if the row or column
+// doesn't exist/isn't set yet -- callers must NOT treat that the same as
+// a real, controller-computed empty policy, and must treat it as
+// interception on.
+func (s *Store) ReadPolicy() (Policy, error) {
+	raw, err := s.readDesiredPolicyJSON()
+	if err != nil {
+		return Policy{}, err
 	}
 
 	var wire desiredPolicyWire
-	if err := json.Unmarshal([]byte(raw.String), &wire); err != nil {
-		return policy.DesiredPolicy{}, fmt.Errorf("parse desired_policy_json: %w", err)
+	if err := json.Unmarshal([]byte(raw), &wire); err != nil {
+		return Policy{}, fmt.Errorf("parse desired_policy_json: %w", err)
 	}
 
-	return policy.DesiredPolicy{
+	sets := policy.DesiredPolicy{
 		Authenticated:   validIPv4s("authenticated", wire.Authenticated),
 		Unauthenticated: validIPv4s("unauthenticated", wire.Unauthenticated),
 		Bypass:          validIPv4s("bypass", wire.Bypass),
 		Quarantine:      validIPv4s("quarantine", wire.Quarantine),
 		Bump:            validIPv4s("bump", wire.Bump),
-	}, nil
+		PinEnforce:      validIPv4s("pin_enforce", wire.PinEnforce),
+		PinExpected:     validIPv4Nets("pin_expected", wire.PinExpected),
+		TunnelPin:       validIPv4s("tunnel_pin", wire.TunnelPin),
+	}
+	return Policy{Sets: sets, InterceptionOff: wire.InterceptionOff}, nil
+}
+
+// readDesiredPolicyJSON returns the desired_policy_json column, or
+// ErrNoDesiredPolicy when the row or the value is missing.
+func (s *Store) readDesiredPolicyJSON() (string, error) {
+	var raw sql.NullString
+	err := s.db.QueryRow(
+		"SELECT desired_policy_json FROM interception_runtime WHERE singleton_id = 1",
+	).Scan(&raw)
+	if err == sql.ErrNoRows {
+		return "", ErrNoDesiredPolicy
+	}
+	if err != nil {
+		return "", fmt.Errorf("query interception_runtime: %w", err)
+	}
+	if !raw.Valid {
+		return "", ErrNoDesiredPolicy
+	}
+	return raw.String, nil
 }
 
 // validIPv4s drops any entry that isn't a well-formed IPv4 address,
 // logging each one dropped, so a single malformed entry (a Python-side
 // bug, encoding issue, or a future non-IPv4 device record) can't fail
 // policy.Reconcile's downstream atomic knftables transaction and block
-// every OTHER legitimate change computed that cycle.
+// every OTHER legitimate change computed that cycle. Each kept entry is
+// written in dotted form: an IPv4-mapped `::ffff:192.168.1.10` passes the
+// check but nft refuses it in an IPv4 set (internal #463).
 func validIPv4s(setName string, ips []string) []string {
 	out := make([]string, 0, len(ips))
-	for _, ip := range ips {
-		if net.ParseIP(ip).To4() == nil {
-			log.Printf("dropping malformed IPv4 entry %q from desired %s set", ip, setName)
+	for _, value := range ips {
+		ip := net.ParseIP(value).To4()
+		if ip == nil {
+			log.Printf("dropping malformed IPv4 entry %q from desired %s set", value, setName)
 			continue
 		}
-		out = append(out, ip)
+		out = append(out, ip.String())
 	}
 	return out
+}
+
+// validIPv4Nets keeps the IPv4 networks of `nets` in their canonical form
+// (the network address and prefix, or a bare address for a /32: how nft
+// lists an interval set's elements, so ReadActual's diff matches) and logs
+// and drops anything else.
+//
+// A network that overlaps one kept earlier is dropped too: nft refuses
+// overlapping intervals, and ApplyDiffs runs every set's changes in one
+// transaction, so one overlap would stop every set from updating. The
+// dashboard refuses overlaps when they are entered.
+func validIPv4Nets(setName string, nets []string) []string {
+	out := make([]string, 0, len(nets))
+	var kept []*net.IPNet
+	for _, value := range nets {
+		network := parseIPv4Net(value)
+		if network == nil {
+			log.Printf("dropping malformed IPv4 network %q from desired %s set", value, setName)
+			continue
+		}
+		if overlapsAny(network, kept) {
+			log.Printf("dropping IPv4 network %q from desired %s set: it overlaps another", value, setName)
+			continue
+		}
+		kept = append(kept, network)
+		if ones, _ := network.Mask.Size(); ones == 32 {
+			out = append(out, network.IP.String())
+		} else {
+			out = append(out, network.String())
+		}
+	}
+	return out
+}
+
+// parseIPv4Net is `value` (a CIDR, or a bare address meaning /32) as its
+// network, or nil.
+func parseIPv4Net(value string) *net.IPNet {
+	if ip := net.ParseIP(value).To4(); ip != nil {
+		return &net.IPNet{IP: ip, Mask: net.CIDRMask(32, 32)}
+	}
+	_, network, err := net.ParseCIDR(value)
+	if err != nil || network.IP.To4() == nil {
+		return nil
+	}
+	return &net.IPNet{IP: network.IP.To4(), Mask: network.Mask}
+}
+
+func overlapsAny(network *net.IPNet, others []*net.IPNet) bool {
+	for _, other := range others {
+		if other.Contains(network.IP) || network.Contains(other.IP) {
+			return true
+		}
+	}
+	return false
 }
 
 // SNATSettings is the dashboard-controlled source-NAT feature, read
@@ -144,30 +246,12 @@ type SNATSettings struct {
 // ReadSNATSettings reads the SNAT feature's two settings. A missing
 // settings row is not an error (Enabled=false, no subnets) -- only a
 // failure to open or query the database is.
-func ReadSNATSettings(dbPath string) (SNATSettings, error) {
-	db, err := sql.Open("sqlite", "file:"+dbPath+"?mode=ro&_busy_timeout=5000")
-	if err != nil {
-		return SNATSettings{}, fmt.Errorf("open %s: %w", dbPath, err)
-	}
-	defer db.Close()
-
-	get := func(key string) (string, error) {
-		var v sql.NullString
-		err := db.QueryRow("SELECT value FROM settings WHERE key = ?", key).Scan(&v)
-		if err == sql.ErrNoRows {
-			return "", nil
-		}
-		if err != nil {
-			return "", fmt.Errorf("read setting %q: %w", key, err)
-		}
-		return v.String, nil
-	}
-
-	enabled, err := get("snat_enabled")
+func (s *Store) ReadSNATSettings() (SNATSettings, error) {
+	enabled, err := s.readSetting("snat_enabled")
 	if err != nil {
 		return SNATSettings{}, err
 	}
-	network, err := get("local_network")
+	network, err := s.readSetting("local_network")
 	if err != nil {
 		return SNATSettings{}, err
 	}
@@ -177,18 +261,19 @@ func ReadSNATSettings(dbPath string) (SNATSettings, error) {
 	}, nil
 }
 
-// ParseIPv4CIDRs splits a space-separated CIDR list (the format the
-// dashboard's local_network setting is saved in) and returns the valid
-// IPv4 entries in network form, sorted and de-duplicated so an unchanged
-// setting always produces an identical slice.
 // lastIgnoredLocalNetwork is the local_network value whose invalid entries
 // were last logged, so the warning appears once per change rather than
 // every poll (internal #91).
 var lastIgnoredLocalNetwork string
 
+// ParseIPv4CIDRs splits a space-separated CIDR list (the format the
+// dashboard's local_network setting is saved in) and returns the valid
+// IPv4 entries in network form, sorted and de-duplicated so an unchanged
+// setting always produces an identical slice. A network inside another is
+// left out: it adds nothing, and nft refuses overlapping elements in an
+// interval set, so lan_v4 would never load (internal #463).
 func ParseIPv4CIDRs(raw string) []string {
-	seen := map[string]bool{}
-	var out []string
+	var networks []*net.IPNet
 	logIgnored := raw != lastIgnoredLocalNetwork
 	for _, field := range strings.Fields(raw) {
 		_, ipnet, err := net.ParseCIDR(field)
@@ -199,11 +284,24 @@ func ParseIPv4CIDRs(raw string) []string {
 			}
 			continue
 		}
-		cidr := ipnet.String()
-		if !seen[cidr] {
-			seen[cidr] = true
-			out = append(out, cidr)
+		networks = append(networks, ipnet)
+	}
+
+	// Widest first: two IPv4 networks that overlap are nested, so each one
+	// that overlaps a kept network lies inside it (or repeats it).
+	sort.SliceStable(networks, func(i, j int) bool {
+		iOnes, _ := networks[i].Mask.Size()
+		jOnes, _ := networks[j].Mask.Size()
+		return iOnes < jOnes
+	})
+	var kept []*net.IPNet
+	var out []string
+	for _, network := range networks {
+		if overlapsAny(network, kept) {
+			continue
 		}
+		kept = append(kept, network)
+		out = append(out, network.String())
 	}
 	sort.Strings(out)
 	return out
@@ -224,16 +322,7 @@ func ParseIPv4CIDRs(raw string) []string {
 // nftables-manager keep refreshing its own "last healthy" timestamp
 // forever, defeating the dashboard's staleness check
 // (dashboard/dashboard.py's _is_stale).
-func WriteHealth(dbPath, mode string, failReason error) error {
-	// _busy_timeout=5000: see ReadDesiredPolicy's own comment above --
-	// this write path races dashboard/proxy/controller's own writes to
-	// the same file, so it needs the same wait-for-the-lock behavior.
-	db, err := sql.Open("sqlite", dbPath+"?_busy_timeout=5000")
-	if err != nil {
-		return fmt.Errorf("open %s: %w", dbPath, err)
-	}
-	defer db.Close()
-
+func (s *Store) WriteHealth(mode string, failReason error) error {
 	var reason sql.NullString
 	if failReason != nil {
 		reason = sql.NullString{String: failReason.Error(), Valid: true}
@@ -244,7 +333,7 @@ func WriteHealth(dbPath, mode string, failReason error) error {
 		healthyAt = sql.NullString{String: nowISO(), Valid: true}
 	}
 
-	_, err = db.Exec(
+	_, err := s.db.Exec(
 		"INSERT INTO interception_runtime (singleton_id, nft_mode, nft_last_healthy_at, nft_fail_reason, nft_last_reported_at) "+
 			"VALUES (1, ?, ?, ?, ?) "+
 			"ON CONFLICT(singleton_id) DO UPDATE SET nft_mode = excluded.nft_mode, "+
@@ -263,6 +352,19 @@ func WriteHealth(dbPath, mode string, failReason error) error {
 	return nil
 }
 
+// readSetting returns a setting's value, or "" when there is no row.
+func (s *Store) readSetting(key string) (string, error) {
+	var v sql.NullString
+	err := s.db.QueryRow("SELECT value FROM settings WHERE key = ?", key).Scan(&v)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read setting %q: %w", key, err)
+	}
+	return v.String, nil
+}
+
 // nowISO matches common/db.py's now_iso() format exactly
 // ("%Y-%m-%dT%H:%M:%SZ") -- other code in this project relies on that
 // format being lexicographically comparable (see db.py's
@@ -271,5 +373,10 @@ func WriteHealth(dbPath, mode string, failReason error) error {
 // that later compares nft_last_healthy_at against a Python-written
 // timestamp.
 func nowISO() string {
-	return time.Now().UTC().Format("2006-01-02T15:04:05") + "Z"
+	return isoAt(time.Now())
+}
+
+// isoAt is nowISO's format for any instant.
+func isoAt(t time.Time) string {
+	return t.UTC().Format("2006-01-02T15:04:05") + "Z"
 }

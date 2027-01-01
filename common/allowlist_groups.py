@@ -5,7 +5,7 @@ Write-through by design: a group's scope (`allowlist_groups.is_global`
 plus its user_/group_/device_allowlist_groups rows) is copied into every
 member's own `is_global` and user_/group_/device_adguard_allowlist rows
 whenever either changes. Enforcement -- matching.device_allowlist_reason()
-and controller/adguard_sync.py -- keeps reading the per-entry rows it
+and controller/dns_rules.py -- keeps reading the per-entry rows it
 always has, so grouping can't change what gets allowed except through the
 same rows an admin could already set by hand. The dashboard doesn't offer
 per-entry scope editing for a grouped entry, so the copies can't drift.

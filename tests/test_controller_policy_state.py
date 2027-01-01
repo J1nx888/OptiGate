@@ -36,6 +36,10 @@ def test_empty_db_yields_all_empty_sets(conn):
         "bypass": [],
         "quarantine": [],
         "bump": [],
+        "pin_enforce": [],
+        # The allow-list's starting entries (internal #134 phase 2).
+        "pin_expected": sorted(cidr for cidr, _ in db.DNS_PIN_EXPECTED_SEED),
+        "tunnel_pin": [],
     }
 
 
@@ -221,7 +225,7 @@ def test_orphaned_binding_still_goes_to_quarantine_under_a_global_lockout_schedu
 def test_device_with_no_binding_is_excluded_from_every_set(conn):
     _add_device(conn, "aa:bb:cc:dd:ee:01")
     policy = compute_desired_policy(conn)
-    assert all(ips == [] for ips in policy.values())
+    assert all(ips == [] for name, ips in policy.items() if name != "pin_expected")
 
 
 def test_output_is_sorted(conn):
@@ -480,3 +484,93 @@ def test_write_desired_policy_does_not_write_an_unchanged_policy_again(conn):
     write_desired_policy(conn, policy)
 
     assert conn.total_changes == before
+
+
+# ---- DNS-pinned connections' blocking (internal #134 phase 2) ----
+
+def _user(conn, name="kid", enforce=0):
+    return conn.execute(
+        "INSERT INTO users (username, display_name, password_hash, dns_pin_enforce, created_at) "
+        "VALUES (?, ?, 'x', ?, ?)", (name, name, enforce, db.now_iso())).lastrowid
+
+
+def test_a_device_blocks_by_its_own_switch_or_its_persons(conn):
+    kid = _user(conn, "kid", enforce=1)
+    _add_device(conn, "aa:bb:cc:dd:ee:01", is_authenticated=1)
+    _add_device(conn, "aa:bb:cc:dd:ee:02", is_authenticated=1)
+    _add_device(conn, "aa:bb:cc:dd:ee:03", is_authenticated=1)
+    conn.execute("UPDATE devices SET user_id = ? WHERE mac_address = 'aa:bb:cc:dd:ee:01'", (kid,))
+    conn.execute("UPDATE devices SET dns_pin_enforce = 1 WHERE mac_address = 'aa:bb:cc:dd:ee:02'")
+    for n, mac in enumerate(("aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:02", "aa:bb:cc:dd:ee:03"), start=1):
+        _bind(conn, mac, f"192.168.1.{n}")
+
+    policy = compute_desired_policy(conn)
+
+    assert policy["pin_enforce"] == ["192.168.1.1", "192.168.1.2"]
+
+
+def test_only_an_authenticated_device_blocks(conn):
+    _add_device(conn, "aa:bb:cc:dd:ee:01", is_authenticated=0)
+    conn.execute("UPDATE devices SET dns_pin_enforce = 1")
+    _bind(conn, "aa:bb:cc:dd:ee:01", "192.168.1.5")
+    assert compute_desired_policy(conn)["pin_enforce"] == []
+
+
+def test_the_allow_list_is_the_policys_expected_set(conn):
+    conn.execute("DELETE FROM dns_pin_expected")
+    conn.execute("INSERT INTO dns_pin_expected (cidr, note, created_at) VALUES ('203.0.113.0/24', 'x', ?)",
+                 (db.now_iso(),))
+    assert compute_desired_policy(conn)["pin_expected"] == ["203.0.113.0/24"]
+
+
+# ---- Tunnel peers in the pinning check (internal #214) ----
+
+def _peer(conn, mac, address, key_byte):
+    device_id = conn.execute("SELECT id FROM devices WHERE mac_address = ?", (mac,)).fetchone()["id"]
+    conn.execute(
+        "INSERT INTO tunnel_peers (device_id, address, public_key, created_at) VALUES (?, ?, ?, ?)",
+        (device_id, address, chr(key_byte) * 43 + "=", db.now_iso()),
+    )
+
+
+def test_authenticated_tunnel_peers_are_checked_and_may_block(conn):
+    db.set_setting(conn, "tunnel_enabled", "1")
+    _add_device(conn, "aa:bb:cc:dd:ee:01", is_authenticated=1)
+    _add_device(conn, "aa:bb:cc:dd:ee:02", is_authenticated=1)
+    _add_device(conn, "aa:bb:cc:dd:ee:03", is_authenticated=0)
+    conn.execute("UPDATE devices SET dns_pin_enforce = 1 WHERE mac_address != 'aa:bb:cc:dd:ee:02'")
+    _peer(conn, "aa:bb:cc:dd:ee:01", "10.214.0.2", ord("A"))
+    _peer(conn, "aa:bb:cc:dd:ee:02", "10.214.0.3", ord("B"))
+    _peer(conn, "aa:bb:cc:dd:ee:03", "10.214.0.4", ord("C"))
+
+    policy = compute_desired_policy(conn)
+
+    assert policy["tunnel_pin"] == ["10.214.0.2", "10.214.0.3"]
+    assert policy["pin_enforce"] == ["10.214.0.2"]
+    assert policy["authenticated"] == []
+
+
+def test_no_tunnel_addresses_while_the_feature_is_off(conn):
+    _add_device(conn, "aa:bb:cc:dd:ee:01", is_authenticated=1)
+    _peer(conn, "aa:bb:cc:dd:ee:01", "10.214.0.2", ord("A"))
+    assert compute_desired_policy(conn)["tunnel_pin"] == []
+
+
+def test_a_paused_tunnel_peer_is_quarantined_away_from_home_too(conn):
+    """internal #463: a paused or locked-out device's tunnel address was in no
+    set, so the firewall and the DNS quarantine rule both missed it."""
+    db.set_setting(conn, "tunnel_enabled", "1")
+    _add_device(conn, "aa:bb:cc:dd:ee:01", is_authenticated=1)
+    _add_device(conn, "aa:bb:cc:dd:ee:02", is_authenticated=1)
+    _peer(conn, "aa:bb:cc:dd:ee:01", "10.214.0.2", ord("A"))
+    _peer(conn, "aa:bb:cc:dd:ee:02", "10.214.0.3", ord("B"))
+    user_id = conn.execute(
+        "INSERT INTO users (username, display_name, password_hash, created_at, paused_at) VALUES ('kid', 'Kid', 'h', ?, ?)",
+        (db.now_iso(), db.now_iso()),
+    ).lastrowid
+    conn.execute("UPDATE devices SET user_id = ? WHERE mac_address = 'aa:bb:cc:dd:ee:01'", (user_id,))
+
+    policy = compute_desired_policy(conn)
+
+    assert policy["quarantine"] == ["10.214.0.2"]
+    assert policy["tunnel_pin"] == ["10.214.0.3"]

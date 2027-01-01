@@ -11,13 +11,13 @@ import db
 
 def _count_init_runs(monkeypatch) -> list[int]:
     runs: list[int] = []
-    real = db._migrate
+    real = db._apply_migrations
 
     def counting(conn):
         runs.append(1)
         real(conn)
 
-    monkeypatch.setattr(db, "_migrate", counting)
+    monkeypatch.setattr(db, "_apply_migrations", counting)
     return runs
 
 

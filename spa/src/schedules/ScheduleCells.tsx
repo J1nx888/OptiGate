@@ -93,7 +93,7 @@ export function ScheduleTargets({ targets }: { targets: ScheduleRow['targets'] }
   );
 }
 
-/** "Active now, until …" (and "shifted on" when a Shift mode now holds it). */
+/** "Active now, until …", and whether it was chosen for now. */
 export function NowMarker({
   on,
   until,

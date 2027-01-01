@@ -26,6 +26,7 @@ The `dashboard-tls` service: HAProxy on port 8787 that serves the dashboard over
 | TLS versions or ciphers | `global` section of `dashboard-tls/haproxy.cfg` | `tests/test_dashboard_tls_front.py::test_tls_is_at_least_1_2` |
 | Paths that stay on plain HTTP | `http-request redirect ... unless { path /ca-cert }` in `frontend dashboard_http` | `tests/test_dashboard_tls_front.py::test_plain_http_is_redirected_to_https_except_the_ca_download` |
 | Headers passed to the app | `frontend dashboard_https` and `frontend dashboard_http` | `_waitress_options()` in `dashboard/dashboard.py`; `tests/test_dashboard_tls_front.py::test_https_frontend_sets_forwarded_headers_from_the_real_connection`, `tests/test_dashboard_tls_front.py::test_dashboard_trusts_forwarded_headers_only_from_the_local_front` |
+| Request body limits | `txn.body_cap` lines in `frontend dashboard_https`; the flat caps in `frontend dashboard_http` and `kids.cfg` | the matching constants (`dashboard.py` `ADMIN_MAX_BODY_BYTES`, `KidsFront.MAX_BODY_BYTES`, `RESTORE_REQUEST_MAX_BYTES`, `UPLOAD_LIMIT_BYTES`); `tests/test_request_body_limits.py` |
 | The app's internal port | `DASHBOARD_PORT=8788` in the `dashboard` service | `server app 127.0.0.1:8788` in `haproxy.cfg`; `tests/test_dashboard_tls_front.py::test_both_frontends_reach_the_dashboard_on_its_internal_port`, `tests/test_dashboard_tls_front.py::test_compose_keeps_the_ca_key_out_of_dashboard_tls` |
 | The public port 8787 | `bind "${DASHBOARD_BIND}:8787"` | `setup.sh` (block-page URL, firewall list, final check); `.env.example`; `tests/test_dashboard_tls_front.py::test_one_public_port_routes_tls_and_plain_http_by_their_first_bytes`; [deployment.md](deployment.md) |
 | Certificate path or reload trigger | `dashboard-tls/entrypoint.sh` | `DEFAULT_TLS_PATH` (`OG_DASHBOARD_TLS_PATH`) in `dashboard/dashboard_tls.py`; `tests/test_dashboard_tls_front.py::test_entrypoint_waits_for_the_certificate_and_reloads_on_change` |
@@ -70,9 +71,23 @@ The two internal hops are Unix sockets in the container's private `/tmp`, carryi
 | `frontend dashboard_in` | `mode tcp`, `option tcplog`, `bind "${DASHBOARD_BIND}:8787"`, `tcp-request inspect-delay 5s`, `tcp-request content accept if { req.ssl_hello_type 1 }`, `tcp-request content accept if HTTP` (plain HTTP is accepted as soon as its request line is visible, so it never waits out the delay), `use_backend to_https if { req.ssl_hello_type 1 }`, `default_backend to_http` |
 | `backend to_https` | `server https /tmp/dashboard-https.sock send-proxy-v2` |
 | `backend to_http` | `server http /tmp/dashboard-http.sock send-proxy-v2` |
-| `frontend dashboard_https` | `mode http`, `option httplog`, `bind /tmp/dashboard-https.sock accept-proxy ssl crt /tls/dashboard.pem alpn http/1.1`, `http-request del-header X-Forwarded-For`, `http-request set-header X-Forwarded-For %[src]`, `http-request set-header X-Forwarded-Proto https` |
-| `frontend dashboard_http` | `mode http`, `option httplog`, `bind /tmp/dashboard-http.sock accept-proxy`, `http-request redirect scheme https code 302 unless { path /ca-cert }`, the same two X-Forwarded-For lines, `X-Forwarded-Proto http` |
-| `backend dashboard` | `mode http`, `server app 127.0.0.1:8788` |
+| `frontend dashboard_https` | `mode http`, `option httplog`, `bind /tmp/dashboard-https.sock accept-proxy ssl crt /tls/dashboard.pem alpn http/1.1`, `http-request del-header X-Forwarded-For`, `http-request set-header X-Forwarded-For %[src]`, `http-request set-header X-Forwarded-Proto https`, then the body limits (below) |
+| `frontend dashboard_http` | `mode http`, `option httplog`, `bind /tmp/dashboard-http.sock accept-proxy`, `http-request redirect scheme https code 302 unless { path /ca-cert }`, no chunked body and none over 1 MiB, the same two X-Forwarded-For lines, `X-Forwarded-Proto http` |
+| `backend dashboard` | `mode http`, `compression algo gzip`, `compression type text/javascript application/javascript text/css`, `server app 127.0.0.1:8788` |
+| `backend dashboard_uploads` | bodies over 8 MiB: `timeout queue 15s`, a JSON 503 (`request.upload_busy`), `server app 127.0.0.1:8788 maxconn 1` |
+
+**Compression:** both fronts gzip the SPA's JS and CSS (about a quarter of their size), and nothing else. A compressed answer that mixes a secret (a session, a CSRF token) with text a client can steer leaks the secret through its length (BREACH), so pages and API answers go out as they are. HAProxy also leaves an HTTP/1.0 answer alone; waitress answers HTTP/1.1. Guard: `tests/test_dashboard_tls_front.py::test_only_javascript_and_css_are_compressed`.
+
+**Body limits:** waitress stores a whole request body before Flask sees it, so the front refuses an oversized one first. A chunked body is refused (400): no client of the box sends one, and its size isn't known up front. Otherwise `txn.body_cap` is the largest body the path takes, and a larger `Content-Length` gets 413:
+
+| Paths | Cap | Matches |
+|---|---|---|
+| everything else | 8 MiB | `dashboard.py` `ADMIN_MAX_BODY_BYTES` |
+| the kids' paths (`acl kid_path`, the same list as `kids.cfg`) | 1 MiB | `KidsFront.MAX_BODY_BYTES` |
+| `/api/v1/settings/backup/restore` and `.../restore/preview`, with an `og_session` cookie | 50 MB + 1 MiB | `services/settings_backup.RESTORE_REQUEST_MAX_BYTES` |
+| `/api/v1/away-from-home/app`, with an `og_session` cookie | 201 MiB | `services/managed_app.UPLOAD_LIMIT_BYTES` |
+
+The cookie is only checked for being there, so it can be made up, and the dashboard can check the session only once the body is stored. A body over 8 MiB, which only the two uploads may send, therefore goes through `backend dashboard_uploads`, one at a time: the next waits unread for 15 s, then gets 503 `request.upload_busy`. A device that holds that one place keeps a parent's own large upload waiting, but nothing else. Guard: `tests/test_request_body_limits.py`.
 
 `%[src]` in the inner frontends is the address from the PROXY header, the real client. The redirect keeps the request's Host header and path, so `http://192.0.2.10:8787/blocked` becomes `https://192.0.2.10:8787/blocked`. It's a 302, not a 301, so browsers don't cache it forever. There's no HSTS header.
 
@@ -80,19 +95,21 @@ Why both protocols on one port: some phone browsers upgrade every typed address 
 
 ## The kids' front (kids-tls)
 
-A second service, `kids-tls`, runs the same image with `dashboard-tls/kids.cfg` (internal #174, design in the internal design notes). It owns port 443 for `https://optigate.home`, the kids' origin: the landing page, the Watch page and (when built) the Kids Dashboard. It is a service of its own so that a problem on port 443 never takes the admin port down.
+A second service, `kids-tls`, runs the same image with `dashboard-tls/kids.cfg` (design in the internal design notes). It owns port 443 for `https://optigate.home`, the kids' origin: the landing page, the Watch page and (when built) the Kids Dashboard. It is a service of its own so that a problem on port 443 never takes the admin port down.
 
 | Piece | Detail |
 |---|---|
 | Bind | `0.0.0.0:443 ssl crt /tls/dashboard.pem strict-sni`: a handshake for any name the certificate does not carry, or with no name, is refused before a certificate is shown. Every DNS-blocked domain resolves to this box, so this is what keeps a blocked HTTPS site a plain connection failure |
 | Refused paths | any path containing `..`, `//` or `%` gets 400 before the list is read (`path_beg` compares the path as sent) |
-| Passed to the app (`127.0.0.1:8788`) | `/kids`, `/watch`, `/kids/manifest.webmanifest`, `/blocked`, `/blocked/request-approval`, `/ca-cert` (internal #209), and the prefixes `/kids/api/v1/`, `/watch/api/v1/`, `/watch/yt/`, `/app/assets/`, `/static/icons/`; each marked `X-OptiGate-Front: kids` |
+| Refused bodies | a chunked body (400) and any `Content-Length` over 1 MiB (413), the dashboard's own `KidsFront.MAX_BODY_BYTES`. The OptiGate app's largest request is a 256 KB part of a photo or video |
+| Passed to the app (`127.0.0.1:8788`) | `/kids`, `/watch`, `/kids/manifest.webmanifest`, `/kids/push-worker.js`, `/blocked`, `/blocked/request-approval`, `/ca-cert`, and the prefixes `/kids/api/v1/`, `/watch/api/v1/`, `/watch/yt/`, `/app/assets/`, `/static/icons/`, `/managed/api/v1/`; each marked `X-OptiGate-Front: kids` |
+| Compression | JS and CSS only, as on the admin port ([above](#sections)) |
 | Everything else | the landing page server on `127.0.0.1:8789` (`block_page_server.start_behind_front()`) |
 | Headers | a client's `X-Forwarded-For` and `X-OptiGate-Front` are replaced, as on the admin port (which sets `X-OptiGate-Front: admin`) |
 | Second check | `dashboard/kids_front.py` `KidsFront.guard()`: the app answers 404 to any request marked `kids` outside the same list, so an admin route stays unreachable even if `kids.cfg` is edited badly |
 | Privileges | `cap_drop: ALL` + `cap_add: NET_BIND_SERVICE`, no `no-new-privileges`: binding 443 as `proxy` needs the file capability on `/usr/local/sbin/haproxy-lowport`, a copy of the binary that only this service runs (`HAPROXY_BIN`, `HAPROXY_CFG`) |
 
-The list exists twice on purpose, in `kids.cfg` and in `KidsFront`; `tests/test_kids_front.py::test_the_fronts_path_list_is_the_dashboards_own` keeps them equal. To add a kids' path, change both.
+The list exists three times on purpose, in `kids.cfg`, in `haproxy.cfg`'s body limits and in `KidsFront`; `tests/test_kids_front.py::test_the_fronts_path_list_is_the_dashboards_own` and `tests/test_request_body_limits.py::test_the_admin_ports_path_lists_are_the_dashboards_own` keep them equal. To add a kids' path, change all three.
 
 The box's own address is not served on 443: browsers send no name for an address, and `strict-sni` refuses it.
 
@@ -175,9 +192,9 @@ waitress in the dashboard is configured by `_waitress_options(host, port)`:
 As a result, `request.remote_addr` is the real client and `request.scheme`/`request.is_secure` reflect the browser's scheme. That address is load-bearing:
 
 - the admin login rate limiter (`/api/v1/auth/login`) keys on it;
-- `/blocked` shows the requesting device's own latest denial (internal #71) and `/blocked/request-approval` checks it;
+- `/blocked` shows the requesting device's own latest denial and `/blocked/request-approval` checks it;
 - the Watch page (`/watch`, `/watch/api/v1`) identifies the child's device by it ([../dashboard/watch-backend.md](../dashboard/watch-backend.md));
-- the whole-house pause uses it to keep the admin's own device online (internal #76).
+- the whole-house pause uses it to keep the admin's own device online.
 
 The SPA session cookie gets the `Secure` flag from `request.is_secure`, which is true whenever the browser came in over HTTPS through this front. Any process on the box can also connect to `127.0.0.1:8788` directly and set these headers; local code is already trusted with much more.
 
@@ -188,13 +205,14 @@ The SPA session cookie gets the `Secure` flag from `request.is_secure`, which is
 | `127.0.0.1` (default) | only this machine reaches the dashboard; remote admin uses `ssh -L 8787:127.0.0.1:8787 <user>@<box>` and `https://127.0.0.1:8787/` |
 | `0.0.0.0` | every LAN device reaches `https://<box>:8787/` |
 
-`DASHBOARD_BIND` is read only by this container; the app itself always listens on `127.0.0.1:8788` in Docker. LAN devices need the front when:
+`DASHBOARD_BIND` sets where this container listens; the app itself always listens on `127.0.0.1:8788` in Docker. LAN devices need the front when:
 
 - a parent administers OptiGate from another computer or a phone.
 
-Nothing a child's device needs is on this port (internal #209): the block page Squid redirects to is `https://<optigate hostname>/blocked`, the certificate is at `http://<optigate hostname>/ca-cert` (port 80) and on port 443, and the Watch page and the Kids Dashboard are on port 443. `/blocked` on this port redirects there; `/ca-cert` still answers here, for the setup instructions and the admin's own download buttons.
 
-`setup.sh` therefore asks again when a block-page URL is configured with a loopback bind (internal #129), and adds 8787 to the firewall ports it checks when the bind isn't loopback. The dashboard's other listeners, the port-80 block page and the port-3131 captive portal, are separate servers in the dashboard process and don't pass through this front ([../dashboard/side-services.md](../dashboard/side-services.md)).
+Nothing a child's device needs is on this port: the block page Squid redirects to is `https://<optigate hostname>/blocked`, the certificate is at `http://<optigate hostname>/ca-cert` (port 80) and on port 443, and the Watch page and the Kids Dashboard are on port 443. `/blocked` on this port redirects there; `/ca-cert` still answers here, for the setup instructions and the admin's own download buttons.
+
+`setup.sh` therefore asks again when a block-page URL is configured with a loopback bind, and adds 8787 to the firewall ports it checks when the bind isn't loopback. The dashboard's other listeners, the port-80 block page and the port-3131 captive portal, are separate servers in the dashboard process and don't pass through this front ([../dashboard/side-services.md](../dashboard/side-services.md)).
 
 Outside Docker (`python dashboard/dashboard.py`, `dashboard/dev_server.py`), `DASHBOARD_PORT` defaults to 8787 and there is no TLS front.
 

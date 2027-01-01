@@ -49,8 +49,8 @@ def _controller_up():
 
 
 @pytest.mark.parametrize("up, code, level", [
-    (False, "adguard.apply.not_running", "warning"),
-    (True, "adguard.apply.soon", "success"),
+    (False, "dns.apply.not_running", "warning"),
+    (True, "dns.apply.soon", "success"),
 ])
 def test_every_change_carries_the_apply_followup(signed_in, up, code, level):
     if up:
@@ -60,21 +60,11 @@ def test_every_change_carries_the_apply_followup(signed_in, up, code, level):
     assert notice["followup"]["code"] == code and notice["followup"]["level"] == level
 
 
-def test_overview_groups_members_and_ungrouped_with_scope(signed_in):
+def test_an_entry_joins_the_group_it_names_and_takes_its_access(signed_in):
     alex = make_user("kid1", "Alex")
-    tablet = make_device("aa:bb:cc:dd:ee:01", label="Tablet")
     _add(signed_in, "a.example", group="Messenger Kids", access={**NOBODY, "user_ids": [alex]})
     _add(signed_in, "b.example", group="messenger   kids")  # joins the existing group (case-insensitive)
-    _add(signed_in, "c.example", access={**NOBODY, "device_ids": [tablet]})
-    _add(signed_in, "d.example")
-    body = signed_in.get("/api/v1/allowlist").get_json()
-    (group,) = body["groups"]
-    assert group["name"] == "Messenger Kids" and body["group_names"] == ["Messenger Kids"]
-    assert group["scope"] == {"is_global": False, "users": ["Alex"], "groups": [], "devices": []}
-    assert [m["pattern_display"] for m in group["members"]] == ["a.example", "b.example"]
-    by = {e["pattern_display"]: e["scope"] for e in body["ungrouped"]}
-    assert by == {"c.example": {"is_global": False, "users": [], "groups": [], "devices": ["Tablet"]},
-                  "d.example": {"is_global": False, "users": [], "groups": [], "devices": []}}
+    assert signed_in.get("/api/v1/allowlist").get_json() == {"group_names": ["Messenger Kids"]}
     # The joiner took the group's scope, not its own (empty) form selection.
     assert _q("SELECT COUNT(*) FROM user_adguard_allowlist") == [(2,)]
 
@@ -83,7 +73,7 @@ def test_add_in_a_group_names_it(signed_in):
     notice = _add(signed_in, "a.example", group=" Messenger   Kids ").get_json()["notice"]
     assert notice["code"] == "allowlist.add.done_in_group"
     assert notice["params"] == {"pattern": "a.example", "group": "Messenger Kids"}
-    assert notice["text"] == "Added a.example to Global Always Allow (group “Messenger Kids”)."
+    assert notice["text"] == "a.example is now always allowed (group “Messenger Kids”)."
 
 
 def test_refusals(signed_in):
@@ -113,7 +103,7 @@ def test_entry_detail_update_and_delete(signed_in):
     error = _err(signed_in.patch(f"/api/v1/allowlist/{entry}", json={"pattern": "other.example"}), 409)
     assert error["code"] == "allowlist.update.duplicate"
     notice = signed_in.delete(f"/api/v1/allowlist/{entry}").get_json()["notice"]
-    assert notice["text"] == "Removed new.example from Global Always Allow."
+    assert notice["text"] == "new.example is no longer always allowed."
     assert _err(signed_in.get(f"/api/v1/allowlist/{entry}"), 404)["code"] == "allowlist.not_found"
 
 

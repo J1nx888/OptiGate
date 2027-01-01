@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
@@ -41,7 +41,10 @@ function detail(over: Partial<CategoryDetail> = {}): CategoryDetail {
       is_global: false,
       subscription_url: null,
       last_synced_at: null,
+      service_id: null,
+      service_enabled: true,
     },
+    service: null,
     domain_count: 2,
     over_threshold: false,
     max_scoped: 5000,
@@ -85,7 +88,10 @@ function serve(
 
 function render(path = '/categories/3') {
   return renderWithRouter(
-    [{ path: '/categories/:categoryId', element: <CategoryDetailPage /> }],
+    [
+      { path: '/categories/:categoryId', element: <CategoryDetailPage /> },
+      { path: '/rules', element: <p>rules page</p> },
+    ],
     path,
   );
 }
@@ -109,7 +115,7 @@ describe('CategoryDetailPage', () => {
     render();
     await screen.findByRole('heading', { name: 'Gambling' });
     const sub = card('Subscription');
-    expect(sub.getByText(/Manual-only -- no subscription set/)).toBeInTheDocument();
+    expect(sub.getByText(/This category follows no list/)).toBeInTheDocument();
     expect(sub.getByRole('button', { name: 'Add subscription URL' })).toHaveAttribute(
       'aria-expanded',
       'true',
@@ -146,7 +152,7 @@ describe('CategoryDetailPage', () => {
     await screen.findByRole('heading', { name: 'Gambling' });
     const sub = card('Subscription');
     expect(sub.getByText('https://lists.example/g.txt')).toBeInTheDocument();
-    expect(sub.getByText(/1 domain from this source/)).toBeInTheDocument();
+    expect(sub.getByText(/1 domain in all, counting any you added yourself/)).toBeInTheDocument();
     expect(sub.getByRole('button', { name: 'Change subscription URL' })).toHaveAttribute(
       'aria-expanded',
       'false',
@@ -180,7 +186,31 @@ describe('CategoryDetailPage', () => {
     });
   });
 
-  it('over the size limit: only "Block for Everyone", and nothing scoped is sent', async () => {
+  it('opened again after a change made elsewhere, the forms show what is stored now', async () => {
+    serve();
+    const { router } = render();
+    await screen.findByRole('button', { name: 'Alex' });
+    await act(() => router.navigate('/rules'));
+    serve(
+      detail({
+        category: { ...detail().category, subscription_url: 'https://lists.example/new.txt' },
+        access: { is_global: true, user_ids: [], group_ids: [], device_ids: [] },
+      }),
+    );
+    await act(() => router.navigate('/categories/3'));
+    await waitFor(() => {
+      expect(
+        card('Blocked for').getByRole('checkbox', { name: 'Block for Everyone' }),
+      ).toBeChecked();
+    });
+    const sub = card('Subscription');
+    await userEvent.click(sub.getByRole('button', { name: 'Change subscription URL' }));
+    expect(sub.getByRole('textbox', { name: 'Subscription URL' })).toHaveValue(
+      'https://lists.example/new.txt',
+    );
+  });
+
+  it('over the size limit: the same block selector, with the filter-list hint', async () => {
     serve(detail({ over_threshold: true, domain_count: 9000 }));
     const sent: unknown[] = [];
     server.use(
@@ -192,13 +222,14 @@ describe('CategoryDetailPage', () => {
     render();
     await screen.findByRole('heading', { name: 'Gambling' });
     const blocked = card('Blocked for');
-    expect(blocked.getByText(/over the 5000-domain limit/)).toBeInTheDocument();
-    expect(blocked.queryByRole('combobox')).toBeNull();
-    await userEvent.click(blocked.getByRole('checkbox', { name: 'Block for Everyone' }));
+    expect(blocked.getByText(/works like a filter list/)).toBeInTheDocument();
+    await waitFor(() => {
+      expect(blocked.getByRole('button', { name: 'Alex' })).toBeInTheDocument();
+    });
     await userEvent.click(blocked.getByRole('button', { name: 'Save' }));
     await waitFor(() => {
       expect(sent).toEqual([
-        { access: { is_global: true, user_ids: [], group_ids: [], device_ids: [] } },
+        { access: { is_global: false, user_ids: [5], group_ids: [], device_ids: [] } },
       ]);
     });
   });
@@ -267,6 +298,51 @@ describe('CategoryDetailPage', () => {
     });
   });
 
+  it('a blocked service shows its service, its unused rules and no way to edit its domains', async () => {
+    serve(
+      detail({
+        category: {
+          id: 3,
+          name: 'Chat',
+          is_global: true,
+          subscription_url: null,
+          last_synced_at: '2026-11-21T12:00:00Z',
+          service_id: 'chat',
+          service_enabled: true,
+        },
+        service: {
+          id: 'chat',
+          name: 'Chat',
+          group: 'messenger',
+          listed: true,
+          entry_count: 2,
+          skipped: [{ rule: '@@||ok.chat.example^', reason: 'exception' }],
+          also_blocked_by: [{ id: 4, name: 'Social', count: 1 }],
+        },
+      }),
+      [
+        domainRow(11, 'chat.example', 'subscription'),
+        domainRow(12, 'talk.example', 'subscription'),
+      ],
+    );
+    render();
+    await screen.findByRole('heading', { name: 'Chat' });
+    const service = card('Blocked service');
+    expect(service.getByText(/Messengers/)).toBeInTheDocument();
+    expect(service.getByText(/On: it blocks whoever is set below/)).toBeInTheDocument();
+    expect(service.getByRole('link', { name: 'Social' })).toHaveAttribute('href', '/categories/4');
+    expect(service.getByText(/Turning this service off leaves/)).toBeInTheDocument();
+    await userEvent.click(service.getByRole('button', { name: '1 rule not used' }));
+    expect(service.getByRole('row', { name: /@@\|\|ok\.chat\.example\^/ })).toHaveTextContent(
+      'An exception (@@)',
+    );
+    expect(screen.queryByRole('heading', { name: 'Subscription' })).toBeNull();
+    await screen.findByText('talk.example');
+    expect(screen.queryByRole('form', { name: 'Add domain' })).toBeNull();
+    expect(screen.queryByRole('form', { name: 'Add many domains at once' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Remove' })).toBeNull();
+  });
+
   it('a deleted category says so with a link back to the list', async () => {
     server.use(
       http.get('/api/v1/categories/3', () =>
@@ -287,7 +363,7 @@ describe('CategoryDetailPage', () => {
     expect(alert).toHaveTextContent('That category no longer exists.');
     expect(within(alert).getByRole('link', { name: 'All categories' })).toHaveAttribute(
       'href',
-      '/categories',
+      '/rules?tab=categories',
     );
   });
 });
@@ -309,6 +385,7 @@ const scheduleRow = (over: Partial<ScheduleRow> = {}): ScheduleRow => ({
   },
   on_now: true,
   until: '2026-10-13T10:00:00Z',
+  on_devices: [],
   shifted: false,
   category_ids: [3],
   ...over,
@@ -401,7 +478,7 @@ describe('CategoryDetailPage: Schedules card (internal #256)', () => {
     });
   });
 
-  it('over the size limit: only a schedule for Everyone can be picked, and others are flagged', async () => {
+  it('over the size limit: any schedule can be picked, and none is flagged', async () => {
     serve(
       detail({
         over_threshold: true,
@@ -416,27 +493,22 @@ describe('CategoryDetailPage: Schedules card (internal #256)', () => {
     render();
     await screen.findByRole('heading', { name: 'Schedules (1)' });
     const schedules = card('Schedules (1)');
-    expect(
-      within(schedules.getByRole('row', { name: /Bedtime/ })).getByText('not enforced'),
-    ).toBeInTheDocument();
+    expect(schedules.queryByText('not enforced')).toBeNull();
     await userEvent.click(schedules.getByRole('combobox', { name: 'Add to a schedule' }));
-    expect(screen.getByRole('option', { name: 'Mine (too large: Everyone only)' })).toHaveAttribute(
-      'aria-disabled',
-      'true',
-    );
+    expect(screen.getByRole('option', { name: 'Mine' })).not.toHaveAttribute('aria-disabled');
     expect(screen.getByRole('option', { name: 'House (Everyone)' })).not.toHaveAttribute(
       'aria-disabled',
     );
   });
 
-  it('with no schedules at all, it says so and links to the Schedules page', async () => {
+  it('with no schedules at all, it says so and links to the Schedules tab', async () => {
     serve();
     render();
     await screen.findByRole('heading', { name: 'Schedules (0)' });
     const schedules = card('Schedules (0)');
     expect(
-      schedules.getByRole('link', { name: 'Create one on the Schedules page' }),
-    ).toHaveAttribute('href', '/schedules');
+      schedules.getByRole('link', { name: 'Create one in Rules > Schedules' }),
+    ).toHaveAttribute('href', '/rules?tab=schedules');
     expect(schedules.queryByRole('combobox')).toBeNull();
   });
 

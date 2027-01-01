@@ -1,5 +1,5 @@
 """dashboard/block_page_server.py: the tiny stdlib-only HTTP server for
-the AdGuard-side friendly block page. Real integration test -- binds an
+the DNS-side friendly block page. Real integration test -- binds an
 ephemeral port and makes real HTTP requests, since this module has no
 pure logic worth unit-testing in isolation (it's a handful of lines of
 stdlib http.server wiring; the actual "does the request produce the
@@ -22,6 +22,7 @@ import pytest
 import block_page_server
 import db
 import identity
+from rate_limit import RateLimiter
 
 
 @pytest.fixture(autouse=True)
@@ -30,7 +31,7 @@ def _crunchyroll_is_managed(conn):
     the tests below use crunchyroll.com as that host."""
     conn.execute(
         "INSERT OR IGNORE INTO domains (pattern, mode, kind, is_global, created_at) "
-        "VALUES ('crunchyroll\.com', 'bump', 'crunchyroll', 1, ?)",
+        r"VALUES ('crunchyroll\.com', 'bump', 'crunchyroll', 1, ?)",
         (db.now_iso(),),
     )
     conn.commit()
@@ -122,6 +123,15 @@ def test_the_page_still_renders_when_the_link_cannot_be_built(server, conn, monk
     assert "Kids Dashboard" not in body
 
 
+@pytest.mark.parametrize(("host_header", "expected"), [("netflix.com", 403), ("optigate.home", 200)])
+def test_a_malformed_address_still_gets_a_page(server, host_header, expected):
+    """The handler died on it, so the device got no answer at all."""
+    status, body, _ = _get(server, path="http://[bad/ca-cert", host_header=host_header)
+
+    assert status == expected
+    assert "</html>" in body
+
+
 def test_falls_back_to_a_generic_label_with_no_host_header(server):
     conn = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
     try:
@@ -155,6 +165,27 @@ def test_any_path_gets_the_same_page(server):
 # ============================================================
 # access_log writes (see module docstring)
 # ============================================================
+
+def _logged(conn) -> list[str]:
+    return [row["domain"] for row in conn.execute("SELECT domain FROM access_log ORDER BY id")]
+
+
+def test_a_name_longer_than_dns_allows_is_not_logged(server, conn):
+    """One 64,000-character Host header took gigabytes to look up (internal #823)."""
+    longest = "a" * (253 - len(".crunchyroll.com")) + ".crunchyroll.com"
+    assert _get(server, host_header="a" + longest)[0] == 403
+    assert _get(server, host_header="a." * 30000 + "crunchyroll.com")[0] == 403
+    assert _get(server, host_header=longest)[0] == 403
+    assert _logged(conn) == [longest]
+
+
+def test_made_up_names_stop_adding_rows_and_repeats_do_not_count(server, conn, monkeypatch):
+    monkeypatch.setattr(block_page_server._BlockPageHandler, "rows_added", RateLimiter(3, 60))
+    for _ in range(5):
+        _get(server)
+    for n in range(5):
+        assert _get(server, host_header=f"made-up-{n}.crunchyroll.com")[0] == 403
+    assert _logged(conn) == ["crunchyroll.com", "made-up-0.crunchyroll.com", "made-up-1.crunchyroll.com"]
 
 def test_writes_access_log_row_for_a_known_device(server, conn):
     mac = "aa:bb:cc:dd:ee:01"
@@ -332,7 +363,7 @@ def test_optigate_page_falls_back_to_blocked_page_if_hostname_lookup_fails(serve
 
 def test_a_host_optigate_does_not_block_is_not_logged(server, conn):
     """internal #121: a parent typing the box's own address (or any Host that
-    AdGuard never rewrote here) used to produce an approvable "blocked" row."""
+    the DNS server never sent here) used to produce an approvable "blocked" row."""
     _get(server, host_header="192.168.1.200")
 
     assert conn.execute("SELECT COUNT(*) FROM access_log").fetchone()[0] == 0
@@ -376,6 +407,18 @@ def test_the_certificate_is_downloaded_from_optigates_own_name_or_address(server
     assert (status, body) == (200, PEM)
     assert headers["Content-Type"] == "application/x-x509-ca-cert"
     assert headers["Content-Disposition"] == "attachment; filename=optigate-ca.crt"
+
+
+def test_a_private_key_in_the_same_file_is_never_sent(server, conn, certificate):
+    """internal #819: anyone on the network could fetch the CA's key and forge what every device trusts."""
+    key = "-----BEGIN PRIVATE KEY-----\nTm90QVJlYWxLZXk=\n-----END PRIVATE KEY-----\n"
+    certificate.write_bytes((key + PEM + key).encode("ascii"))
+
+    assert _get(server, "/ca-cert", "optigate.home")[:2] == (200, PEM)
+
+    certificate.write_text(key)
+    status, body, _ = _get(server, "/ca-cert", "optigate.home")
+    assert status == 404 and "PRIVATE" not in body
 
 
 def test_a_blocked_sites_own_ca_cert_path_is_still_the_block_page(server, conn, certificate):

@@ -54,6 +54,8 @@ def _youtube(conn, user_id):
     db.set_setting(conn, "yt_enabled", "1")
     conn.execute("INSERT INTO yt_channels (channel_id, title, everyone, include_shorts, include_live, approved_at) "
                  "VALUES (?, 'Blender', 1, 1, 1, ?)", (CH, now))
+    # Live streams on for everyone who has it (internal #310).
+    conn.execute("INSERT INTO yt_live_access (channel_id, everyone) VALUES (?, 1)", (CH,))
     conn.execute("INSERT INTO yt_channels (channel_id, title, everyone, approved_at) VALUES (?, 'Art Club', 0, ?)",
                  (CH2, now))
     conn.execute("INSERT INTO yt_channel_users (channel_id, user_id) VALUES (?, ?)", (CH2, user_id))

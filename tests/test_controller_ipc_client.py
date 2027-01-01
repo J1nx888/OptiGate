@@ -105,7 +105,7 @@ def test_heartbeat_round_trip():
         worker_sock.close()
 
 
-def test_heartbeat_parses_consecutive_send_failures():
+def test_heartbeat_parses_send_failures_and_who_asked():
     # A sustained ARP send failure must be visible to the controller,
     # not silently swallowed.
     client, worker_sock = _make_pair()
@@ -115,6 +115,7 @@ def test_heartbeat_parses_consecutive_send_failures():
             _send_line(worker_sock, {
                 "v": 1, "op": "heartbeat_ack", "sequence": 1,
                 "sent_counters": {}, "consecutive_send_failures": 7,
+                "unknown_requesters": [{"ip": "192.168.1.90", "mac": "aa:bb:cc:dd:ee:90"}],
             })
 
         t = threading.Thread(target=fake_worker)
@@ -123,12 +124,13 @@ def test_heartbeat_parses_consecutive_send_failures():
         t.join(timeout=2)
 
         assert result.consecutive_send_failures == 7
+        assert result.unknown_requesters == (Target("192.168.1.90", "aa:bb:cc:dd:ee:90"),)
     finally:
         client.close()
         worker_sock.close()
 
 
-def test_heartbeat_defaults_consecutive_send_failures_to_zero_when_absent():
+def test_heartbeat_defaults_what_an_older_worker_leaves_out():
     # An older worker binary that predates this field must not break
     # the controller -- missing key, not a malformed reply.
     client, worker_sock = _make_pair()
@@ -143,6 +145,7 @@ def test_heartbeat_defaults_consecutive_send_failures_to_zero_when_absent():
         t.join(timeout=2)
 
         assert result.consecutive_send_failures == 0
+        assert result.unknown_requesters == ()
     finally:
         client.close()
         worker_sock.close()

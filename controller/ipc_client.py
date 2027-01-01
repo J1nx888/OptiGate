@@ -27,7 +27,7 @@ class WorkerError(RuntimeError):
     an unexpected op, a version mismatch), none of which carry that
     shape. A caller that
     needs to react differently to a specific fault (see
-    controller/main.py's run_cycle()) should check these attributes
+    controller/worker_link.py's ReconcileCycle) should check these attributes
     rather than parsing the exception's own message string."""
 
     def __init__(self, message: str, *, reason: str | None = None, action: str | None = None) -> None:
@@ -41,7 +41,7 @@ class WorkerConnectionError(WorkerError):
     problem (EOF before a full frame, a broken pipe, connection reset)
     -- as opposed to a healthy connection carrying an application-level
     problem (a fault reply, a version mismatch). This distinction is
-    what lets controller/main.py's run() decide when a fresh
+    what lets controller/main.py's ControlLoop decide when a fresh
     WorkerClient needs to be established versus just logging and
     retrying the next cycle on the same connection."""
 
@@ -74,6 +74,8 @@ class HeartbeatAck:
     sequence: int
     sent_counters: dict[str, int]
     consecutive_send_failures: int = 0
+    # Who asked for the gateway since the last heartbeat without being a target.
+    unknown_requesters: tuple[Target, ...] = ()
 
 
 class WorkerClient:
@@ -83,7 +85,7 @@ class WorkerClient:
     for the full duration of its own send-then-await-reply exchange,
     which is what makes it safe to call heartbeat() from a background
     pacer thread (see controller/lease.py) at the same time
-    controller/main.py's reconciliation loop calls replace_targets()/
+    controller/main.py's ControlLoop calls replace_targets()/
     shutdown() from the main thread: without it, two threads calling
     _send()/_read_frame() concurrently could interleave their writes on
     the shared socket or race on the shared read buffer, corrupting the
@@ -108,7 +110,7 @@ class WorkerClient:
 
     def close(self) -> None:
         # Holds the same lock every other method uses: without it, a
-        # caller's close() (e.g. run()'s _reconnect() replacing a dead
+        # caller's close() (e.g. WorkerLink.reconnect() replacing a dead
         # client) could run concurrently with the heartbeat pacer's own
         # thread still blocked mid-request inside _read_frame()'s
         # socket.recv() on this exact object. Closing the fd out from
@@ -155,6 +157,10 @@ class WorkerClient:
             sequence=reply["sequence"],
             sent_counters=reply.get("sent_counters") or {},
             consecutive_send_failures=reply.get("consecutive_send_failures") or 0,
+            unknown_requesters=tuple(
+                Target(ip=requester["ip"], mac=requester["mac"])
+                for requester in reply.get("unknown_requesters") or []
+            ),
         )
 
     def shutdown(self, reason: str) -> None:

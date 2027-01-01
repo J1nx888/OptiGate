@@ -1,0 +1,173 @@
+name: Android app
+
+# The OptiGate app (internal #214 Phase 2, android/): its unit tests, lint and an
+# unsigned release APK. Its own file so that it runs only when the app's
+# paths change.
+#
+# The APK is never signed here: whoever installs it signs it on their own PC
+# with a key that never leaves it (android/README.md). Only a run started by
+# hand or a release tag uploads it, kept for a day: each APK is about 100 MB
+# against the account's 0.5 GB artifact storage, and a pull request or merge
+# build only needs its tests and lint.
+# Actions are pinned to commit SHAs, as in tests.yml; CI_RUNNER picks the
+# runner the same way, except in the public repository, which always uses
+# GitHub's hosted runners. So does every run started by hand, whose APK is
+# the one that gets signed: a self-hosted runner is kept between jobs, so a
+# bad package one job installed could change what the next one builds
+# (internal #823).
+#
+# A release tag in the public repository (internal #731) builds the APK numbered
+# like the release (android/README.md, Versions) and puts it, with its
+# SHA-256, on a draft GitHub release for the owner to publish. The build
+# job never holds a token that can write; only the small release job does.
+# A run started by hand with a version builds the same APK, to try it.
+on:
+  push:
+    branches: [main]
+    tags: ["v*.*.*"]
+    paths: ["android/**", "safety-models/**", ".github/workflows/android.yml"]
+  pull_request:
+    paths: ["android/**", "safety-models/**", ".github/workflows/android.yml"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "A release version like 2.0.0, to build the APK numbered like it (blank: 0.1.<run number>)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    # A tag in the private repository builds nothing: its APK would carry a
+    # release's version code, and a box that took it would refuse every
+    # 0.1.N build after it.
+    if: github.ref_type != 'tag' || github.repository == 'J1nx888/OptiGate'
+    runs-on: ${{ (github.repository == 'J1nx888/OptiGate' || github.event_name == 'workflow_dispatch') && 'ubuntu-latest' || vars.CI_RUNNER || 'ubuntu-latest' }}
+    outputs:
+      artifact: ${{ steps.version.outputs.artifact }}
+      apk: ${{ steps.version.outputs.apk }}
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0"
+          log-accepted-android-sdk-licenses: false
+
+      # No wrapper jar in the repository: the action fetches this Gradle.
+      # The basic cache is the open-source one; the default is a commercial service.
+      - uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
+        with:
+          gradle-version: "8.14.3"
+          cache-provider: basic
+
+      # Safety scanning's models inside the app (internal #534, safety-models/README.md):
+      # each checked against shipped.json; the build refuses to run without them.
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+
+      - name: Safety scanning models
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -I ../safety-models/fetch.py --where apk --out app/build/safety-models/models
+
+      # The release version comes from the tag or the run's input, never
+      # straight into a command: only a plain 2.0.0 gets through.
+      - name: Version
+        id: version
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          if [ "$REF_TYPE" = tag ]; then
+            version="${REF_NAME#v}"
+          else
+            version="$INPUT_VERSION"
+          fi
+
+          if [ -z "$version" ]; then
+            echo "property=optigate.buildNumber=$RUN_NUMBER" >> "$GITHUB_OUTPUT"
+            echo "artifact=optigate-unsigned-$RUN_NUMBER" >> "$GITHUB_OUTPUT"
+            echo "apk=app-release-unsigned.apk" >> "$GITHUB_OUTPUT"
+          elif [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "property=optigate.version=$version" >> "$GITHUB_OUTPUT"
+            echo "artifact=optigate-$version-unsigned" >> "$GITHUB_OUTPUT"
+            echo "apk=optigate-$version-unsigned.apk" >> "$GITHUB_OUTPUT"
+          else
+            echo "not a release version: $version" >&2
+            exit 1
+          fi
+
+      - name: Unit tests, lint, unsigned release APK
+        env:
+          VERSION_PROPERTY: ${{ steps.version.outputs.property }}
+        run: >-
+          gradle --no-daemon
+          "-P$VERSION_PROPERTY"
+          testDebugUnitTest lintRelease assembleRelease
+
+      - name: The APK's package and version
+        run: '"$ANDROID_HOME/build-tools/35.0.0/aapt2" dump badging app/build/outputs/apk/release/app-release-unsigned.apk | head -n 1'
+
+      - name: Name the APK after its release
+        if: startsWith(steps.version.outputs.property, 'optigate.version=')
+        env:
+          APK: ${{ steps.version.outputs.apk }}
+        run: cp app/build/outputs/apk/release/app-release-unsigned.apk "app/build/outputs/apk/release/$APK"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
+        with:
+          name: ${{ steps.version.outputs.artifact }}
+          path: android/app/build/outputs/apk/release/${{ steps.version.outputs.apk }}
+          if-no-files-found: error
+          retention-days: 1
+
+  # A draft, so nothing reaches a box until the owner publishes it with its
+  # notes (the dashboard's update check only sees published releases).
+  release:
+    needs: apk
+    if: github.ref_type == 'tag' && github.repository == 'J1nx888/OptiGate'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ needs.apk.outputs.artifact }}
+          path: dist
+
+      - name: Draft release with the unsigned APK
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          APK: ${{ needs.apk.outputs.apk }}
+        run: |
+          sha256sum "$APK" > "$APK.sha256"
+
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" "$APK" "$APK.sha256" --clobber
+          else
+            gh release create "$TAG" "$APK" "$APK.sha256" --draft --verify-tag \
+              --title "OptiGate ${TAG#v}" \
+              --notes "Draft: add the notes from CHANGELOG.md, then publish. The APK is unsigned: sign it with your own key (docs/features/app-signing.md)."
+          fi

@@ -8,17 +8,23 @@ from __future__ import annotations
 
 from flask import Blueprint
 
+import integration_folders
 from webapi import (
-    allowlist, auth_routes, categories, context, devices, domains, errors, events, groups, guards, health, integrations,
-    meta, overrides, report, schedules, settings, users, youtube,
+    admin_phones, allowlist, auth_routes, away_from_home, blocked_services, categories, context, devices, dns_explain,
+    dns_pinning, domains, errors, events, filter_lists, groups, guards, health, holidays, home, integrations,
+    kids_alerts, local_names, managed_devices, meta, overrides, phone_messages, report, schedules, settings, site_check, target_sites,
+    technitium_versions, updates, users, youtube,
 )
 
 API_PREFIX = "/api/v1"
 
-# Route modules, in registration order. Each page step appends its module.
+# Route modules, in registration order. Each page step appends its module;
+# each integration folder's webapi.py follows (common/integration_folders.py).
 ROUTE_MODULES = [
-    auth_routes, meta, settings, events, health, users, overrides, integrations, domains, allowlist, categories,
-    schedules, devices, groups, report, youtube,
+    auth_routes, meta, home, settings, events, health, users, overrides, integrations, domains, allowlist, categories,
+    blocked_services, filter_lists, schedules, holidays, devices, groups, report, youtube, kids_alerts, local_names,
+    technitium_versions, away_from_home, dns_pinning, admin_phones, managed_devices, phone_messages, dns_explain,
+    site_check, target_sites, updates, *(module for _, module in integration_folders.FOLDERS.modules("webapi")),
 ]
 
 

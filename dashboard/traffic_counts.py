@@ -2,12 +2,11 @@
 
 The Report's unwanted-traffic and own-rules figures need real counts.
 access_log can't give them: it keeps one row per 5 minutes for a repeat,
-and only a sample of allowed lookups. adguard_report_sync.py already
-reads every entry of AdGuard's query log, so it counts each one here as
-it goes; services/traffic_figures.py reads the counts back.
+and only a sample of allowed lookups. dns_report_sync.py counts the
+lookups from the OptiGate DNS App's count files (Technitium);
+services/traffic_figures.py reads the counts back.
 
-A burst past the query log pages one poll reads
-(adguard_report_sync._QUERYLOG_MAX_PAGES) is not counted.
+What the DNS App drops past its cap is not counted.
 """
 from __future__ import annotations
 
@@ -16,16 +15,16 @@ from collections import Counter
 
 import db
 
-# What AdGuard answered and nobody's rule blocked.
+# What the DNS server answered and nobody's rule blocked.
 ALLOWED = "allowed"
-# Blocked by AdGuard's own lists (ads, trackers, malware): nothing the
+# Blocked by a filter list (ads, trackers, malware): nothing the
 # household set up. `name` is the list.
 UNWANTED = "unwanted"
 # Blocked by a rule the household made: a category (`name`) or a site on
 # the Domains page (`name` empty).
 OWN_RULE = "own_rule"
-# Blocked by OptiGate's own protective rules (anti-DoH, ECH strip) or a
-# rule typed into AdGuard by hand. In neither figure.
+# Blocked by OptiGate's own protective rules (anti-DoH, rebinding, a
+# player's deny). In neither figure. The HTTPS-record strip is no block.
 SYSTEM = "system"
 
 UNKNOWN_DEVICE = 0
@@ -46,8 +45,8 @@ class Tally:
     def __init__(self) -> None:
         self._counts: Counter = Counter()
 
-    def add(self, ts: str, device_id: int | None, kind: str, name: str | None = None) -> None:
-        self._counts[(hour_of(ts), device_id or UNKNOWN_DEVICE, kind, name or "")] += 1
+    def add(self, ts: str, device_id: int | None, kind: str, name: str | None = None, count: int = 1) -> None:
+        self._counts[(hour_of(ts), device_id or UNKNOWN_DEVICE, kind, name or "")] += count
 
     def save(self, conn: sqlite3.Connection) -> None:
         """Adds to the stored counts. The caller owns the transaction, so a

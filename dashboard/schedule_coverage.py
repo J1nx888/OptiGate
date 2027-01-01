@@ -9,7 +9,8 @@ Games...). This finds every such span in the coming week for each person,
 group and device that has at least one schedule, so the Schedules page, a
 schedule's own page and a person's page can show it, and records an event
 when one appears or goes away. Time a fallback schedule covers is not a
-gap: that's the gap being handled on purpose.
+gap: that's the gap being handled on purpose. A holiday this week is
+judged as the day it stands for (internal #276).
 """
 from __future__ import annotations
 
@@ -19,6 +20,8 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import db
+from periodic import CarriedState, PeriodicTask
+import holiday_calendar
 import matching
 import schedule_eval
 import system_events
@@ -64,13 +67,15 @@ def coverage(conn, time_zone: str, now_utc: datetime | None = None) -> list[dict
     start = week_start(time_zone, now_utc)
     schedules = conn.execute("SELECT * FROM schedules").fetchall()
     windows = {s["id"]: schedule_eval.windows_for(conn, s["id"]) for s in schedules}
+    calendars = holiday_calendar.HolidayCalendars(conn)
     out = []
     for target in _targets(conn):
         mine = [s for s in schedules if matching.schedule_applies_to_target(conn, s, **target["ids"])]
         if not mine:
             continue
         gaps = schedule_eval.uncovered_spans(
-            [(s["time_zone"], windows[s["id"]]) for s in mine], start, start + HORIZON
+            [(s["time_zone"], windows[s["id"]]) for s in mine], start, start + HORIZON,
+            calendars.for_target(**target["ids"]),
         )
         out.append({**{k: target[k] for k in ("kind", "id", "label")},
                     "schedule_ids": {s["id"] for s in mine}, "gaps": gaps})
@@ -123,7 +128,7 @@ def check_once(conn, previous: dict | None, now_utc: datetime | None = None) -> 
             system_events.log_event(
                 conn, EVENT_SOURCE, "error",
                 f"{label} has no schedule active {', '.join(spans)} -- only the household-wide categories "
-                "apply then. Adjust a window or add a fallback schedule on the Schedules page.",
+                "apply then. Adjust a window or add a fallback schedule in Rules > Schedules.",
             )
     for key, (label, _spans) in previous.items():
         if key not in current:
@@ -134,26 +139,5 @@ def check_once(conn, previous: dict | None, now_utc: datetime | None = None) -> 
 def start(interval: float = DEFAULT_INTERVAL_SECONDS, stop_event: threading.Event | None = None) -> threading.Thread:
     """Runs check_once() every `interval` seconds on a daemon thread with its own
     DB connection. A failed check is logged and retried next cycle."""
-    stop = stop_event or threading.Event()
-
-    def _loop() -> None:
-        conn = None
-        state = None
-        try:
-            while True:
-                try:
-                    if conn is None:
-                        conn = db.get_conn()
-                    state = check_once(conn, state)
-                except Exception:
-                    log.exception("schedule coverage check failed -- retrying next cycle")
-                if stop.wait(interval):
-                    break
-        finally:
-            if conn is not None:
-                conn.close()
-
-    thread = threading.Thread(target=_loop, name="schedule-coverage", daemon=True)
-    thread.stop_event = stop  # type: ignore[attr-defined]
-    thread.start()
-    return thread
+    return PeriodicTask.in_background(interval, CarriedState(check_once), thread_name="schedule-coverage",
+                                      failure="check failed -- retrying next cycle", stop_event=stop_event)

@@ -6,17 +6,20 @@ A schedule is active while any of its `schedule_windows` rows is open
 access) and do the actual day-of-week/time-of-day/time-zone arithmetic,
 so the tricky part is unit-testable without a database;
 `schedule_is_active()` loads a schedule's windows and applies them.
+
+Which day of the week a local date counts as comes from a
+holiday_calendar.HolidayCalendar (internal #276): on a holiday every window is judged
+as if it were Saturday or Sunday. A window belongs to the day it starts
+on, so an overnight window's morning leg follows the day before.
 """
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime, time, timedelta
+from datetime import datetime, time, timedelta, timezone
 from typing import Iterable
 from zoneinfo import ZoneInfo
 
-# Index matches Python's datetime.weekday() (Monday=0 .. Sunday=6) --
-# see schedule_is_active()'s use of this below.
-_DAY_CODES = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+from holiday_calendar import NO_HOLIDAYS, HolidayCalendar, HolidayCalendars
 
 
 def _parse_hhmm(value: str) -> tuple[int, int]:
@@ -40,7 +43,7 @@ def _aware(now_utc: datetime) -> datetime:
     return now_utc
 
 
-def window_is_active(window, time_zone: str, now_utc: datetime) -> bool:
+def window_is_active(window, time_zone: str, now_utc: datetime, calendar: HolidayCalendar = NO_HOLIDAYS) -> bool:
     """True if `now_utc` falls within one `schedule_windows` row's
     days_of_week/start_time/end_time, evaluated in the schedule's OWN
     `time_zone` (never the server's local time, never bare UTC --
@@ -63,7 +66,7 @@ def window_is_active(window, time_zone: str, now_utc: datetime) -> bool:
     start_minutes = start_h * 60 + start_m
     end_minutes = end_h * 60 + end_m
     now_minutes = local.hour * 60 + local.minute
-    today_code = _DAY_CODES[local.weekday()]
+    today_code = calendar.day_code(local.date())
 
     if start_minutes == end_minutes:
         # Equal start/end times (e.g. "00:00" to "00:00") is the natural
@@ -79,7 +82,7 @@ def window_is_active(window, time_zone: str, now_utc: datetime) -> bool:
         return today_code in days and start_minutes <= now_minutes < end_minutes
 
     # Overnight window -- see docstring above for the two-leg logic.
-    yesterday_code = _DAY_CODES[(local.weekday() - 1) % 7]
+    yesterday_code = calendar.yesterday_code(local.date())
     evening_leg = today_code in days and now_minutes >= start_minutes
     morning_leg = yesterday_code in days and now_minutes < end_minutes
     return evening_leg or morning_leg
@@ -91,15 +94,24 @@ def windows_for(conn: sqlite3.Connection, schedule_id: int) -> list[sqlite3.Row]
     ).fetchall()
 
 
-def schedule_is_active(conn: sqlite3.Connection, schedule_row, now_utc: datetime) -> bool:
+def schedule_is_active(
+    conn: sqlite3.Connection, schedule_row, now_utc: datetime, calendar: HolidayCalendar | None = None
+) -> bool:
     """The bare clock check: True while any of the schedule's windows is
-    open. Ignores overrides -- see schedule_is_active_for_target()."""
+    open. Ignores overrides -- see schedule_is_active_for_target(). With
+    no `calendar`, Everyone's holidays apply."""
+    if calendar is None:
+        calendar = HolidayCalendars(conn).household()
+
     return any(
-        window_is_active(w, schedule_row["time_zone"], now_utc) for w in windows_for(conn, schedule_row["id"])
+        window_is_active(w, schedule_row["time_zone"], now_utc, calendar)
+        for w in windows_for(conn, schedule_row["id"])
     )
 
 
-def next_window_start(windows: Iterable, time_zone: str, now_utc: datetime, within: timedelta) -> datetime | None:
+def next_window_start(
+    windows: Iterable, time_zone: str, now_utc: datetime, within: timedelta, calendar: HolidayCalendar = NO_HOLIDAYS
+) -> datetime | None:
     """The first moment after `now_utc`, and no later than `within` from
     it, at which one of `windows` opens -- tz-aware, in `time_zone`. None
     if none opens in that span. An all-day window (equal start and end)
@@ -117,7 +129,7 @@ def next_window_start(windows: Iterable, time_zone: str, now_utc: datetime, with
             start = time(0, 0)
         for offset in range(0, within.days + 2):
             day = local_today + timedelta(days=offset)
-            if _DAY_CODES[day.weekday()] not in days:
+            if calendar.day_code(day) not in days:
                 continue
             wall = datetime.combine(day, start)
             opens = wall.replace(tzinfo=tz).astimezone(ZoneInfo("UTC"))
@@ -165,7 +177,8 @@ def change_points(windows: Iterable, time_zone: str, now_utc: datetime, within: 
 
 
 def uncovered_spans(
-    schedules_with_windows: list[tuple], start_utc: datetime, end_utc: datetime
+    schedules_with_windows: list[tuple], start_utc: datetime, end_utc: datetime,
+    calendar: HolidayCalendar = NO_HOLIDAYS,
 ) -> list[tuple[datetime, datetime]]:
     """The spans in [start_utc, end_utc) during which none of the given
     schedules' windows is open -- `schedules_with_windows` is
@@ -195,7 +208,8 @@ def uncovered_spans(
     for a, b in zip(ordered, ordered[1:]):
         middle = a + (b - a) / 2
         covered = any(
-            window_is_active(w, time_zone, middle) for time_zone, windows in schedules_with_windows for w in windows
+            window_is_active(w, time_zone, middle, calendar)
+            for time_zone, windows in schedules_with_windows for w in windows
         )
         if covered:
             continue
@@ -262,25 +276,14 @@ def active_override_for_target(
     return None
 
 
-def active_override_for_device(
-    conn: sqlite3.Connection, device: sqlite3.Row, now_utc: datetime
-) -> sqlite3.Row | None:
-    """Device-shaped wrapper over active_override_for_target() -- kept as
-    the entry point is_full_lockout_active()/schedule_is_active_for_device()
-    already use, and any existing external caller."""
-    return active_override_for_target(
-        conn, now_utc, user_id=device["user_id"], group_id=device["group_id"], device_id=device["id"]
-    )
-
-
 def schedule_is_active_for_target(
     conn: sqlite3.Connection, schedule_row: sqlite3.Row, now_utc: datetime,
     *, user_id: int | None = None, group_id: int | None = None, device_id: int | None = None,
 ) -> bool:
     """Target-aware wrapper around schedule_is_active() -- the one choke
     point both controller/policy_state.py (via is_full_lockout_active()
-    below) and controller/adguard_sync.py's build_category_deny_rules()
-    call instead of the bare clock check, so an override affects both
+    below) and controller/dns_rules.py's CategoryApplicability (via
+    schedule_is_active_for_device() below) call instead of the bare clock check, so an override affects both
     enforcement paths (nftables lockout AND DNS-tier category blocks)
     without either module needing its own special case. Also what
     active_schedules_for_target() below uses for the user detail page's
@@ -305,14 +308,28 @@ def schedule_is_active_for_target(
     A fallback schedule (`is_fallback`) is active only while its own
     windows are open AND none of the target's regular schedules is -- it
     fills the gaps between them instead of adding to them.
+
+    The clock check uses this target's holidays (holiday_calendar.HolidayCalendars).
+
+    A managed phone where a parent turned bedtime and downtime off, behind
+    the parent code, has its full lockouts and app-pausing schedules off
+    until then (lifted_on_phone()), whatever the clock or an override says.
+    An override that forces one of those on doesn't hold for the phone
+    either: its other schedules run by the clock, so lifting a forced
+    bedtime leaves the filtering it would have had without it.
     """
+    if lifted_on_phone(conn, schedule_row, now_utc, device_id):
+        return False
     override = active_override_for_target(conn, now_utc, user_id=user_id, group_id=group_id, device_id=device_id)
-    if override is not None:
+    if override is not None and not _override_lifted_on_phone(conn, override, now_utc, device_id):
         return override["schedule_id"] == schedule_row["id"]
-    if not schedule_is_active(conn, schedule_row, now_utc):
+    calendar = HolidayCalendars(conn).for_target(user_id=user_id, group_id=group_id, device_id=device_id)
+    if not schedule_is_active(conn, schedule_row, now_utc, calendar):
         return False
     if is_fallback(schedule_row):
-        return not _regular_schedule_active(conn, now_utc, user_id=user_id, group_id=group_id, device_id=device_id)
+        return not _regular_schedule_active(
+            conn, now_utc, calendar, user_id=user_id, group_id=group_id, device_id=device_id
+        )
     return True
 
 
@@ -326,7 +343,7 @@ def is_fallback(schedule_row) -> bool:
 
 
 def _regular_schedule_active(
-    conn: sqlite3.Connection, now_utc: datetime,
+    conn: sqlite3.Connection, now_utc: datetime, calendar: HolidayCalendar,
     *, user_id: int | None = None, group_id: int | None = None, device_id: int | None = None,
 ) -> bool:
     """Whether any non-fallback schedule that reaches this target is inside
@@ -338,9 +355,38 @@ def _regular_schedule_active(
             continue
         if matching.schedule_applies_to_target(
             conn, row, user_id=user_id, group_id=group_id, device_id=device_id
-        ) and schedule_is_active(conn, row, now_utc):
+        ) and schedule_is_active(conn, row, now_utc, calendar) and not lifted_on_phone(conn, row, now_utc, device_id):
             return True
     return False
+
+
+def _override_lifted_on_phone(conn: sqlite3.Connection, override, now_utc: datetime, device_id: int | None) -> bool:
+    """Whether the schedule `override` forces on is one the phone has lifted."""
+    if device_id is None:
+        return False
+    forced = conn.execute("SELECT * FROM schedules WHERE id = ?", (override["schedule_id"],)).fetchone()
+    return forced is not None and lifted_on_phone(conn, forced, now_utc, device_id)
+
+
+def lifted_on_phone(conn: sqlite3.Connection, schedule_row, now_utc: datetime, device_id: int | None) -> bool:
+    """Whether a parent turned bedtime and downtime off on this managed
+    phone itself until after `now_utc` (managed_devices.
+    screen_time_off_until, internal #214) and `schedule_row` is one of those: a
+    full lockout (bedtime) or a schedule that pauses apps on managed phones
+    (downtime), "only these apps" with none ticked included (internal #718). Its
+    internet and its category blocks then match what the phone shows."""
+    if device_id is None:
+        return False
+    row = conn.execute(
+        "SELECT screen_time_off_until FROM managed_devices WHERE device_id = ?", (device_id,),
+    ).fetchone()
+    if row is None or not row[0] or row[0] <= now_utc.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"):
+        return False
+    if schedule_row["lockout_all"] or schedule_row["app_mode"] == "only":
+        return True
+    return conn.execute(
+        "SELECT 1 FROM schedule_apps WHERE schedule_id = ? LIMIT 1", (schedule_row["id"],),
+    ).fetchone() is not None
 
 
 def schedule_is_active_for_device(
@@ -348,7 +394,7 @@ def schedule_is_active_for_device(
 ) -> bool:
     """Device-shaped wrapper over schedule_is_active_for_target() -- kept
     as the entry point every existing enforcement call site
-    (controller/policy_state.py, controller/adguard_sync.py) already
+    (controller/policy_state.py, controller/dns_rules.py) already
     uses."""
     return schedule_is_active_for_target(
         conn, schedule_row, now_utc,
@@ -399,8 +445,8 @@ def is_full_lockout_active(conn: sqlite3.Connection, device: sqlite3.Row, now_ut
     import matching  # local import: keeps schedule_is_active() usable with zero DB dependency
 
     for row in conn.execute("SELECT * FROM schedules WHERE lockout_all = 1"):
-        if schedule_is_active_for_device(conn, row, device, now_utc) and matching.schedule_applies_to_device(
-            conn, device, row
+        if matching.schedule_applies_to_device(conn, device, row) and schedule_is_active_for_device(
+            conn, row, device, now_utc
         ):
             return True
     return False

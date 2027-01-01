@@ -4,7 +4,6 @@ package dbsource
 // report-only snapshot out. See internal/nft/pinned.go.
 
 import (
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -19,21 +18,12 @@ const PinningModeSetting = "dns_pinning_mode"
 const PinningStatusSetting = "dns_pinning_status"
 
 // ReadPinningMode returns "off" or "report".
-func ReadPinningMode(dbPath string) (string, error) {
-	db, err := sql.Open("sqlite", "file:"+dbPath+"?mode=ro&_busy_timeout=5000")
+func (s *Store) ReadPinningMode() (string, error) {
+	v, err := s.readSetting(PinningModeSetting)
 	if err != nil {
-		return "off", fmt.Errorf("open %s: %w", dbPath, err)
+		return "off", err
 	}
-	defer db.Close()
-	var v sql.NullString
-	err = db.QueryRow("SELECT value FROM settings WHERE key = ?", PinningModeSetting).Scan(&v)
-	if err == sql.ErrNoRows {
-		return "off", nil
-	}
-	if err != nil {
-		return "off", fmt.Errorf("read setting %q: %w", PinningModeSetting, err)
-	}
-	if strings.TrimSpace(v.String) == "report" {
+	if strings.TrimSpace(v) == "report" {
 		return "report", nil
 	}
 	return "off", nil
@@ -62,20 +52,14 @@ type PinningStatus struct {
 // kernel set is the source of truth; the table is only its latest copy)
 // and records `status`, in one transaction. A nil `rows` with a
 // SnapshotError keeps the previous rows and only updates the status.
-func WritePinningReport(dbPath string, rows []UnpinnedRow, status PinningStatus) error {
-	db, err := sql.Open("sqlite", dbPath+"?_busy_timeout=5000")
-	if err != nil {
-		return fmt.Errorf("open %s: %w", dbPath, err)
-	}
-	defer db.Close()
-
+func (s *Store) WritePinningReport(rows []UnpinnedRow, status PinningStatus) error {
 	status.At = nowISO()
 	statusJSON, err := json.Marshal(status)
 	if err != nil {
 		return fmt.Errorf("encode status: %w", err)
 	}
 
-	tx, err := db.Begin()
+	tx, err := s.db.Begin()
 	if err != nil {
 		return fmt.Errorf("begin: %w", err)
 	}

@@ -16,6 +16,9 @@ export default mergeConfig(
       // instrumentation and a full parallel run, a few took over the 5 s
       // default (step 17). A real hang still fails.
       testTimeout: 15_000,
+      // CI's runners share one machine's CPUs with pytest and the app
+      // build; one worker per CPU there pushed page tests past the timeout.
+      maxWorkers: process.env.CI ? '50%' : undefined,
       coverage: {
         provider: 'v8',
         include: ['src/**/*.{ts,tsx}'],

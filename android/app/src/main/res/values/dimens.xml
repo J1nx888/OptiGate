@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Spacing and sizes for the app's screens (internal #481). -->
+<resources>
+    <dimen name="og_screen_padding">16dp</dimen>
+    <dimen name="og_card_padding">16dp</dimen>
+    <dimen name="og_gap">12dp</dimen>
+    <dimen name="og_card_corner">12dp</dimen>
+    <dimen name="og_card_stroke">1dp</dimen>
+    <dimen name="og_app_icon">36dp</dimen>
+    <dimen name="og_row_height">56dp</dimen>
+    <dimen name="og_title_size">24sp</dimen>
+    <dimen name="og_heading_size">18sp</dimen>
+    <dimen name="og_body_size">16sp</dimen>
+    <dimen name="og_caption_size">14sp</dimen>
+    <dimen name="og_code_size">20sp</dimen>
+</resources>

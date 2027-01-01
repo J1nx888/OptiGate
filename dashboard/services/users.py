@@ -1,4 +1,4 @@
-"""The Users area: kid accounts (captive-portal logins), their approved
+"""The children: their accounts (captive-portal logins), their approved
 Crunchyroll shows and the per-user detail page (the internal planning notes). Moved from
 dashboard.py's users routes with the same checks and wording."""
 from __future__ import annotations
@@ -15,19 +15,19 @@ import integration_switch
 import schedule_coverage
 import schedule_eval
 from integration_news import IntegrationNews
-from services import csvexport
+from services import csvexport, pausing, youtube
+from services.child_now import ChildCards, ChildDevices
 from services.integration_audience import PersonApprovals
-from services.pagination import PageInfo
-from services.patterns import pattern_json
-from services.result import Notice, ServiceError, not_found
+from services.left_devices import LeftDevices
+from services.dns_apply import apply_note
+from services.result import Notice, ServiceError, chain, not_found
 from services.schedule_reach import Target, blocking
 from services.schedules import coverage_json
 from services.timefmt import iso_utc
 
 USERNAME_RE = re.compile(r"[A-Za-z0-9_.-]+")
 
-# What the "N assigned" link's user filter on /domains actually shows:
-# explicit assignments plus every global domain, excluding protected=1
+# As many as the Rules page's Sites list shows for the child: explicit assignments plus every global domain, excluding protected=1
 # infrastructure domains (those live on the Crunchyroll integration page,
 # so counting them would promise more rows than clicking through shows).
 DOMAIN_COUNT_SQL = (
@@ -48,7 +48,7 @@ SHOW_APPROVALS = PersonApprovals(
 
 def _duplicate(username: str) -> ServiceError:
     return ServiceError(
-        "users.add.duplicate", f"Username {username!r} already exists.",
+        "users.add.duplicate", f"The sign-in name {username} is already taken. Choose another one.",
         params={"username": username}, status=409, field="username",
     )
 
@@ -57,30 +57,7 @@ def require_user(conn, user_id: int) -> None:
     """404 for an unknown id, for the API's per-user actions (the legacy
     routes ran the UPDATE/DELETE anyway and reported success)."""
     if conn.execute("SELECT 1 FROM users WHERE id = ?", (user_id,)).fetchone() is None:
-        raise not_found("users.not_found", "That user no longer exists.")
-
-
-def list_users(conn) -> list[dict]:
-    """The Users list, with the same counts the legacy page showed."""
-    out = []
-    for u in conn.execute("SELECT id, username, display_name, paused_at FROM users ORDER BY username"):
-        out.append({
-            "id": u["id"], "username": u["username"], "display_name": u["display_name"],
-            "paused_at": iso_utc(u["paused_at"]),
-            "domain_count": conn.execute(DOMAIN_COUNT_SQL, (u["id"],)).fetchone()["c"],
-            "show_count": conn.execute(SHOW_COUNT_SQL, (u["id"],)).fetchone()["c"],
-        })
-    return out
-
-
-def cert_banner_dismissed(conn) -> bool:
-    return bool(db.get_setting(conn, "cert_banner_dismissed", ""))
-
-
-def dismiss_cert_banner(conn) -> Notice:
-    db.set_setting(conn, "cert_banner_dismissed", "1")
-    conn.commit()
-    return Notice("users.cert_banner.dismissed", "Dismissed -- find the CA certificate under Settings from now on.")
+        raise not_found("users.not_found", "That child no longer exists.")
 
 
 def add_user(conn, username: str, display_name: str, password: str) -> Notice:
@@ -89,12 +66,12 @@ def add_user(conn, username: str, display_name: str, password: str) -> Notice:
     display_name = display_name.strip() or username
     if not username or not password:
         raise ServiceError(
-            "users.add.required", "Username and password are required.",
+            "users.add.required", "Type a sign-in name and a password.",
             field="username" if not username else "password",
         )
     if not USERNAME_RE.fullmatch(username):
         raise ServiceError(
-            "users.add.invalid_username", "Username can only contain letters, numbers, _ . -",
+            "users.add.invalid_username", "A sign-in name can only have letters, numbers and _ . -",
             field="username",
         )
     # Case-insensitive, because the captive-portal login matches usernames
@@ -115,27 +92,23 @@ def add_user(conn, username: str, display_name: str, password: str) -> Notice:
         if "UNIQUE" in str(exc):
             raise _duplicate(username) from exc
         raise
-    return Notice("users.add.done", f"Added user {username}.", {"username": username})
+    return Notice("users.add.done", f"Added {display_name}.", {"name": display_name})
 
 
 def delete_user(conn, user_id) -> Notice:
-    conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
-    conn.commit()
-    return Notice("users.delete.done", "User deleted.")
-
-
-def bulk_delete_users(conn, user_ids: set[int]) -> Notice:
-    if not user_ids:
-        raise ServiceError("common.no_selection", "No users selected.", params={"what": "users"})
-    placeholders = ",".join("?" * len(user_ids))
-    conn.execute(f"DELETE FROM users WHERE id IN ({placeholders})", tuple(user_ids))
-    conn.commit()
-    n = len(user_ids)
-    return Notice("users.bulk_delete.done", f"Deleted {n} user{'s' if n != 1 else ''}.", {"count": n})
+    """Their devices stay. The child's own pause ends, since no child is left
+    to resume; a device paused on its own, or with the whole house, stays so."""
+    with db.transaction(conn):
+        child = conn.execute("SELECT paused_at FROM users WHERE id = ?", (user_id,)).fetchone()
+        if child is not None and child["paused_at"]:
+            pausing.resume_user(conn, user_id)
+        left = LeftDevices(conn, "user_id", user_id)
+        conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
+    return chain(Notice("users.delete.done", "The child is deleted."), left.notices())
 
 
 def export_csv(conn) -> str:
-    """Every user, not gated by selection (same role as the Devices export)."""
+    """Every child, for a spreadsheet."""
     rows = []
     for u in conn.execute("SELECT * FROM users ORDER BY username").fetchall():
         rows.append([
@@ -143,7 +116,7 @@ def export_csv(conn) -> str:
             conn.execute(DOMAIN_COUNT_SQL, (u["id"],)).fetchone()["c"],
             conn.execute(SHOW_COUNT_SQL, (u["id"],)).fetchone()["c"],
         ])
-    return csvexport.csv_response_text(["Username", "Display name", "Sites assigned", "Shows approved"], rows)
+    return csvexport.csv_response_text(["Sign-in name", "Name", "Sites assigned", "Shows approved"], rows)
 
 
 def reset_password(conn, user_id, password: str) -> Notice:
@@ -152,6 +125,22 @@ def reset_password(conn, user_id, password: str) -> Notice:
     conn.execute("UPDATE users SET password_hash = ? WHERE id = ?", (auth.hash_password(password), user_id))
     conn.commit()
     return Notice("users.password.done", "Password updated.")
+
+
+# ---- SafeSearch ----
+
+SAFESEARCH_CHOICES = ("inherit", "on", "off")
+
+
+def set_safesearch(conn, user_id: int, value: str) -> Notice:
+    """This person's SafeSearch: 'inherit' follows the household switch, 'on' and 'off' override it
+    on their devices. It reaches DNS with the controller's next policy cycle, hence the apply note."""
+    if value not in SAFESEARCH_CHOICES:
+        raise ServiceError("users.safesearch.bad_value", "Choose Inherit, Always on or Always off.",
+                           field="safesearch")
+    conn.execute("UPDATE users SET safesearch = ? WHERE id = ?", (None if value == "inherit" else value, user_id))
+    conn.commit()
+    return chain(Notice("users.safesearch.saved", "SafeSearch setting saved."), [apply_note(conn)])
 
 
 # ---- Crunchyroll shows ----
@@ -219,11 +208,11 @@ def grant_show(conn, user_ids, series_id: str, series_name: str, *, tell=None) -
 
 def approve_show(conn, user_id, *, existing_series_id: str = "", url: str = "", name: str = "") -> Notice:
     series_id, series_name = resolve_series(conn, existing_series_id=existing_series_id, url=url, name=name)
-    grant_show(conn, [user_id], series_id, series_name)
-    # Approving a show for someone means managing them (internal #172): without
-    # this, the approval would do nothing for a person who is switched off.
-    integration_switch.set_person(conn, integration_registry.CRUNCHYROLL, user_id, True)
-    conn.commit()
+    with db.transaction(conn):
+        grant_show(conn, [user_id], series_id, series_name)
+        # Approving a show for someone means managing them (internal #172): without
+        # this, the approval would do nothing for a person who is switched off.
+        integration_switch.set_person(conn, integration_registry.CRUNCHYROLL, user_id, True)
     return Notice("shows.approve.done", f"Approved {series_name}.", {"name": series_name})
 
 
@@ -235,24 +224,12 @@ def remove_show(conn, user_id, series_id: str) -> Notice:
 
 # ---- Detail page ----
 
-def global_domains(conn) -> list:
-    """Every is_global=1, non-protected domain (the "Global sites" card on
-    the user and group pages; protected ones are excluded for the same
-    reason as DOMAIN_COUNT_SQL). (Was dashboard._global_domains.)"""
-    return conn.execute(
-        "SELECT pattern, mode, note FROM domains WHERE is_global = 1 AND protected = 0 ORDER BY pattern"
-    ).fetchall()
-
-
 def user_detail(conn, user_id: int, *, now_utc: datetime, household_tz: str) -> dict:
-    u = conn.execute("SELECT id, username, display_name, paused_at FROM users WHERE id = ?", (user_id,)).fetchone()
+    u = conn.execute(
+        "SELECT id, username, display_name, safesearch, dns_pin_enforce FROM users WHERE id = ?", (user_id,)
+    ).fetchone()
     if u is None:
-        raise not_found("users.not_found", "That user no longer exists.")
-    # Ignored devices can't be paused (BYPASS outranks QUARANTINE), so they
-    # don't count as pausable; the Devices card below still lists them.
-    pausable = conn.execute(
-        "SELECT quarantined_at FROM devices WHERE user_id = ? AND ignored = 0", (user_id,)
-    ).fetchall()
+        raise not_found("users.not_found", "That child no longer exists.")
     override = conn.execute(
         "SELECT so.id, so.expires_at, s.name AS schedule_name FROM schedule_overrides so "
         "JOIN schedules s ON s.id = so.schedule_id WHERE so.user_id = ? AND so.expires_at > ?",
@@ -260,8 +237,8 @@ def user_detail(conn, user_id: int, *, now_utc: datetime, household_tz: str) -> 
     ).fetchone()
     blocked = blocking(conn, Target.person(conn, user_id), now_utc)
     return {
-        "user": {"id": u["id"], "username": u["username"], "display_name": u["display_name"],
-                 "paused_at": iso_utc(u["paused_at"])},
+        "user": {"id": u["id"], "username": u["username"], "display_name": u["display_name"]},
+        "now": ChildCards(conn, now_utc).one(user_id),
         "active_schedules": [
             {"id": s["id"], "name": s["name"], "lockout_all": bool(s["lockout_all"])}
             for s in schedule_eval.active_schedules_for_target(conn, now_utc, user_id=user_id)
@@ -270,6 +247,7 @@ def user_detail(conn, user_id: int, *, now_utc: datetime, household_tz: str) -> 
         # for them and through what (internal #256).
         "schedules": blocked["schedules"],
         "blocked_categories": blocked["rows"],
+        "holiday": blocked["holiday"],
         "schedule_gaps": coverage_json(schedule_coverage.with_gaps(conn, household_tz, now_utc, user_id=user_id)),
         "active_override": None if override is None else {
             "id": override["id"], "schedule_name": override["schedule_name"],
@@ -285,24 +263,24 @@ def user_detail(conn, user_id: int, *, now_utc: datetime, household_tz: str) -> 
                 (user_id,),
             )
         ],
-        "pause": {"pausable_device_count": len(pausable),
-                  "paused_device_count": sum(1 for r in pausable if r["quarantined_at"])},
-        "devices": [
-            {"id": d["id"], "mac_address": d["mac_address"], "label": d["label"],
-             "ignored": bool(d["ignored"]), "paused": bool(d["quarantined_at"])}
-            for d in conn.execute(
-                "SELECT id, mac_address, label, ignored, quarantined_at FROM devices WHERE user_id = ? "
-                "ORDER BY label IS NULL, label, mac_address", (user_id,),
-            )
-        ],
-        "global_domains": [
-            {**pattern_json(d["pattern"]), "mode": d["mode"], "note": d["note"]} for d in global_domains(conn)
-        ],
+        # "inherit" follows household_enabled; the page shows which way that currently goes.
+        "safesearch": {
+            "choice": u["safesearch"] or "inherit",
+            "household_enabled": db.get_setting(conn, "safesearch_enabled", "0") == "1",
+        },
+        # DNS-pinned connections' blocking on every device of theirs (internal #134 phase 2).
+        "dns_pin_enforce": bool(u["dns_pin_enforce"]),
+        "dns_pinning_checking": db.get_setting(conn, "dns_pinning_mode", "off") == "report",
+        "devices": ChildDevices(conn, now_utc).of(user_id),
         "shows": [
             {"series_id": r["series_id"], "series_name": r["series_name"]} for r in conn.execute(
                 "SELECT series_id, series_name FROM user_shows WHERE user_id = ? ORDER BY series_name", (user_id,)
             )
         ],
+        # Their YouTube channels and whose live streams are on for them
+        # (internal #310); None while YouTube isn't on for them.
+        "youtube_live": youtube.person_live(conn, user_id),
+        "youtube_search": youtube.person_search(conn, user_id),
         # Shows approved for someone else that this user doesn't have yet
         # (the classic page's `user_id != ?` still offered a show both had).
         "other_approved_shows": [
@@ -313,14 +291,3 @@ def user_detail(conn, user_id: int, *, now_utc: datetime, household_tz: str) -> 
             )
         ],
     }
-
-
-def assigned_domains_page(conn, user_id: int, page: int, per_page: int) -> tuple[list[dict], PageInfo]:
-    total = conn.execute("SELECT COUNT(*) c FROM user_domains WHERE user_id = ?", (user_id,)).fetchone()["c"]
-    info = PageInfo.clamp(page, per_page, total)
-    rows = conn.execute(
-        "SELECT d.pattern, d.mode FROM domains d JOIN user_domains ud ON ud.domain_id = d.id "
-        "WHERE ud.user_id = ? ORDER BY d.pattern LIMIT ? OFFSET ?",
-        (user_id, info.per_page, info.offset),
-    ).fetchall()
-    return [{**pattern_json(r["pattern"]), "mode": r["mode"]} for r in rows], info

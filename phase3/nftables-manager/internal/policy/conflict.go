@@ -75,33 +75,74 @@ func ResolveConflicts(desired DesiredPolicy) (DesiredPolicy, []Conflict) {
 		resolved = appendIP(resolved, winner, ip)
 	}
 
-	resolved.Bump, conflicts = resolveBump(desired.Bump, resolved.Authenticated, conflicts)
+	resolved.Bump, conflicts = resolveRefinement(SetBump, desired.Bump, resolved.Authenticated, conflicts)
+	// A tunnel address is no LAN device's: one also claimed by a LAN set is
+	// left to the LAN set, which already decides what it may do.
+	resolved.TunnelPin, conflicts = resolveTunnelPin(desired.TunnelPin, membership, conflicts)
+	// Blocking applies to authenticated devices and tunnel addresses only:
+	// the DNS-pinning check sees no other traffic (pinGuardRules).
+	resolved.PinEnforce, conflicts = resolveRefinement(SetPinEnforce, desired.PinEnforce,
+		append(append([]string(nil), resolved.Authenticated...), resolved.TunnelPin...), conflicts)
+	resolved.PinExpected = dedupeSorted(desired.PinExpected)
 	return resolved, conflicts
 }
 
-// resolveBump keeps only the bump IPs that are also members of the
+// resolveRefinement keeps only the IPs of a refinement set (SetBump,
+// SetPinEnforce) that are also members of the
 // (already-resolved) authenticated set, deduplicates, sorts, and
 // records a Conflict for anything dropped. Split out from
 // ResolveConflicts for the same reason diffSet is split out in
 // reconcile.go: it's an independent piece of logic with its own
 // precondition, not another branch of the four-way exclusivity above.
-func resolveBump(bump, authenticated []string, conflicts []Conflict) ([]string, []Conflict) {
+func resolveRefinement(name SetName, ips, authenticated []string, conflicts []Conflict) ([]string, []Conflict) {
 	authenticatedSet := toSet(authenticated)
-	seen := make(map[string]bool, len(bump))
+	seen := make(map[string]bool, len(ips))
 	var kept []string
-	for _, ip := range bump {
+	for _, ip := range ips {
 		if seen[ip] {
 			continue
 		}
 		seen[ip] = true
 		if !authenticatedSet[ip] {
-			conflicts = append(conflicts, Conflict{IP: ip, Sets: []SetName{SetBump}})
+			conflicts = append(conflicts, Conflict{IP: ip, Sets: []SetName{name}})
 			continue
 		}
 		kept = append(kept, ip)
 	}
 	sort.Strings(kept)
 	return kept, conflicts
+}
+
+// resolveTunnelPin keeps the tunnel addresses no exclusive set claims,
+// deduplicated and sorted, recording a Conflict for each one dropped.
+func resolveTunnelPin(ips []string, membership map[string][]SetName, conflicts []Conflict) ([]string, []Conflict) {
+	var kept []string
+	for _, ip := range dedupeSorted(ips) {
+		if sets, claimed := membership[ip]; claimed {
+			conflicts = append(conflicts, Conflict{
+				IP:       ip,
+				Sets:     append([]SetName{SetTunnelPin}, sets...),
+				Resolved: sets[len(sets)-1],
+			})
+			continue
+		}
+		kept = append(kept, ip)
+	}
+	return kept, conflicts
+}
+
+// dedupeSorted is `values` without repeats, sorted.
+func dedupeSorted(values []string) []string {
+	seen := make(map[string]bool, len(values))
+	var kept []string
+	for _, v := range values {
+		if !seen[v] {
+			seen[v] = true
+			kept = append(kept, v)
+		}
+	}
+	sort.Strings(kept)
+	return kept
 }
 
 func appendIP(d DesiredPolicy, name SetName, ip string) DesiredPolicy {

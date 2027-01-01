@@ -22,9 +22,9 @@ system gives the same key.
 
 Dependencies: `cryptography` (pyca) for AES-256-GCM and Argon2id, the one
 documented exception to common/ being standard-library only. It is imported
-inside the functions, so images without it (the proxy, the controller) can
-still import this module's names; only the dashboard seals and opens
-envelopes. scrypt comes from hashlib and is the fallback when the installed
+inside the functions, so importing this module never needs it; every image
+has it now (common/stored_secrets.py), but only the dashboard seals and
+opens envelopes. scrypt comes from hashlib and is the fallback when the installed
 `cryptography` has no Argon2id.
 """
 from __future__ import annotations

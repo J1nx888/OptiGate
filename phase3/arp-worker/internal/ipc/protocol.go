@@ -76,12 +76,15 @@ type GenerationApplied struct {
 // down) into a real fail_open report instead of that only ever
 // showing up as a local worker log line (see
 // worker.Worker.ConsecutiveSendFailures's own doc comment).
+// UnknownRequesters are the devices that asked for the gateway since the
+// last heartbeat without being a target (worker.Worker.TakeStrangers).
 type HeartbeatAck struct {
 	V                       int               `json:"v"`
 	Op                      string            `json:"op"`
 	Sequence                uint64            `json:"sequence"`
 	SentCounters            map[string]uint64 `json:"sent_counters"`
 	ConsecutiveSendFailures uint64            `json:"consecutive_send_failures"`
+	UnknownRequesters       []Target          `json:"unknown_requesters,omitempty"`
 }
 
 // Fault is an unsolicited worker->controller message reporting a

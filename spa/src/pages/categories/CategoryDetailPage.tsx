@@ -4,12 +4,11 @@ import Accordion from '@mui/material/Accordion';
 import AccordionDetails from '@mui/material/AccordionDetails';
 import AccordionSummary from '@mui/material/AccordionSummary';
 import Button from '@mui/material/Button';
-import Checkbox from '@mui/material/Checkbox';
 import Chip from '@mui/material/Chip';
 import CircularProgress from '@mui/material/CircularProgress';
-import FormControlLabel from '@mui/material/FormControlLabel';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
+import { useId, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { Trans, useTranslation } from 'react-i18next';
 import { useParams } from 'react-router';
@@ -38,9 +37,13 @@ import { Timestamp } from '@/components/Timestamp';
 import { useActionMutation } from '@/hooks/useActionMutation';
 import { useListParams } from '@/hooks/useListParams';
 import { useServerFieldErrors } from '@/hooks/useServerFieldErrors';
-import { RegexCheckbox } from '@/pages/domains/AddDomainCards';
+import { looseT } from '@/i18n/looseT';
+import { DeleteRule } from '@/pages/rules/DeleteRule';
+import { rulesPath } from '@/pages/rules/sections';
+import { RegexCheckbox } from '@/pages/domains/RegexCheckbox';
 
 import { CategorySchedulesCard } from './CategorySchedulesCard';
+import { AlsoBlockedBy, SkippedRules } from './ServicesCard';
 import { CATEGORY_INVALIDATE, RICH } from './shared';
 
 /** One category's page (legacy /categories/<id>). */
@@ -50,9 +53,13 @@ export function CategoryDetailPage() {
   const query = useCategoryQuery(categoryId);
   return (
     <>
-      <BackLink listPath="/categories" listLabel={t('back_all')} />
+      <BackLink listPath={rulesPath('categories')} listLabel={t('back_all')} />
       {isNotFound(query) ? (
-        <NotFoundNotice query={query} listPath="/categories" listLabel={t('back_all')} />
+        <NotFoundNotice
+          query={query}
+          listPath={rulesPath('categories')}
+          listLabel={t('back_all')}
+        />
       ) : (
         <QueryState query={query}>
           {(d) => <CategoryCards key={d.category.id} data={d} />}
@@ -66,16 +73,30 @@ function CategoryCards({ data }: { data: CategoryDetail }) {
   const { t } = useTranslation('categories');
   return (
     <>
-      <Typography variant="h5" component="h1" sx={{ mb: 1 }}>
-        {data.category.name}
-      </Typography>
-      <SubscriptionCard data={data} />
-      <BlockedForCard
-        // Re-mount when the size rule flips (after a sync), so the form
-        // matches the controls shown.
-        key={String(data.over_threshold)}
-        data={data}
-      />
+      <Stack
+        direction="row"
+        spacing={1}
+        useFlexGap
+        sx={{ alignItems: 'center', flexWrap: 'wrap', mb: 1 }}
+      >
+        <Typography variant="h5" component="h1">
+          {data.category.name}
+        </Typography>
+        <DeleteRule
+          id={data.category.id}
+          name={data.category.name}
+          tab="categories"
+          remove={categoriesApi.remove}
+          invalidate={CATEGORY_INVALIDATE}
+        />
+      </Stack>
+      {/* A form starts again when what it edits changes: the first answer can be an old one. */}
+      {data.service ? (
+        <BlockedServiceCard data={data} />
+      ) : (
+        <SubscriptionCard key={`list:${data.category.subscription_url ?? ''}`} data={data} />
+      )}
+      <BlockedForCard key={JSON.stringify(data.access)} data={data} />
       <CategorySchedulesCard data={data} />
       <DomainsCard data={data} />
       <SectionCard title={t('detail.exceptions_title')}>
@@ -83,11 +104,65 @@ function CategoryCards({ data }: { data: CategoryDetail }) {
           <Trans
             t={t}
             i18nKey="detail.exceptions_hint"
-            components={{ a: <AppLink to="/domains" /> }}
+            components={{ a: <AppLink to={rulesPath('sites')} /> }}
           />
         </Hint>
       </SectionCard>
     </>
+  );
+}
+
+/** A blocked service's category: its domains follow the service list, so it has no subscription to edit. */
+function BlockedServiceCard({ data }: { data: CategoryDetail }) {
+  const { t } = useTranslation('categories');
+  const [shown, setShown] = useState(false);
+  const skipsId = useId();
+  const service = data.service;
+  if (!service) return null;
+  const values = {
+    name: service.name,
+    group:
+      service.group === null ? '' : looseT(t, `services.groups.${service.group}`, service.group),
+    count: data.domain_count,
+  };
+  return (
+    <SectionCard title={t('detail.service.title')}>
+      <Hint>
+        <Trans
+          t={t}
+          i18nKey={
+            service.group === null ? 'detail.service.summary_no_group' : 'detail.service.summary'
+          }
+          values={values}
+          components={RICH}
+        />
+      </Hint>
+      <Hint>
+        {data.category.service_enabled ? t('detail.service.on') : t('detail.service.off')}
+      </Hint>
+      {!service.listed && <Hint>{t('detail.service.not_listed')}</Hint>}
+      {service.also_blocked_by.length > 0 && (
+        <Hint>
+          <AlsoBlockedBy categories={service.also_blocked_by} />{' '}
+          {t('detail.service.also_blocked_hint')}
+        </Hint>
+      )}
+      {service.skipped.length > 0 && (
+        <div>
+          <Button
+            size="small"
+            aria-expanded={shown}
+            aria-controls={shown ? skipsId : undefined}
+            onClick={() => {
+              setShown(!shown);
+            }}
+          >
+            {t('services.rules_not_used', { count: service.skipped.length })}
+          </Button>
+        </div>
+      )}
+      {shown && <SkippedRules id={skipsId} item={service} />}
+    </SectionCard>
   );
 }
 
@@ -180,8 +255,7 @@ function SubscriptionCard({ data }: { data: CategoryDetail }) {
   );
 }
 
-/** Over the size limit only "Block for Everyone" is offered; the server
- *  enforces the same rule. */
+/** Who the category blocks. Over the size limit it works like a filter list (the hint says so). */
 function BlockedForCard({ data }: { data: CategoryDetail }) {
   const { t } = useTranslation(['categories', 'common']);
   const form = useForm<{ access: AccessSelection }>({ defaultValues: { access: data.access } });
@@ -208,34 +282,16 @@ function BlockedForCard({ data }: { data: CategoryDetail }) {
         aria-label={t('detail.blocked_title')}
         onSubmit={(e) =>
           void form.handleSubmit((v) => {
-            // Everyone-only: whatever was picked before isn't sent.
-            const access = data.over_threshold
-              ? { is_global: v.access.is_global, user_ids: [], group_ids: [], device_ids: [] }
-              : v.access;
-            save.mutate({ id: data.category.id, access });
+            save.mutate({ id: data.category.id, access: v.access });
           })(e)
         }
       >
         <Controller
           name="access"
           control={form.control}
-          render={({ field }) =>
-            data.over_threshold ? (
-              <FormControlLabel
-                control={
-                  <Checkbox
-                    checked={field.value.is_global}
-                    onChange={(e) => {
-                      field.onChange({ ...field.value, is_global: e.target.checked });
-                    }}
-                  />
-                }
-                label={t('detail.block_everyone')}
-              />
-            ) : (
-              <AccessSelector variant="block" value={field.value} onChange={field.onChange} />
-            )
-          }
+          render={({ field }) => (
+            <AccessSelector variant="block" value={field.value} onChange={field.onChange} />
+          )}
         />
         <div>
           <Button type="submit" variant="contained" disabled={save.isPending}>
@@ -325,7 +381,7 @@ function DomainsCard({ data }: { data: CategoryDetail }) {
         {(page) => (
           <>
             {page.page.total > Math.min(...page.page.per_page_options) && (
-              <PaginationBar info={page.page} params={params} />
+              <PaginationBar info={page.page} onChange={params.update} />
             )}
             <DataTable
               tableId="categoryDomainsTable"
@@ -337,13 +393,20 @@ function DomainsCard({ data }: { data: CategoryDetail }) {
                 params.q ? t('detail.domains_no_match', { q: params.q }) : t('detail.domains_empty')
               }
             />
-            {page.page.total_pages > 1 && <PaginationBar info={page.page} params={params} />}
+            {page.page.total_pages > 1 && (
+              <PaginationBar info={page.page} onChange={params.update} />
+            )}
           </>
         )}
       </QueryState>
-      <AddCategoryDomainForm id={id} />
-      <Hint>{t('detail.manual_hint')}</Hint>
-      <BulkAddForm id={id} />
+      {/* A blocked service's domains follow the service list (categories.service_managed). */}
+      {!data.service && (
+        <>
+          <AddCategoryDomainForm id={id} />
+          <Hint>{t('detail.manual_hint')}</Hint>
+          <BulkAddForm id={id} />
+        </>
+      )}
     </SectionCard>
   );
 }

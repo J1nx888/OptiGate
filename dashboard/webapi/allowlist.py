@@ -10,8 +10,8 @@ from webapi import context, payload, responses
 
 def register(bp) -> None:
     @bp.get("/allowlist")
-    def overview():
-        return jsonify(allowlist.overview(context.conn()))
+    def list_group_names():
+        return jsonify({"group_names": allowlist.group_names(context.conn())})
 
     @bp.post("/allowlist")
     def create_entry():

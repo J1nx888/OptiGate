@@ -350,6 +350,44 @@ func TestApplyGeneration_LeavingTargetGetsCorrective(t *testing.T) {
 	w.Shutdown()
 }
 
+// TestApplyGeneration_DeviceChangingAddressIsNotToldTheRealGateway: a
+// device whose address changed stays intercepted. The real gateway MAC
+// would let it past every filter until the next poisoning tick. The
+// gateway is still told where the old address really is.
+func TestApplyGeneration_DeviceChangingAddressIsNotToldTheRealGateway(t *testing.T) {
+	fs := &fakeSender{}
+	selfMAC := mustMAC("02:00:00:00:00:01")
+	w := New(fs, selfMAC, Config{Interval: time.Hour, CorrectiveRepeats: 1, CorrectiveSpacing: time.Millisecond})
+
+	gw := Target{IP: net.ParseIP("192.168.1.1"), MAC: mustMAC("02:00:00:00:00:02")}
+	deviceMAC := mustMAC("02:00:00:00:00:04")
+	oldAddress := Target{IP: net.ParseIP("192.168.1.22"), MAC: deviceMAC}
+	newAddress := Target{IP: net.ParseIP("192.168.1.23"), MAC: deviceMAC}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	w.ApplyGeneration(ctx, Generation{ID: 1, Gateway: gw, Targets: []Target{oldAddress}, FullDuplex: true})
+	fs.reset()
+
+	w.ApplyGeneration(ctx, Generation{ID: 2, Gateway: gw, Targets: []Target{newAddress}, FullDuplex: true})
+
+	gatewayToldOldAddress := false
+	for _, c := range fs.snapshot() {
+		if c.senderIP.Equal(gw.IP) && c.senderMAC.String() == gw.MAC.String() {
+			t.Errorf("the device was told the gateway's real MAC: %+v", c)
+		}
+		if c.senderIP.Equal(oldAddress.IP) && c.senderMAC.String() == deviceMAC.String() && c.dstIP.Equal(gw.IP) {
+			gatewayToldOldAddress = true
+		}
+	}
+	if !gatewayToldOldAddress {
+		t.Error("expected the gateway to be told the old address's real MAC")
+	}
+
+	w.Shutdown()
+}
+
 // TestApplyGeneration_ReportsSendFailuresViaOnSendError confirms that
 // when every ARPSender.Reply() call fails, Config.OnSendError is
 // called rather than the failure being silently swallowed -- it's the

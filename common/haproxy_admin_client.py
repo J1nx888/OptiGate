@@ -7,9 +7,8 @@ Shared between `controller/sni_router_sync.py` (which drives the live
 domain-list sync via `show acl` and `prepare`/`add`/`commit acl`) and
 `dashboard/dashboard.py` (which does a best-effort, read-only `show
 stat` for the Health page's own live traffic summary) -- same
-placement precedent as common/adguard_client.py, the shared AdGuard
-HTTP client used by both controller/adguard_sync.py and
-dashboard/dashboard.py/dashboard/adguard_config_sync.py.
+placement precedent as common/technitium_client.py, the HTTP client
+both the controller and the dashboard use for Technitium.
 """
 from __future__ import annotations
 

@@ -60,7 +60,7 @@ from periodic import PeriodicTask
 _TRUSTED_STATE_MASK = 0x02 | 0x04 | 0x08 | 0x10 | 0x40 | 0x80
 
 # NUD_REACHABLE | NUD_NOARP | NUD_PERMANENT -- the states the kernel has
-# verified; see discovery._CONFIRMED_STATES (internal #61).
+# verified; see discovery.CONFIRMED_STATES (internal #61).
 _CONFIRMED_STATE_MASK = 0x02 | 0x40 | 0x80
 
 _DEFAULT_POLL_TIMEOUT = 1.0

@@ -110,6 +110,23 @@ describe('useActionMutation', () => {
     expect(seen).toBeInstanceOf(ApiError);
     expect(useNoticeStore.getState().queue).toHaveLength(0);
   });
+
+  it('is forgotten soon after its page goes, with what it sent and got back', async () => {
+    server.use(
+      http.post('/api/v1/things', () => HttpResponse.json(notice('auth.logout.done', 'x'))),
+    );
+    const { queryClient, unmount } = renderPage(<Action />);
+    await userEvent.click(screen.getByRole('button', { name: 'Go' }));
+    await screen.findByText('Signed out.');
+    const kept = () => queryClient.getMutationCache().getAll();
+    expect(kept()).toHaveLength(1);
+
+    unmount();
+
+    await waitFor(() => {
+      expect(kept()).toHaveLength(0);
+    });
+  });
 });
 
 describe('useListParams', () => {

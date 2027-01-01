@@ -19,7 +19,7 @@ import (
 // reachable from more than the one legitimate caller, but Docker's
 // per-container mount namespacing -- not just the `optigate_run`
 // volume's naming convention -- means `nftables-manager`, `dashboard`,
-// `proxy`, and `adguard` never mount this volume at all, so they have
+// `proxy`, and `technitium` never mount this volume at all, so they have
 // no filesystem path to this socket regardless of what UID they run
 // as. `controller` runs as root (UID 0, matching this flag's own
 // `${CONTROLLER_UID:-0}` compose default) and is the only other

@@ -10,11 +10,16 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 SERVER_JSON = REPO / "spa" / "src" / "i18n" / "locales" / "en" / "server.json"
+# common/dns_resolver.py and common/dns_protections.py raise codes the Settings API returns as they are
+# (services/settings_dns.py's ResolverCard.update() and ProtectionsCard.update()).
 SOURCES = sorted((REPO / "dashboard" / "services").glob("*.py")) + sorted(
     (REPO / "dashboard" / "webapi").glob("*.py")
-)
+) + [REPO / "common" / "dns_resolver.py", REPO / "common" / "dns_protections.py"] + sorted(
+    (REPO / "integrations").glob("*/*.py"))  # an integration folder's own API
+FOLDER_TEXTS = sorted((REPO / "spa" / "src" / "integrations").glob("*/text.json"))
 # Constructors whose Nth positional argument is a message code.
-CODE_ARG = {"ServiceError": 0, "Notice": 0, "not_found": 0, "ApiError": 1}
+CODE_ARG = {"ServiceError": 0, "Notice": 0, "not_found": 0, "ApiError": 1, "ResolverSettingsError": 0,
+            "ProtectionSettingsError": 0}
 
 
 def _flatten(tree: dict, prefix: str = "") -> dict[str, str]:
@@ -52,6 +57,16 @@ def _codes_in(source: Path) -> dict[str, set[str]]:
     return found
 
 
+def _server_strings() -> dict[str, str]:
+    """server.json with each integration folder's "server" section from its
+    text.json merged in, as spa/src/i18n/index.ts merges them."""
+    strings = json.loads(SERVER_JSON.read_text(encoding="utf-8"))
+    for text_file in FOLDER_TEXTS:
+        for key, entries in json.loads(text_file.read_text(encoding="utf-8")).get("server", {}).items():
+            strings[key] = {**strings.get(key, {}), **entries}
+    return _flatten(strings)
+
+
 def test_the_scan_finds_the_codes_it_is_meant_to_find():
     """Guards the guard: if the AST scan silently stopped matching (a
     renamed constructor, a moved package), the two tests below would pass
@@ -59,21 +74,23 @@ def test_the_scan_finds_the_codes_it_is_meant_to_find():
     codes: set[str] = set()
     for source in SOURCES:
         codes |= set(_codes_in(source))
-    assert {"auth.required", "auth.csrf", "auth.invalid_credentials", "auth.logout.done"} <= codes
+    assert {"auth.required", "auth.csrf", "auth.invalid_credentials", "auth.logout.done",
+            "settings.resolver.bad_forwarder", "local_names.duplicate"} <= codes
 
 
 def test_every_server_message_code_has_an_english_translation():
-    translations = _flatten(json.loads(SERVER_JSON.read_text(encoding="utf-8")))
+    translations = _server_strings()
     missing = []
     for source in SOURCES:
         for code in _codes_in(source):
             if code not in translations:
                 missing.append(f"{code} ({source.name})")
-    assert not missing, "add to spa/src/i18n/locales/en/server.json: " + ", ".join(sorted(missing))
+    assert not missing, ("add to spa/src/i18n/locales/en/server.json (an integration folder's: to its text.json "
+                         "\"server\" section): " + ", ".join(sorted(missing)))
 
 
 def test_server_translations_only_use_params_the_code_sends():
-    translations = _flatten(json.loads(SERVER_JSON.read_text(encoding="utf-8")))
+    translations = _server_strings()
     sent: dict[str, set[str]] = {}
     for source in SOURCES:
         for code, params in _codes_in(source).items():
@@ -89,21 +106,22 @@ def test_server_translations_only_use_params_the_code_sends():
     assert not problems, "; ".join(problems)
 
 
+def _report_strings() -> dict:
+    """report.json with each integration folder's "report" section from its
+    text.json merged in, as spa/src/i18n/index.ts merges them."""
+    strings = json.loads((SERVER_JSON.parent / "report.json").read_text(encoding="utf-8"))
+    for text_file in FOLDER_TEXTS:
+        for key, entries in json.loads(text_file.read_text(encoding="utf-8")).get("report", {}).items():
+            strings[key] = {**strings.get(key, {}), **entries}
+    return strings
+
+
 def test_every_report_reason_has_an_english_label():
     """The SPA translates access_log reasons itself (the internal planning notes section 4);
-    a reason added in services/report.py must be added to report.json too."""
+    a reason added in services/report.py must be added to report.json too
+    (an integration folder's: to its text.json "report" section)."""
     from services import report  # dashboard/ is on sys.path (conftest)
 
-    strings = json.loads((SERVER_JSON.parent / "report.json").read_text(encoding="utf-8"))
+    strings = _report_strings()
     assert set(report.ACCESS_LOG_REASON_LABELS) <= set(strings["reasons"]), "add to report.json reasons"
     assert set(report.UNAPPROVABLE_REASONS) <= set(strings["unapprovable"]), "add to report.json unapprovable"
-
-
-def test_every_report_reason_has_an_outcome_with_an_english_message():
-    """The Result column shows the outcome (internal #144); a reason with none
-    falls back to the long reason text."""
-    from services import report
-
-    strings = json.loads((SERVER_JSON.parent / "report.json").read_text(encoding="utf-8"))
-    assert set(report.ACCESS_LOG_REASON_LABELS) <= set(report.REASON_OUTCOMES), "add to REASON_OUTCOMES"
-    assert set(report.REASON_OUTCOMES.values()) <= set(strings["outcomes"]), "add to report.json outcomes"

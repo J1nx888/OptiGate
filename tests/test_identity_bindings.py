@@ -238,30 +238,6 @@ def test_both_conflicts_at_once_are_each_handled_independently(conn):
     assert event_types == {"ip_reassigned", "ip_changed"}
 
 
-# ------------------------------------------------------------- active_binding_ip
-
-def test_active_binding_ip_returns_none_when_no_binding(conn):
-    device = _add_device(conn, MAC_A)
-    assert identity.active_binding_ip(conn, device["id"]) is None
-
-
-def test_active_binding_ip_returns_the_freshest_active_binding(conn):
-    device = _add_device(conn, MAC_A)
-    identity.record_binding(conn, MAC_A, IP_1, source="rtnetlink", seen_at="2026-08-29T00:00:00Z")
-    # Manually insert a second (theoretical) simultaneously-active binding
-    # with a later last_seen_at, to test the ORDER BY behavior directly
-    # rather than relying on record_binding's own conflict handling (which
-    # would normally deactivate the older one itself).
-    conn.execute(
-        "INSERT INTO device_bindings "
-        "(device_id, mac_address, ipv4_address, first_seen_at, last_seen_at, source, active) "
-        "VALUES (?, ?, ?, ?, ?, 'snapshot', 1)",
-        (device["id"], MAC_A, IP_2, "2026-08-29T01:00:00Z", "2026-08-29T01:00:00Z"),
-    )
-
-    assert identity.active_binding_ip(conn, device["id"]) == IP_2
-
-
 # ------------------------------------------------------------- network_events
 
 def test_record_network_event_stores_arbitrary_payload_as_json(conn):
@@ -279,8 +255,8 @@ def test_record_network_event_stores_arbitrary_payload_as_json(conn):
 
 
 # ------------------------------------------------------------- touch_binding_by_ip
-# (AdGuard query-log discovery source -- see controller/adguard_discovery.py,
-# which is the one real caller.)
+# (the 'adguard' source: DNS lookups -- dashboard/dns_report_sync.py's
+# BindingRefresher is the one real caller.)
 
 def test_touch_binding_by_ip_refreshes_last_seen_at_for_an_active_binding(conn):
     identity.record_binding(conn, MAC_A, IP_1, source="rtnetlink", seen_at="2026-08-29T00:00:00Z")
@@ -550,3 +526,17 @@ def test_a_move_that_fails_after_its_event_is_logged_leaves_the_old_binding_acti
     active = conn.execute("SELECT ipv4_address FROM device_bindings WHERE active = 1").fetchall()
     assert [r["ipv4_address"] for r in active] == [IP_1]
     assert not [r for r in conn.execute("SELECT message FROM system_events") if "moved from" in r["message"]]
+
+
+def test_a_binding_that_comes_back_belongs_to_the_mac_s_device_again(conn):
+    """Its device was deleted while it was inactive, and the MAC has a new device since."""
+    mac, address = "02:00:00:00:00:11", "192.168.1.20"
+    identity.record_binding(conn, mac, address, "rtnetlink")
+    conn.execute("UPDATE device_bindings SET active = 0")
+    conn.execute("DELETE FROM devices")
+    device = _add_device(conn, mac)
+
+    identity.record_binding(conn, mac, address, "rtnetlink")
+
+    [binding] = conn.execute("SELECT device_id, active FROM device_bindings").fetchall()
+    assert (binding["device_id"], binding["active"]) == (device["id"], 1)

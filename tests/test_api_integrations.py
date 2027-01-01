@@ -2,7 +2,19 @@
 from __future__ import annotations
 
 import db
-from api_factories import make_domain, make_user
+import integration_folders
+import tunnel
+from api_factories import make_device, make_domain, make_user
+from tunnel_key import KeyPair
+
+
+def _built_in(entries):
+    """The built-in integrations' part: integration folders (internal #152) add
+    their own, which their own tests check."""
+    folders = set(integration_folders.FOLDERS.names())
+    if isinstance(entries, dict):
+        return {key: value for key, value in entries.items() if key not in folders}
+    return [entry for entry in entries if entry["key"] not in folders]
 
 CR_URL = "https://www.crunchyroll.com/series/GYE5K0XVR/ace-attorney"
 
@@ -51,10 +63,8 @@ def test_view_groups_by_series_and_sorts_users_case_insensitively(signed_in):
     assert body["enabled"] is False  # a fresh install
     assert body["has_stash"] is False
     assert body["users"] == [
-        {"id": amy, "display_name": "Amy", "enabled": False, "shows": 1,
-         "devices_decrypted": [], "devices_blocked": []},
-        {"id": zed, "display_name": "zed", "enabled": False, "shows": 2,
-         "devices_decrypted": [], "devices_blocked": []},
+        {"id": amy, "display_name": "Amy", "enabled": False, "shows": 1, "devices": []},
+        {"id": zed, "display_name": "zed", "enabled": False, "shows": 2, "devices": []},
     ]
     assert [d["pattern_display"] for d in body["required_domains"]] == ["crunchyroll.com"]
     required = body["required_domains"][0]
@@ -122,32 +132,6 @@ def test_integrations_writes_need_the_csrf_token(signed_in):
     assert client.delete("/api/v1/integrations/crunchyroll/shows/G1").status_code == 403
 
 
-# ---- the list of integrations (internal #172) ----
-
-def test_overview_lists_every_integration_with_its_state(signed_in):
-    watcher = make_user("kid1", "Alex")
-    make_user("kid2", "Sam")
-    body = signed_in.get("/api/v1/integrations").get_json()
-    assert body == {"integrations": [
-        {"key": "youtube", "name": "YouTube", "content_type": "video", "enabled": False,
-         "people_on": 0, "admin_path": "integrations/youtube"},
-        {"key": "crunchyroll", "name": "Crunchyroll", "content_type": "streaming", "enabled": False,
-         "people_on": 0, "admin_path": "integrations/crunchyroll"},
-    ]}
-
-    _exec("INSERT INTO settings (key, value) VALUES ('yt_enabled', '1')")
-    _exec("UPDATE users SET youtube_stage = 'curated'")
-    _exec("UPDATE settings SET value = '1' WHERE key = 'crunchyroll_enabled'")
-    _exec("INSERT INTO integration_people (integration, user_id) VALUES ('crunchyroll', ?)", (watcher,))
-    state = {i["key"]: (i["enabled"], i["people_on"])
-             for i in signed_in.get("/api/v1/integrations").get_json()["integrations"]}
-    assert state == {"youtube": (True, 2), "crunchyroll": (True, 1)}
-
-
-def test_overview_needs_a_signed_in_admin(api_client):
-    assert api_client.get("/api/v1/integrations").status_code == 401
-
-
 # ---- switching Crunchyroll on and off (internal #172) ----
 
 def _switch(signed_in, enabled, key="crunchyroll"):
@@ -183,7 +167,7 @@ def test_switching_on_creates_the_rows_and_off_removes_them_keeping_approvals(si
     assert resp.status_code == 200, resp.get_json()
     notice = resp.get_json()["notice"]
     assert notice["code"] == "integrations.switch.on" and notice["params"] == {"name": "Crunchyroll"}
-    assert notice["followup"]["code"].startswith("adguard.apply.")
+    assert notice["followup"]["code"].startswith("dns.apply.")
     view = signed_in.get("/api/v1/integrations/crunchyroll").get_json()
     assert view["enabled"] is True
     assert "crunchyroll.com" in [d["pattern_display"] for d in view["required_domains"]]
@@ -251,19 +235,22 @@ def test_the_switch_routes_need_a_signed_in_admin(api_client):
 
 # ---- what the confirmation popups and the sidebar read (internal #172, step 3) ----
 
-def test_view_lists_each_persons_devices_by_whether_crunchyroll_is_decrypted_or_blocked(signed_in):
+def test_view_says_which_of_each_persons_devices_crunchyroll_is_blocked_on(signed_in):
     from api_factories import make_device
-    kid = make_user("kid1", "Alex")
+    kid = make_user("kid1", "Ben")
     tablet = make_device("aa:bb:cc:dd:ee:01", "Tablet", user_id=kid)
     _exec("UPDATE devices SET bump_enabled = 1 WHERE id = ?", (tablet,))
-    make_device("aa:bb:cc:dd:ee:02", "Console", user_id=kid)
-    make_device("aa:bb:cc:dd:ee:03", None, user_id=kid, is_authenticated=0)  # not signed in: no SSL-Bump either
+    console = make_device("aa:bb:cc:dd:ee:02", "Console", user_id=kid)
+    unnamed = make_device("aa:bb:cc:dd:ee:03", None, user_id=kid, is_authenticated=0)  # not signed in: no SSL-Bump either
     make_device("aa:bb:cc:dd:ee:04", "Ignored", user_id=kid, ignored=1)  # not filtered at all
     make_device("aa:bb:cc:dd:ee:05", "Shared TV")  # nobody's
     body = signed_in.get("/api/v1/integrations/crunchyroll").get_json()
     person = body["users"][0]
-    assert person["devices_decrypted"] == ["Tablet"]
-    assert person["devices_blocked"] == ["aa:bb:cc:dd:ee:03", "Console"]
+    assert sorted(person["devices"], key=lambda device: device["id"]) == [
+        {"id": tablet, "label": "Tablet", "bump_eligible": True},
+        {"id": console, "label": "Console", "bump_eligible": False},
+        {"id": unnamed, "label": "aa:bb:cc:dd:ee:03", "bump_eligible": False},
+    ]
     # The household totals count the shared device too.
     assert body["devices_decrypted"] == 1
     assert body["devices_blocked"] == ["aa:bb:cc:dd:ee:03", "Console", "Shared TV"]
@@ -276,9 +263,10 @@ def test_view_says_whether_settings_are_waiting_in_the_stash(signed_in):
 
 
 def test_meta_says_which_integrations_are_on(signed_in):
-    assert signed_in.get("/api/v1/meta").get_json()["integrations"] == {"youtube": False, "crunchyroll": False}
+    meta = lambda: _built_in(signed_in.get("/api/v1/meta").get_json()["integrations"])  # noqa: E731
+    assert meta() == {"away-from-home": False, "youtube": False, "crunchyroll": False}
     _switch(signed_in, True)
-    assert signed_in.get("/api/v1/meta").get_json()["integrations"] == {"youtube": False, "crunchyroll": True}
+    assert meta() == {"away-from-home": False, "youtube": False, "crunchyroll": True}
 
 
 def test_meta_sends_every_integrations_admin_links(signed_in):
@@ -286,3 +274,45 @@ def test_meta_sends_every_integrations_admin_links(signed_in):
     links = signed_in.get("/api/v1/meta").get_json()["admin_links"]
     assert links["crunchyroll"] == {"show": "https://www.crunchyroll.com/series/{id}"}
     assert links["youtube"]["channel"] == "https://www.youtube.com/channel/{id}"
+
+
+def test_the_first_page_names_who_each_is_on_for_and_what_waits(signed_in):
+    zed, amy, bob = make_user("kid1", "zed"), make_user("kid2", "Amy"), make_user("kid3", "Bob")
+    _exec("UPDATE users SET youtube_stage = 'curated' WHERE id IN (?, ?)", (zed, amy))
+    _exec("INSERT INTO integration_people (integration, user_id) VALUES ('crunchyroll', ?)", (bob,))
+    _exec("INSERT INTO yt_requests (user_id, kind, target_id, title, created_at) "
+          "VALUES (?, 'video', 'dQw4w9WgXcQ', 'Robots', '2026-12-01 10:00:00')",
+          (amy,))
+    conn = db.get_conn()
+    try:
+        db.set_setting(conn, "yt_enabled", "1")
+    finally:
+        conn.close()
+
+    items = _built_in(signed_in.get("/api/v1/integrations").get_json()["items"])
+
+    assert items == [
+        {"key": "away-from-home", "name": "Away from home", "enabled": False, "people": [], "waiting": 0},
+        {"key": "youtube", "name": "YouTube", "enabled": True, "people": ["Amy", "zed"], "waiting": 1},
+        # Off for the household: on for no one, whoever is kept for next time.
+        {"key": "crunchyroll", "name": "Crunchyroll", "enabled": False, "people": [], "waiting": 0},
+    ]
+
+
+def test_away_from_home_names_the_children_whose_devices_it_protects(signed_in):
+    amy, bob = make_user("kid1", "Amy"), make_user("kid2", "Bob")
+    protected = [make_device("aa:bb:cc:dd:ee:01", user_id=amy), make_device("aa:bb:cc:dd:ee:02")]
+    make_device("aa:bb:cc:dd:ee:03", user_id=bob)
+    conn = db.get_conn()
+    try:
+        db.set_setting(conn, tunnel.ENABLED_SETTING, "1")
+        for device_id in protected:
+            tunnel.create_peer(conn, device_id, KeyPair().public_key)
+    finally:
+        conn.close()
+
+    first = signed_in.get("/api/v1/integrations").get_json()["items"][0]
+
+    assert first == {"key": "away-from-home", "name": "Away from home", "enabled": True, "people": ["Amy"],
+                     "waiting": 0}
+    assert signed_in.get("/api/v1/meta").get_json()["integrations"]["away-from-home"] is True

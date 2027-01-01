@@ -63,6 +63,7 @@ function blocked(over: Partial<CheckAnswer> = {}): CheckAnswer {
     enforced: true,
     lists_checked: true,
     ask: 'can',
+    youtube: null,
     ...over,
   };
 }
@@ -235,9 +236,16 @@ describe('the Requests section', () => {
     person: 'Alex',
     device: { name: 'Tablet', status: 'filtered', group: null },
     time_zone: ZONE,
-    rules: { now: { kind: 'none', schedules: [] }, shifted: false, until: null, next: null },
+    rules: {
+      now: { kind: 'none', schedules: [] },
+      holiday: null,
+      shifted: false,
+      until: null,
+      next: null,
+    },
     tiles: [],
     news_unseen: 0,
+    alerts: { offered: false, public_key: null, subscribed: false },
   };
 
   it('counts what is waiting in the section bar and opens the list', async () => {

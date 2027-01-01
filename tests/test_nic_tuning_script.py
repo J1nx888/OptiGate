@@ -1,6 +1,8 @@
 """nic-tuning/optigate-nic-tuning.sh: the boot-time NIC tuning the production box relies on."""
 from __future__ import annotations
 
+import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -65,7 +67,29 @@ def test_script_pins_the_cpu_frequency_policy_to_performance():
     assert "cpu[0-9]*/cpufreq" in script
 
 
-UNIT = (SCRIPT.parent / "optigate-nic-tuning.service").read_text(encoding="utf-8")
+@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+@pytest.mark.parametrize("state, warns", [
+    ("enabled", True), ("disabled", True), ("static", True),
+    ("masked", False), ("masked-runtime", False), ("not-found", False), ("", False),
+])
+def test_script_names_power_profiles_daemon_unless_it_cannot_start(state, warns):
+    """power-profiles-daemon put the CPU policy back to balanced after every reboot
+    (2026-11-05). Disabled still counts: D-Bus can start it on demand."""
+    script = SCRIPT.read_text(encoding="utf-8")
+    func = re.search(r"^warn_power_profiles_daemon\(\) \{\n.*?^\}\n", script, re.M | re.S).group(0)
+    fakes = ('log() { echo "$*"; }\n'
+             'systemctl() { [ -n "$FAKE_STATE" ] && echo "$FAKE_STATE"; return 1; }\n')
+    result = subprocess.run(["bash", "-c", fakes + func + "warn_power_profiles_daemon"],
+                            capture_output=True, text=True, env={**os.environ, "FAKE_STATE": state})
+    assert result.returncode == 0, result.stderr
+    if warns:
+        assert f"power-profiles-daemon is {state}" in result.stdout
+        assert "sudo systemctl mask --now power-profiles-daemon.service" in result.stdout
+    else:
+        assert result.stdout == ""
+
+
+UNIT =(SCRIPT.parent / "optigate-nic-tuning.service").read_text(encoding="utf-8")
 
 
 def _unit_values(key):
@@ -85,3 +109,16 @@ def test_unit_can_still_write_kernel_tunables():
     """ProtectKernelTunables would make /proc/sys and /sys read-only -- the very
     files this unit exists to write."""
     assert not any(line.startswith("ProtectKernelTunables") for line in UNIT.splitlines())
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+@pytest.mark.parametrize("cores, mask", [
+    (1, "1"), (4, "f"), (32, "ffffffff"), (33, "1,ffffffff"), (63, "7fffffff,ffffffff"),
+    (64, "ffffffff,ffffffff"), (70, "3f,ffffffff,ffffffff"),
+])
+def test_the_rps_mask_covers_every_core(cores, mask):
+    """internal #463: one 64-bit shift overflowed at 63 cores."""
+    script = SCRIPT.read_text(encoding="utf-8")
+    func = re.search(r"^rps_mask\(\) \{\n.*?^\}\n", script, re.M | re.S).group(0)
+    result = subprocess.run(["bash", "-c", func + f"rps_mask {cores}"], capture_output=True, text=True)
+    assert result.stdout.strip() == mask, result.stderr

@@ -1,0 +1,247 @@
+{
+  "nav": "Discord",
+  "title": "Discord",
+  "page": {
+    "summary": "Only servers you approve",
+    "off": "Off. When on, only servers you approve can be joined.",
+    "approved": "Servers",
+    "add": "Add a server",
+    "turn_on": "Turn on Discord approvals",
+    "turn_off": "Turn off Discord approvals",
+    "child_off": "Off. Discord isn't checked.",
+    "not_ready": "OptiGate can check Discord only on a device that has \"Single pages and shows\" on and OptiGate's certificate. discord.com doesn't open on these until then:"
+  },
+  "turn_off": {
+    "title": "Turn off Discord integration?",
+    "body_one": "Discord is switched on for {{count}} person.",
+    "body_other": "Discord is switched on for {{count}} people.",
+    "unchecked": "Their joins and previews stop being checked, and discord.com opens again on devices OptiGate can't check.",
+    "kept": "Approvals, requests and who is switched on are kept for next time."
+  },
+  "turn_on": {
+    "title": "Turn on Discord integration?",
+    "body": "Nothing changes until you turn it on for a child in Children.",
+    "people_none": "Nobody is switched on yet.",
+    "people_one": "{{count}} person switched on before is checked again at once.",
+    "people_other": "{{count}} people switched on before are checked again at once.",
+    "others": "Everyone else's Discord is not affected."
+  },
+  "people": {
+    "approved_count_one": "{{count}} server approved",
+    "approved_count_other": "{{count}} servers approved",
+    "not_connected": "No Discord account connected",
+    "connected": "Discord account connected",
+    "reconnect": "Their Discord account needs connecting again",
+    "in_not_approved_one": "In {{count}} server you haven't approved",
+    "in_not_approved_other": "In {{count}} servers you haven't approved"
+  },
+  "servers": {
+    "hint": "Paste an invite to approve its server before a child tries it. Removing an approval doesn't take anyone out of a server; it stops new joins.",
+    "unnamed": "Server {{id}}",
+    "invite": "Invite link",
+    "for_whom": "Approve for",
+    "approve": "Approve",
+    "age_restricted": "Age-restricted",
+    "remove": "Remove",
+    "remove_for": "Remove the approval for {{title}}",
+    "remove_title": "Remove the approval for {{title}}?",
+    "remove_body": "New joins and previews are refused. Anyone already in the server stays in it.",
+    "invite_placeholder": "https://discord.gg/abc123"
+  },
+  "requests": {
+    "about": "Server. Approving lets them try the invite again; it doesn't join for them."
+  },
+  "setup": {
+    "effect_joins": "The children you turn it on for can join or preview only the servers you approve for them. A refused join shows in Activity, and they can ask.",
+    "effect_browser": "Checked in Chrome on a PC, and in Chrome on Android with Desktop site on. The Discord app doesn't work on their devices OptiGate checks.",
+    "effect_unchecked": "If OptiGate can't check one of their devices (\"Single pages and shows\" is off), discord.com doesn't open there at all.",
+    "effect_others": "Messages, channels and voice aren't checked, and nobody else is affected.",
+    "details": "Discord app details",
+    "saved": "Saved",
+    "no_details": "None yet. Only needed to see which servers a child is already in",
+    "no_bot_token": "None yet. Without it, some servers show by their number",
+    "hint": "The Client ID and Client Secret of your Discord application, from the Developer Portal. Stored encrypted, and never shown again.",
+    "client_id": "Client ID",
+    "client_secret": "Client Secret",
+    "save": "Save",
+    "remove": "Remove",
+    "remove_credentials": "Remove Client ID and Secret",
+    "remove_credentials_title": "Remove the Client ID and Secret?",
+    "remove_credentials_body": "The servers a child is already in can't be checked until new ones are pasted.",
+    "bot_token": "Bot token",
+    "bot_token_hint": "Names a server known only by its number, such as one joined from Discover.",
+    "save_and_check": "Save and check",
+    "remove_bot_token": "Remove bot token",
+    "redirect": "Redirect address to add at Discord (OAuth2 > Redirects)",
+    "copy": "Copy",
+    "copied": "Copied",
+    "help_link": "How to set up the Discord application"
+  },
+  "server": {
+    "discord": {
+      "access": {
+        "required": "Choose who this is approved for."
+      },
+      "bot_token": {
+        "bad": "That doesn't look like a Discord bot token.",
+        "rejected": "Discord rejected that bot token. Copy a new one from the Bot page of your application.",
+        "removed": "Bot token removed. Servers known only by their id are shown by the id.",
+        "saved": "Bot token saved and checked."
+      },
+      "credentials": {
+        "bad_client_id": "That doesn't look like a Discord Client ID.",
+        "bad_secret": "That doesn't look like a Discord Client Secret.",
+        "cannot_store": "The secret can't be stored safely on this install right now, so it wasn't saved. The dashboard container's log says why.",
+        "removed": "Client ID and secret removed.",
+        "saved": "Client ID and secret saved."
+      },
+      "disabled": "Turn on Discord integration first.",
+      "enable": {
+        "off": "Discord integration is off. Nothing about Discord is changed for anyone; approvals are kept.",
+        "on": "Discord integration is on. Switch it on for the people whose servers you approve."
+      },
+      "invite": {
+        "bad": "That isn't a Discord invite link.",
+        "unknown": "Discord doesn't know that invite. It may have expired.",
+        "unreachable": "Couldn't check the invite with Discord. Try again in a minute."
+      },
+      "person": {
+        "not_found": "That person no longer exists.",
+        "saved": "Saved Discord settings for {{name}}."
+      },
+      "request": {
+        "already_decided": "That request was already answered.",
+        "bad_action": "That isn't a way to answer this request.",
+        "declined": "Declined {{title}}.",
+        "not_found": "That request no longer exists."
+      },
+      "server": {
+        "approved": "Approved {{title}} for {{names}}.",
+        "not_found": "That server no longer exists.",
+        "people_saved": "Saved who {{title}} is approved for.",
+        "removed": "Removed the approval for {{title}}. Anyone already in it stays; new joins are refused."
+      },
+      "unreachable": "Couldn't reach Discord. Try again in a minute.",
+      "report": {
+        "no_server": "This refusal doesn't name a Discord server; there's nothing to approve.",
+        "nobody_on": "Discord isn't switched on for anyone.",
+        "needs_person": "Discord servers are approved for a person, not a device."
+      },
+      "account": {
+        "not_connected": "No Discord account is connected for that person.",
+        "disconnected": "Discord account disconnected.",
+        "disconnected_unconfirmed": "Disconnected here. Discord couldn't confirm it; the child can also remove OptiGate under Authorized Apps in Discord's settings."
+      }
+    }
+  },
+  "report": {
+    "reasons": {
+      "dc_server_approved": "You approved this Discord server for this person.",
+      "dc_server_not_approved": "This Discord server isn't approved for this person.",
+      "dc_preview_not_approved": "This is a preview of a Discord server that isn't approved for this person.",
+      "dc_invite_unknown": "This invite doesn't lead to a known Discord server.",
+      "dc_lookup_failed": "It wasn't known which Discord server this invite is for.",
+      "dc_app_can_join": "This app asked to be able to add this person to Discord servers, which is never allowed.",
+      "dc_unknown_join_route": "This is a new way to join a Discord server, which is never allowed."
+    },
+    "unapprovable": {
+      "dc_invite_unknown": "Discord doesn't know this invite: it may have expired. There's nothing to approve.",
+      "dc_lookup_failed": "OptiGate couldn't check the invite at the time; try again. There's nothing to approve.",
+      "dc_app_can_join": "An app with this permission could join servers without being checked; there's nothing to approve.",
+      "dc_unknown_join_route": "Discord may have changed how servers are joined; there's nothing to approve."
+    }
+  },
+  "kids": {
+    "tile": {
+      "note": "Use Discord in Chrome. On a phone, tap the menu and tick Desktop site. The Discord app doesn't work here.",
+      "count": "Servers a parent has said yes to: {{count}}"
+    },
+    "recent": {
+      "unnamed": "A Discord server",
+      "join": "Discord server · not one you're allowed yet",
+      "preview": "Opened from Discover · not allowed yet"
+    },
+    "request": {
+      "approved": "Try the invite again"
+    },
+    "connect": {
+      "title": "Discord",
+      "intro": "Connect your Discord account so a parent can see which servers you're in. OptiGate never reads your messages.",
+      "button": "Connect Discord",
+      "connected": "Connected as {{name}}",
+      "checked": "checked {{when}}",
+      "reconnect": "Your Discord account needs connecting again.",
+      "reconnect_button": "Connect again",
+      "outcome": {
+        "connected": "Discord connected.",
+        "declined": "Discord wasn't connected.",
+        "failed": "Discord couldn't be connected. Try again.",
+        "unavailable": "Connecting Discord isn't set up. Ask a parent.",
+        "busy": "Too many tries at once. Wait a few minutes and try again."
+      }
+    }
+  },
+  "accounts": {
+    "open": "Their servers",
+    "title": "Discord servers of {{name}}",
+    "how_to_connect": "A child connects their Discord account from the Kids Dashboard on their own device. You then see here which servers they are already in.",
+    "connected": "Connected as {{name}}.",
+    "checked": "Checked",
+    "none": "Not in any server.",
+    "hint": "The list is checked once a day. A server they're in can't be blocked, only shown.",
+    "reconnect": "Reconnect needed: the child connects again from the Kids Dashboard.",
+    "approved": "Approved.",
+    "not_approved": "Not approved.",
+    "approve_for": "Approve {{title}} for {{name}}",
+    "in_since": "In since",
+    "left_on": "Left",
+    "approval_kept": "The approval is kept",
+    "disconnect": "Disconnect",
+    "disconnect_account": "Disconnect their account",
+    "disconnect_for": "Disconnect {{name}}'s Discord account",
+    "disconnect_title": "Disconnect {{name}}'s Discord account?",
+    "disconnect_body": "OptiGate stops checking which servers they're in and forgets the list. Join control isn't affected."
+  },
+  "setup_help": {
+    "back": "← Back to Discord",
+    "title": "How to set up the Discord application",
+    "intro": "Join control works without any of this. An application you register at Discord adds two optional things:",
+    "uses": {
+      "credentials": "Client ID and Secret: a child can connect their Discord account, so you see which servers they're already in.",
+      "bot": "Bot token: names a server known only by its id, such as one opened from Discover."
+    },
+    "free": "It's free. Use a parent's Discord account, and a new application for this home. The bot never joins a server or reads messages.",
+    "step1": {
+      "title": "Step 1: register the application",
+      "open": "Open the Developer Portal, signed in with the parent's Discord account.",
+      "open_link": "Open the Developer Portal",
+      "create": "Choose New Application, give it a name (a child sees this name when connecting), accept Discord's terms and choose Create."
+    },
+    "step2": {
+      "title": "Step 2: the redirect address, Client ID and secret",
+      "redirect": "Open OAuth2. Under Redirects, choose Add Redirect and paste exactly this address, then save:",
+      "client_id": "Copy the Client ID.",
+      "secret": "Choose Reset Secret and copy the Client Secret.",
+      "hint": "Discord shows the secret only once. Resetting it again cancels the old one, and every connected account then needs connecting again."
+    },
+    "step3": {
+      "title": "Step 3: the bot token (optional)",
+      "public": "Open Bot. Turn Public Bot off, and leave every Privileged Gateway Intent off.",
+      "token": "Choose Reset Token and copy it. Discord shows it only once."
+    },
+    "step4": {
+      "title": "Step 4: give them to OptiGate",
+      "paste": "In Setup, choose Change next to Discord app details, paste the Client ID and Client Secret and choose Save. Then choose Change next to Bot token, paste the token and choose Save and check.",
+      "open_link": "Open Integrations > Discord",
+      "people": "Turn Discord on for each child in Children. They then see Connect Discord on their Kids Dashboard."
+    },
+    "devices": {
+      "title": "On the children's devices",
+      "chrome": "Discord works in Chrome. On an Android phone, tick Desktop site in Chrome's menu.",
+      "app": "The Discord app doesn't work on a device OptiGate checks.",
+      "unchecked": "On a device OptiGate can't check (\"Single pages and shows\" is off), discord.com doesn't open at all.",
+      "schedules": "Schedules still decide when Discord opens; approvals decide which servers.",
+      "schedule_category": "A schedule that blocks the Discord category stops Discord loading at those times, even for approved servers. Take the category out of the child's schedule for the times they may use Discord. If others share that schedule, it opens Discord for them too, so give the child a schedule of their own."
+    }
+  }
+}

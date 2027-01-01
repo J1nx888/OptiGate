@@ -1,97 +1,102 @@
 {
   "list": {
-    "title_one": "Users ({{count}})",
-    "title_other": "Users ({{count}})",
-    "aria": "Users"
+    "empty": "No children yet. Add one to give them their own rules and schedules.",
+    "waiting_one": "{{count}} waiting",
+    "waiting_other": "{{count}} waiting",
+    "devices_zero": "No devices yet",
+    "devices_one": "{{count}} device",
+    "devices_other": "{{count}} devices",
+    "some_online": "{{devices}}, {{count}} online",
+    "pause_everyone": "Pause everyone",
+    "pause_everyone_confirm": "Pause the internet on all of the children's devices? It stays off until you resume it.",
+    "resume_everyone": "Resume everyone",
+    "more": "More",
+    "certificate": "Certificate for a new device",
+    "certificate_hint": "Needed on devices with \"Single pages and shows\" on",
+    "certificate_aria": "Download the certificate",
+    "spreadsheet": "List of the children",
+    "spreadsheet_hint": "For a spreadsheet",
+    "download": "Download"
   },
-  "columns": {
-    "username": "Username",
-    "display_name": "Display name",
-    "sites": "Sites",
-    "shows": "Shows"
-  },
-  "sites_assigned_one": "{{count}} assigned",
-  "sites_assigned_other": "{{count}} assigned",
-  "shows_approved_one": "{{count}} approved",
-  "shows_approved_other": "{{count}} approved",
-  "download": "Download users",
-  "selection_hint": "Check users below to Enable/Disable/Delete several at once.",
-  "selected_one": "{{count}} user selected.",
-  "selected_other": "{{count}} users selected.",
-  "enable_disable_hint": "\"Enable\"/\"Disable\" pause or resume every checked user's own devices -- same as each kid's own Pause card on their Manage page, just for several kids at once.",
-  "search": "Search users…",
-  "empty": "No users yet.",
-  "confirm_delete_one": "Delete {{username}}? This removes their login, site access, and show approvals.",
-  "confirm_delete_many": "Delete every checked user? This removes their login, site access, and show approvals, and cannot be undone.",
-  "cert_banner": {
-    "title": "Setting up a new device or user?",
-    "body": "Each person needs their own login (below) -- it's what they type on the sign-in page a new device shows before it's allowed online. Devices using SSL-Bump also need the CA certificate trusted.",
-    "download": "Download CA certificate",
-    "dismiss": "Dismiss",
-    "dismiss_hint": "Dismissing moves this permanently to Settings -- it won't come back here."
+  "add": {
+    "title": "Add a child",
+    "name": "Name",
+    "name_placeholder": "Alex",
+    "name_required": "Type a name first",
+    "sign_in_name_placeholder": "alex",
+    "sign_in_name_required": "Type a sign-in name first",
+    "sign_in_name_rule": "Only letters, numbers and _ . -",
+    "password": "Password",
+    "password_required": "Type a password first",
+    "hint": "You choose the password for them. They type the sign-in name and password once on a new device, before it gets internet. It isn't your own sign-in.",
+    "submit": "Add"
   },
   "form": {
-    "username": "Username",
-    "username_placeholder": "username, e.g. kid1",
-    "display_name": "Display name",
-    "display_name_placeholder": "Display name, e.g. Alex",
-    "password": "Password",
-    "submit": "Add user",
     "required": "Required",
-    "username_rule": "Letters, numbers, _ . - only",
-    "hint": "This username/password is what the person types on the sign-in page a new device shows before it's allowed online (not the dashboard login)."
+    "sign_in_name": "Sign-in name"
   },
-  "back_all": "All users",
-  "active": {
-    "title": "Active right now",
-    "none": "Nothing active right now -- no schedule currently applies to {{name}}.",
-    "hint": "Computed live from <a>Schedules</a> assigned to {{name}} (directly, or Everyone) -- reflects any active \"Shift mode now\" override, not just the clock."
-  },
+  "back_all": "All children",
   "schedules": {
-    "gaps": "<strong>No schedule active {{spans}}</strong> -- only the household-wide categories apply to {{name}} then. Adjust a window or add a fallback schedule on the <a>Schedules</a> page."
+    "title": "When {{name}} has internet",
+    "add": "Add a schedule",
+    "none": "No schedule applies to {{name}}. Add one here, or choose {{name}} on one on the <a>Schedules</a> page.",
+    "gaps": "<strong>No schedule is on {{spans}}.</strong> Then only what is blocked at all times applies to {{name}}. To change that, change a schedule's times, or add one that is used when no other is on."
   },
-  "shift": {
-    "title": "Shift mode now",
-    "hint": "Force a schedule active for {{name}} right now, for a set amount of time or until a set time of day -- e.g. school let out early, so give Free Time now instead of waiting for School's window to end. Every other schedule normally targeting {{name}} is suppressed for the duration.",
-    "none": "No schedule is assigned to {{name}} yet, so there is nothing to shift to. Assign one to them (or to Everyone) on the <a>Schedules</a> page, and you can force it on from here."
-  },
-  "pause": {
-    "title": "Pause the internet",
-    "hint_one": "Pauses every device assigned to {{name}} at once ({{count}} device, {{paused}} currently paused) -- immediate and indefinite, until resumed. Manage an individual device's pause from the <a>Devices</a> page instead if you only want to pause one.",
-    "hint_other": "Pauses every device assigned to {{name}} at once ({{count}} devices, {{paused}} currently paused) -- immediate and indefinite, until resumed. Manage an individual device's pause from the <a>Devices</a> page instead if you only want to pause one.",
-    "paused_since": "<strong>{{name}} is paused</strong> since {{at}}, including any new device they log in until you resume.",
-    "button": "Pause {{name}}'s internet",
-    "confirm": "Pause the internet for all of {{name}}’s devices?",
-    "resume": "Resume",
-    "no_devices": "{{name}} has no devices assigned yet -- assign one from the <a>Devices</a> page to pause their internet from here."
-  },
+  "no_schedule_to_use": "There is no schedule for {{name}} to use yet. Add one, or choose {{name}} on one, on the <a>Schedules</a> page.",
   "devices": {
-    "title": "Devices ({{count}})",
-    "aria": "Devices",
-    "columns": {
-      "mac": "MAC address",
-      "label": "Label",
-      "status": "Status"
-    },
-    "status": {
-      "ignored": "Ignored",
-      "paused": "Paused",
-      "active": "Active"
-    },
-    "empty": "No devices assigned.",
-    "hint": "Assign or reassign a device to {{name}} from its own row on the <a>Devices</a> page."
+    "title": "{{name}}'s devices",
+    "empty": "No devices yet.",
+    "open": "Open",
+    "open_aria": "Open {{name}}",
+    "has_app": "Has the OptiGate app",
+    "has_app_battery": "Has the OptiGate app, battery {{battery}}%",
+    "never_seen": "Never seen",
+    "add": "Add a device",
+    "pick": "Device",
+    "give": "Give it to {{name}}",
+    "new_hint": "A device that isn't listed is added on the <a>Devices</a> page, by its MAC address.",
+    "now": {
+      "none": "It isn't anyone's now.",
+      "user": "It is {{owner}}'s now. It gets {{name}}'s rules instead.",
+      "group": "It is in the group {{owner}} now. It gets {{name}}'s rules instead.",
+      "ignored": "It isn't filtered now. It gets {{name}}'s rules."
+    }
   },
   "sites": {
-    "title": "Assigned sites ({{count}})",
-    "aria": "Assigned sites",
-    "columns": {
-      "domain": "Domain",
-      "mode": "Mode"
+    "title": {
+      "user": "Sites {{name}} can open",
+      "group": "Sites they can open"
     },
-    "empty": "No per-user sites assigned (still gets global sites, see below).",
-    "hint": "Manage assignment from the <a>Domains</a> page -- pick the site there and check this user."
+    "hint": "Sites with a rule that lets {{name}} in. A site without any rule opens too. A category, schedule, filter or integration can still block either.",
+    "lists": {
+      "named": "Sites named for {{name}}",
+      "everyone": "Sites everyone can open"
+    },
+    "empty": "No site is allowed for {{name}} by name yet.",
+    "everyone_one": "{{count}} site everyone can open",
+    "everyone_other": "{{count}} sites everyone can open",
+    "everyone_aria": "Everyone's sites",
+    "show": "Show",
+    "open": "Open",
+    "open_aria": "Open {{site}}",
+    "take_off": {
+      "user": "Remove",
+      "group": "Take off"
+    },
+    "take_off_aria": {
+      "user": "Remove {{site}}",
+      "group": "Take off {{site}}"
+    },
+    "confirm_remove": "Remove {{site}} from {{name}}? It stays for anyone else who has it.",
+    "who_one": "Only {{who}}.",
+    "who_other": "For {{who}}.",
+    "only_on": "Here only on {{devices}}.",
+    "also_on": "Also allowed on {{devices}} by name, so it is changed on its own page."
   },
   "shows": {
+    "count_zero": "No shows",
+    "count_one": "{{count}} show",
+    "count_other": "{{count}} shows",
     "title": "Approved Crunchyroll shows ({{count}})",
     "aria": "Approved Crunchyroll shows",
     "columns": {
@@ -102,15 +107,182 @@
     "confirm_remove": "Remove {{name}}?",
     "picker": "Already approved for someone else…",
     "picker_empty": "No other shows approved yet.",
-    "or": "— or —",
-    "url": "Paste a new Crunchyroll series URL",
-    "name": "Name (auto-filled, editable)",
     "submit": "Approve show",
-    "hint": "Picking one already approved for someone else skips typing/re-resolving the URL -- if both a picked show and a URL are given, the picked one wins."
+    "hint": "Pick a show already approved for someone else, or paste its address. If you do both, the picked show is used."
   },
   "password": {
     "title": "Change password",
     "label": "New password",
     "submit": "Update password"
+  },
+  "safesearch": {
+    "title": "Safe search",
+    "hint": "Safe search results and YouTube Restricted Mode on {{name}}'s devices: like everyone, or always on, or always off.",
+    "label": "Safe search",
+    "choices": {
+      "inherit": "Like everyone",
+      "on": "Always on",
+      "off": "Always off"
+    },
+    "save": "Save",
+    "household_on": "The household setting is on (Rules > Filters).",
+    "household_off": "The household setting is off (Rules > Filters).",
+    "state": {
+      "on": "Always on for {{name}}",
+      "off": "Always off for {{name}}",
+      "household_on": "On for {{name}}, like everyone",
+      "household_off": "Off for {{name}}, like everyone"
+    }
+  },
+  "youtube_live": {
+    "title": "YouTube live streams",
+    "hint": "The YouTube channels {{name}} has, and whether their live streams (live now, coming up, and past recordings) are on for {{name}}.",
+    "channel": "Channel",
+    "status": "Live streams",
+    "why": {
+      "off": "Off",
+      "person": "On for {{name}}",
+      "everyone": "On for everyone who has it",
+      "device": "On through one of {{name}}'s devices"
+    },
+    "turn_on": "Turn on for {{name}}",
+    "turn_off": "Turn off for {{name}}",
+    "elsewhere": "Change on the YouTube page",
+    "empty": "{{name}} has no YouTube channels yet."
+  },
+  "kids_alerts": {
+    "title": "Alerts on {{name}}'s devices",
+    "switch": "Alerts on for {{name}}",
+    "devices_on_one": "{{count}} device has alerts on.",
+    "devices_on_other": "{{count}} devices have alerts on.",
+    "no_devices": "None of {{name}}'s devices has turned alerts on yet. They turn them on with the bell on the Kids Dashboard.",
+    "household_off": "Alerts on children's devices are off for the household. Turn them on in <a>Settings</a>.",
+    "off_title": "Turn off alerts for {{name}}?",
+    "off_body_one": "{{count}} of {{name}}'s devices has alerts on. Its alerts are removed, and it has to turn them on again with the bell.",
+    "off_body_other": "{{count}} of {{name}}'s devices have alerts on. Their alerts are removed, and each has to turn them on again with the bell.",
+    "state": {
+      "on_zero": "On, no device yet",
+      "on_one": "On, {{count}} device",
+      "on_other": "On, {{count}} devices",
+      "off": "Off",
+      "household_off": "Off for the household"
+    }
+  },
+  "screen_time_off": {
+    "on": "Bedtime and downtime are off on {{device}} until {{at}}, turned off on the phone with the parent code. The schedules below don't apply to it until then.",
+    "open": "Open device"
+  },
+  "account": {
+    "title": "Account",
+    "pin_title": "Block apps that skip OptiGate's checks",
+    "pin_on": "On",
+    "pin_off": "Off",
+    "pin_not_checking": "On, but the check itself is off",
+    "delete": "Delete this child",
+    "delete_hint": "Their devices stay, and belong to no one.",
+    "delete_confirm": "Delete {{name}}? {{name}}'s sign-in is lost, and so is what you set for {{name}}: sites, shows, schedules, apps and phone time. {{name}}'s devices stay, belong to no one, and follow only the rules for everyone.",
+    "delete_resumes": "{{name}}'s pause ends too, so the devices are no longer paused.",
+    "delete_house_paused": "The whole house stays paused until you resume it.",
+    "delete_some_paused": "A device that is paused on its own stays paused."
+  },
+  "child": {
+    "tabs_aria": "{{name}}'s page",
+    "tabs": {
+      "today": "Today",
+      "schedules": "Schedules",
+      "apps": "Apps",
+      "sites": "Sites and shows",
+      "devices": "Devices",
+      "account": "Account"
+    },
+    "online": "Online",
+    "last_seen": "Last seen {{at}}",
+    "use_schedule": "Use another schedule",
+    "message": "Send a message",
+    "waiting": "Waiting for you",
+    "nothing_waiting": "Nothing waits for you.",
+    "alerts_aria": "Alerts about {{name}}",
+    "requests_aria": "{{name}}'s requests",
+    "wants_app": "Wants the app {{app}}",
+    "has_app_waiting": "New on the phone: {{app}}",
+    "allow_app": "Allow",
+    "allow_app_aria": "Allow {{app}}",
+    "block_app": "Block",
+    "block_app_aria": "Block {{app}}",
+    "apps_more_one": "{{count}} more app waits",
+    "apps_more_other": "{{count}} more apps wait",
+    "apps_all": "Show all",
+    "phone_time": "Phone time",
+    "no_phone": "{{name}} has no phone with the OptiGate app, so phone time is not counted.",
+    "most_used": "Most used: {{apps}}",
+    "app_minutes": "{{app}} {{used}}",
+    "close": "Close",
+    "unsaved_title": "Close this?",
+    "unsaved": "What you typed here hasn't been sent or saved.",
+    "unsaved_close": "Discard",
+    "unsaved_stay": "Keep typing"
+  },
+  "apps": {
+    "title_one": "Apps on {{name}}'s phone",
+    "title_other": "Apps on {{name}}'s phones",
+    "phone": "Phone",
+    "no_phone": "{{name}} has no phone with the OptiGate app, so there are no apps to show here.",
+    "none": "The phone hasn't reported its apps yet.",
+    "list_aria": "{{name}}'s apps",
+    "hint": "Minutes a day stop an app until midnight once they are used up. Time in calls, texts and the clock is never counted or stopped.",
+    "approvals_off": "Install approvals are off, so an app can't be set to Not allowed. Turn them on below, under The whole phone.",
+    "usage_off": "Usage access is off on {{phone}}, so it can't count time and acts as if any limit is used up.",
+    "usage_fix": "See how to fix it on the phone's own page",
+    "many": "Answer several at once on the page for {{phone}}",
+    "show_all": "Show all {{count}} apps",
+    "used": "{{time}} today",
+    "none_counted": "No time counted",
+    "not_counted": "Its time isn't counted",
+    "turned_down_before": "Not allowed again once install approvals are on",
+    "minutes": "Minutes a day",
+    "minutes_for": "Minutes a day for {{app}}",
+    "rule": {
+      "waiting": "Waiting for you",
+      "allowed": "Allowed",
+      "hours_one": "{{count}} hour a day",
+      "hours_other": "{{count}} hours a day",
+      "minutes": "{{time}} a day",
+      "some_minutes": "Minutes a day…",
+      "other_minutes": "Other minutes a day…",
+      "not_allowed": "Not allowed",
+      "always": "Always allowed"
+    },
+    "whole": {
+      "title": "The whole phone",
+      "time": "Phone time",
+      "time_hint": "Minutes a day on all of {{name}}'s phones together. When they run out, apps stop as at bedtime, until midnight.",
+      "no_limit": "no limit",
+      "no_limit_any": "No limit",
+      "every_day": "{{time}} every day",
+      "on_days": "{{days}}: {{time}}",
+      "bedtime": "Bedtime apps",
+      "bedtime_none": "None: only calls, texts and the clock work at bedtime",
+      "approvals": "Install approvals",
+      "approvals_on": "On: new apps wait for a parent",
+      "approvals_off": "Off: any app can be installed and used"
+    }
+  },
+  "approved": {
+    "title": "Shows and channels",
+    "crunchyroll": "Crunchyroll",
+    "youtube": "YouTube"
+  },
+  "youtube": {
+    "channels_zero": "No channels",
+    "channels_one": "{{count}} channel",
+    "channels_other": "{{count}} channels",
+    "searches_zero": "no searches",
+    "searches_one": "{{count}} search a day",
+    "searches_other": "{{count}} searches a day",
+    "searches_off": "no searches",
+    "live_zero": "live streams off",
+    "live_one": "live streams on for {{count}} channel",
+    "live_other": "live streams on for {{count}} channels",
+    "elsewhere": "Change channels and searches on the YouTube page"
   }
 }

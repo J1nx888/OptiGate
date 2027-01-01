@@ -1,0 +1,23 @@
+# The converted files that ship (README.md), and where each one goes:
+# apk = inside the app, always there; box = served by the box to the phone
+# over the tunnel (design note 4.9). release.py puts them in a private
+# release and writes shipped.json with each file's size and SHA-256.
+#
+# Columns: file  where
+
+marqo-nsfw-384.onnx      apk
+marqo-labels.json        apk
+nudenet-320n.onnx        apk
+golden.json              apk
+ocr-tiny-det.onnx        apk
+ocr-tiny-rec.onnx        apk
+ocr-tiny-rec-dict.txt    apk
+siglip-image-int8.onnx   box
+siglip-prompts.json      box
+hap-38m-int8.onnx        box
+hap-vocab.json           box
+hap-merges.txt           box
+signs-30m-int8.onnx      box
+signs.json               box
+signs-vocab.json         box
+signs-merges.txt         box

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The icon for Android's themed icons: the shield alone, the check cut out. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M54,29 L75,37 L75,53 C75,66.5 66,75.5 54,80 C42,75.5 33,66.5 33,53 L33,37 Z M44.5,51 L42,53.5 L51,62.5 L66.5,47 L64,44.5 L51,57.5 Z" />
+</vector>

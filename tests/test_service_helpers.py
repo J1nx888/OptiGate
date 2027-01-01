@@ -58,15 +58,16 @@ def test_extract_domain_handles_bare_domain_path_and_full_url():
 
 @pytest.mark.parametrize("raw, ok", [
     (r"cdn[0-9]+\.example\.com", True),
-    (r"(?P<name>a|b)\.example\.com", True),
+    (r"(a|b)\.example\.com", True),
+    (r"(?P<name>a|b)\.example\.com", False),  # the DNS App skipped it, so the site opened (internal #823)
     (r"(?i)site\.com", False),          # compiles alone, fails once wrapped (Python 3.11+)
-    (r"foo(?=bar)\.com", False),         # lookahead: RE2 drops it in AdGuard
+    (r"foo(?=bar)\.com", False),         # lookahead: no linear-time engine matches it
     (r"(?<!x)foo\.com", False),          # lookbehind
     (r"(a)\1\.com", False),              # backreference
 ])
 def test_raw_regex_domain_patterns_are_validated_as_used(raw, ok):
     """internal #111: validation compiled the raw pattern, not the wrapped form
-    every consumer compiles, and accepted features AdGuard's RE2 lacks."""
+    every consumer compiles, and accepted features a linear-time engine lacks."""
     try:
         patterns.parse_domain_pattern(raw, True)
         accepted = True

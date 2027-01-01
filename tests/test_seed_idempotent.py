@@ -259,11 +259,9 @@ def test_seed_marks_global_splice_and_trusted_domains_protected(conn):
         assert row["protected"] == 1, f"{pattern!r} should be seeded protected"
 
 
-def test_seed_backfills_protected_onto_a_pre_existing_infrastructure_domain(conn):
-    """A database created before the `protected` column existed has these
-    rows already, at the column's default of 0 -- seed() must flip them to
-    1 on the next run (every proxy container start) rather than only
-    protecting a freshly-inserted row."""
+def test_seed_leaves_a_parents_own_rule_for_an_infrastructure_domain_alone(conn):
+    """The proxy seeds at every start: a parent's rule for a site
+    Crunchyroll also uses stays theirs to edit and delete (internal #823)."""
     conn.execute(
         "INSERT INTO domains (pattern, mode, kind, is_global, protected, note, created_at) "
         "VALUES (?, 'splice', 'generic', 1, 0, 'Crunchyroll CMS assets', datetime('now'))",
@@ -275,7 +273,7 @@ def test_seed_backfills_protected_onto_a_pre_existing_infrastructure_domain(conn
     conn.commit()
 
     row = conn.execute("SELECT protected FROM domains WHERE pattern = ?", (r"ctfassets\.net",)).fetchone()
-    assert row["protected"] == 1
+    assert row["protected"] == 0
 
 
 def test_seed_marks_crunchyroll_domain_protected(conn):
@@ -346,6 +344,31 @@ def test_crunchyroll_personalization_path_is_allowed(conn):
     assert matching.path_allowed(conn, cr_row["id"], path) is True
 
 
+@pytest.mark.parametrize("path", [
+    "/license/v1/license/widevine",
+    "/recommendations/v1/next/web/G50UZ1VM1?preferred_text_language=en-US",
+    "/playlist/v1/manifest/eyJhY2NvdW50Ijoi.eyJhc3NldCI6.0a1b/manifest.mpd?x=1",
+], ids=["licence", "next-episode", "manifest"])
+def test_crunchyroll_player_paths_are_allowed(conn, path):
+    """The player's id-free calls. Refusing the licence (2026-12-11) or the
+    moved manifest (2026-12-14) stopped every episode playing."""
+    import matching
+
+    seed_defaults.seed(conn)
+    conn.commit()
+    cr_row = conn.execute("SELECT id FROM domains WHERE pattern = ?", (r"crunchyroll\.com",)).fetchone()
+    assert matching.path_allowed(conn, cr_row["id"], path) is True
+
+
+def test_crunchyroll_playlist_rule_covers_only_the_manifest(conn):
+    import matching
+
+    seed_defaults.seed(conn)
+    conn.commit()
+    cr_row = conn.execute("SELECT id FROM domains WHERE pattern = ?", (r"crunchyroll\.com",)).fetchone()
+    assert matching.path_allowed(conn, cr_row["id"], "/playlist/v1/other/G50UZ1VM1") is False
+
+
 def test_all_seeded_domain_patterns_are_unique(conn):
     seed_defaults.seed(conn)
     conn.commit()
@@ -361,7 +384,7 @@ def test_seed_does_not_resurrect_a_deleted_ai_domain_or_crunchyroll_path(conn):
     ai_id = conn.execute("SELECT id FROM categories WHERE name = 'AI'").fetchone()["id"]
     deleted_domain = re.escape(AI_SITE_DOMAINS[0])
     conn.execute("DELETE FROM category_domains WHERE category_id = ? AND pattern = ?", (ai_id, deleted_domain))
-    cr_id = conn.execute("SELECT id FROM domains WHERE pattern = 'crunchyroll\.com'").fetchone()["id"]
+    cr_id = conn.execute(r"SELECT id FROM domains WHERE pattern = 'crunchyroll\.com'").fetchone()["id"]
     deleted_path = crunchyroll_defaults.CRUNCHYROLL_PATHS[0]
     conn.execute("DELETE FROM domain_paths WHERE domain_id = ? AND pattern = ?", (cr_id, deleted_path))
     conn.commit()
@@ -386,7 +409,7 @@ def test_seed_still_adds_an_item_new_to_the_seed_list(conn, monkeypatch):
 
     seed_defaults.seed(conn)
 
-    cr_id = conn.execute("SELECT id FROM domains WHERE pattern = 'crunchyroll\.com'").fetchone()["id"]
+    cr_id = conn.execute(r"SELECT id FROM domains WHERE pattern = 'crunchyroll\.com'").fetchone()["id"]
     assert conn.execute(
         "SELECT 1 FROM domain_paths WHERE domain_id = ? AND pattern = '^/new-endpoint/'", (cr_id,)
     ).fetchone() is not None
@@ -400,3 +423,34 @@ def test_seed_creates_no_integration_rows_while_crunchyroll_is_off(conn):
     assert conn.execute("SELECT COUNT(*) AS c FROM domains").fetchone()["c"] == 0
     assert conn.execute("SELECT COUNT(*) AS c FROM domain_paths").fetchone()["c"] == 0
     assert conn.execute("SELECT COUNT(*) AS c FROM categories").fetchone()["c"] > 0
+
+
+def test_seeding_twice_leaves_the_six_built_in_filter_lists_and_custom_rules_turned_on(conn):
+    seed_defaults.seed(conn)
+    seed_defaults.seed(conn)
+
+    rows = conn.execute("SELECT name, url, enabled, allowlist, builtin FROM filter_lists ORDER BY id").fetchall()
+    assert [tuple(row) for row in rows] == [
+        *((name, url, 1, 0, 1) for name, url in seed_defaults.DEFAULT_FILTER_LISTS),
+        ("Custom rules", None, 1, 0, 1),
+    ]
+
+
+def test_the_seed_adds_the_custom_rules_list_once(conn):
+    seed_defaults.seed(conn)
+    conn.execute("UPDATE filter_lists SET name = 'Our rules', rules_text = '||mine.example^' "
+                 "WHERE builtin = 1 AND url IS NULL")
+
+    seed_defaults.seed(conn)
+
+    rows = conn.execute("SELECT name, rules_text FROM filter_lists WHERE builtin = 1 AND url IS NULL").fetchall()
+    assert [tuple(row) for row in rows] == [("Our rules", "||mine.example^")]
+
+
+def test_a_built_in_list_the_admin_turned_off_stays_off(conn):
+    seed_defaults.seed(conn)
+    conn.execute("UPDATE filter_lists SET enabled = 0 WHERE name = 'uBO - filters'")
+
+    seed_defaults.seed(conn)
+
+    assert conn.execute("SELECT enabled FROM filter_lists WHERE name = 'uBO - filters'").fetchone()["enabled"] == 0

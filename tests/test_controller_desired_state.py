@@ -233,3 +233,42 @@ def test_presence_changing_makes_a_new_generation_but_order_does_not():
 def test_absent_is_on_the_wire_only_when_true():
     assert Target(ip="192.168.1.21", mac="aa:bb:cc:dd:ee:01").to_wire() == {"ip": "192.168.1.21", "mac": "aa:bb:cc:dd:ee:01"}
     assert Target(ip="192.168.1.21", mac="aa:bb:cc:dd:ee:01", absent=True).to_wire()["absent"] is True
+
+
+# ---- interception turned off from the dashboard (internal #142) ----
+
+def test_no_device_is_a_target_while_interception_is_turned_off(conn):
+    """No targets at all: the worker's corrective pass then sends every
+    device it was intercepting back to the gateway."""
+    import interception_off
+
+    _add_device(conn, "aa:bb:cc:dd:ee:01")
+    identity.record_binding(conn, "aa:bb:cc:dd:ee:01", "192.168.1.21", source="rtnetlink")
+    interception_off.turn_off(conn, "until_on", by="alex", client_ip="192.168.1.50")
+
+    desired = db_backed_desired_state(conn, GATEWAY, full_duplex=True)
+    assert desired.targets == ()
+    assert desired.gateway == GATEWAY and desired.full_duplex is True
+
+
+def test_devices_are_targets_again_once_a_timed_off_has_ended(conn):
+    from datetime import datetime, timedelta, timezone
+
+    import interception_off
+
+    _add_device(conn, "aa:bb:cc:dd:ee:01")
+    identity.record_binding(conn, "aa:bb:cc:dd:ee:01", "192.168.1.21", source="rtnetlink")
+    interception_off.turn_off(conn, "15m", by="alex", client_ip="192.168.1.50",
+                              now=datetime.now(timezone.utc) - timedelta(minutes=16))
+
+    assert [t.ip for t in db_backed_desired_state(conn, GATEWAY).targets] == ["192.168.1.21"]
+
+
+def test_an_off_setting_that_can_not_be_read_raises_so_nothing_new_is_applied(conn):
+    import pytest
+
+    import interception_off
+
+    db.set_setting(conn, interception_off.SETTING, "not json")
+    with pytest.raises(ValueError):
+        db_backed_desired_state(conn, GATEWAY)

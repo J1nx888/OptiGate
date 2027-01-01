@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, type Page, type TestInfo } from '@playwright/test';
+import { expect, type Locator, type Page, type TestInfo } from '@playwright/test';
 
 /** e2e-only test credentials; dashboard/e2e_server.py bootstraps them. */
 export const E2E_USER = 'admin';
@@ -49,9 +49,42 @@ export async function apiPost(page: Page, path: string, body: unknown): Promise<
  *  attempt's label. */
 export async function seed(
   page: Page,
-  what: 'report' | 'old-device' | 'kids' | 'news' | 'approved',
+  what:
+    'report' | 'old-device' | 'kids' | 'news' | 'approved' | 'live' | 'photo' | 'words' | 'home',
   tag: string,
 ) {
   const resp = await page.request.post(`/e2e-only/seed/${what}`, { data: { tag } });
   expect(resp.ok(), await resp.text()).toBeTruthy();
+}
+
+/** Open one of the folding groups on a managed phone's page (internal #684). */
+export async function openGroup(page: Page, name: string) {
+  const header = page.getByRole('button', { name: new RegExp(`^${name}`) });
+  await header.click();
+  await expect(header).toHaveAttribute('aria-expanded', 'true');
+  // Its text turns visible a few frames after its buttons do; axe would see them without names.
+  await expect
+    .poll(() => page.evaluate(() => document.getAnimations().length), { message: `${name} opens` })
+    .toBe(0);
+}
+
+/** The device page of the phone a seed made for this run. */
+export async function openSeededPhone(page: Page, tag: string) {
+  const { items } = (await (
+    await page.request.get(`/api/v1/devices?q=${encodeURIComponent(`E2E phone ${tag}`)}`)
+  ).json()) as { items: { id: number; label: string }[] };
+  const phone = items.find((device) => device.label === `E2E phone ${tag}`);
+  if (!phone) throw new Error('the seeded phone is missing');
+  await page.goto(`devices/${String(phone.id)}`);
+}
+
+/** The menu, opened first on a phone, where it is under More. */
+export async function openMenu(page: Page, isMobile: boolean): Promise<Locator> {
+  if (isMobile) {
+    await page
+      .getByRole('navigation', { name: 'Quick navigation' })
+      .getByRole('button', { name: /^More/ })
+      .click();
+  }
+  return page.getByRole('navigation', { name: 'Main navigation' });
 }

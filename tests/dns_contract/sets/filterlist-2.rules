@@ -1,0 +1,8 @@
+# optigate filter list rules v2 id=2 version=6000000003
+B	S	redirect.example	rewrite=NOERROR;A;203.0.113.50
+B	S	refuse.example	rewrite=REFUSED;;
+B	S	sinkhole.example	rewrite=NOERROR;A;0.0.0.0
+A	S	photos.example	rewrite=
+B	S	tvguide.example	client=group:1
+B	I	2001:db8::7
+B	S	sbs.example	ipaddress=203.0.113.9

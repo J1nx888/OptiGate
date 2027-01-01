@@ -1,105 +1,160 @@
 import {
   faChartColumn,
-  faClock,
+  faChildren,
   faDesktop,
   faGear,
-  faGlobe,
-  faHeartPulse,
+  faHouse,
   faPlug,
-  faTags,
-  faUsers,
+  faSliders,
   type IconDefinition,
 } from '@fortawesome/free-solid-svg-icons';
 
+import { AWAY_PATH } from './api/endpoints/awayFromHome';
+import { ADMIN_FOLDERS } from './integrations/admin';
+import { devicesPath } from './pages/devices/tabs';
+import { RULES_TABS, rulesPath, type RulesTab } from './pages/rules/sections';
+import {
+  healthPath,
+  type SettingKey,
+  settingPath,
+  SETTINGS,
+  type SystemTab,
+  systemPath,
+  WHOLE_HOUSE,
+} from './pages/system/sections';
+
 export type NavKey =
+  | 'home'
   | 'report'
+  | 'alerts'
   | 'users'
-  | 'domains'
-  | 'categories'
-  | 'schedules'
+  | 'rules'
+  | RulesTab
   | 'devices'
+  | 'device_groups'
   | 'integrations'
   | 'crunchyroll'
   | 'youtube'
-  | 'health'
-  | 'health_overview'
-  | 'health_interception'
-  | 'health_host'
-  | 'events'
-  | 'settings'
-  | 'settings_general'
-  | 'settings_security'
-  | 'settings_filtering'
-  | 'settings_network'
-  | 'settings_troubleshooting'
-  | 'settings_devices'
-  | 'settings_backup';
+  | 'away_from_home'
+  | 'system'
+  | SystemTab
+  | 'whole_house'
+  | `setting_${SettingKey}`;
 
-export interface NavItem {
-  key: NavKey;
-  to: string; // SPA path
-  icon?: IconDefinition;
-  badge?: 'pending' | 'health' | 'youtube';
-  /** An integration's page: the sidebar says whether it is on (internal #172). */
-  integration?: 'crunchyroll' | 'youtube';
-  children?: NavItem[];
+/** An integration folder's sidebar entry and page title
+ *  (spa/src/integrations): the `nav` text of the folder's own namespace. */
+export type FolderNavKey = `integration:${string}`;
+
+export type NavTitleKey = NavKey | FolderNavKey;
+
+/** The integration folder a title key belongs to, else null. */
+export function folderOf(key: NavTitleKey): string | null {
+  return key.startsWith('integration:') ? key.slice('integration:'.length) : null;
 }
 
-export const NAV_ITEMS: NavItem[] = [
-  { key: 'report', to: '/report', icon: faChartColumn, badge: 'pending' },
-  { key: 'users', to: '/users', icon: faUsers },
-  { key: 'domains', to: '/domains', icon: faGlobe },
-  { key: 'categories', to: '/categories', icon: faTags },
-  { key: 'schedules', to: '/schedules', icon: faClock },
+/** A page in the menu. Its `key` is also the title key of its routes
+ *  (router.tsx), which is how its group knows it is open. */
+export interface NavPage {
+  key: NavTitleKey;
+  to: string; // SPA path
+  icon?: IconDefinition;
+  /** 'home': what waits for a parent. 'requests': kids' requests waiting
+   *  on an integration folder's own page. */
+  badge?: 'home' | 'health' | 'youtube' | 'requests';
+  /** An integration's page: the sidebar says whether it is on (internal #172). */
+  integration?: string;
+}
+
+export type NavGroupKey = 'integrations' | 'activity';
+
+/** A part of the menu that folds open to its pages. */
+export interface NavGroup {
+  group: NavGroupKey;
+  icon: IconDefinition;
+  /** The mark it keeps while closed: 'requests' for every integration's. */
+  badge?: 'requests';
+  /** Open until a parent closes it. */
+  startsOpen?: boolean;
+  children: NavPage[];
+}
+
+/** The menu (internal #771): what a parent does daily first, then what they set
+ *  up, then the box itself. */
+export const NAV_ITEMS: (NavPage | NavGroup)[] = [
+  { key: 'home', to: '/home', icon: faHouse, badge: 'home' },
+  { key: 'users', to: '/users', icon: faChildren },
   { key: 'devices', to: '/devices', icon: faDesktop },
+  { key: 'rules', to: '/rules', icon: faSliders },
   {
-    key: 'integrations',
-    to: '/integrations',
+    group: 'integrations',
     icon: faPlug,
-    // A kid's YouTube request is waiting (owner request 2026-10-03).
-    badge: 'youtube',
+    badge: 'requests',
+    startsOpen: true,
     children: [
-      {
-        key: 'crunchyroll',
-        to: '/integrations/crunchyroll',
-        integration: 'crunchyroll',
-      },
+      { key: 'integrations', to: '/integrations' },
+      { key: 'away_from_home', to: AWAY_PATH, integration: 'away-from-home' },
       {
         key: 'youtube',
         to: '/integrations/youtube',
         badge: 'youtube',
         integration: 'youtube',
       },
+      { key: 'crunchyroll', to: '/integrations/crunchyroll', integration: 'crunchyroll' },
+      // Each integration folder's admin area, in name order.
+      ...ADMIN_FOLDERS.map((folder): NavPage => ({
+        key: `integration:${folder.key}`,
+        to: `/integrations/${folder.key}`,
+        badge: 'requests',
+        integration: folder.key,
+      })),
     ],
   },
   {
-    key: 'health',
-    to: '/health',
-    icon: faHeartPulse,
-    badge: 'health',
+    group: 'activity',
+    icon: faChartColumn,
     children: [
-      { key: 'health_overview', to: '/health/overview', badge: 'health' },
-      { key: 'health_interception', to: '/health/interception' },
-      { key: 'health_host', to: '/health/host' },
-      // Under Health since 2026-10-02 (owner); /events redirects here.
-      { key: 'events', to: '/health/events' },
+      { key: 'report', to: '/report' },
+      { key: 'alerts', to: '/alerts' },
     ],
   },
-  {
-    key: 'settings',
-    to: '/settings',
-    icon: faGear,
-    children: [
-      { key: 'settings_general', to: '/settings/general' },
-      { key: 'settings_security', to: '/settings/security' },
-      { key: 'settings_filtering', to: '/settings/filtering' },
-      { key: 'settings_network', to: '/settings/network' },
-      {
-        key: 'settings_troubleshooting',
-        to: '/settings/troubleshooting',
-      },
-      { key: 'settings_devices', to: '/settings/devices' },
-      { key: 'settings_backup', to: '/settings/backup' },
-    ],
-  },
+  { key: 'system', to: '/system', icon: faGear, badge: 'health' },
+];
+
+/** Every page in the menu, groups opened out, and what is on the pages with
+ *  tabs: the search on Home. */
+export const NAV_PAGES: NavPage[] = [
+  ...NAV_ITEMS.flatMap((item) => ('children' in item ? item.children : [item])),
+  { key: 'device_groups', to: devicesPath('groups') },
+  ...RULES_TABS.map((tab) => ({ key: tab, to: rulesPath(tab) })),
+  { key: 'health', to: systemPath('health') },
+  { key: 'whole_house', to: healthPath(WHOLE_HOUSE) },
+  { key: 'settings', to: systemPath('settings') },
+  ...Object.values(SETTINGS)
+    .flat()
+    .map((key): NavPage => ({ key: `setting_${key}`, to: settingPath(key) })),
+  { key: 'events', to: systemPath('events') },
+];
+
+interface BottomBarItem {
+  key: NavKey;
+  to: string;
+  icon: IconDefinition;
+  /** It stands for this whole part of the menu, by its name. */
+  group?: NavGroupKey;
+}
+
+/** Whether a page is in a part of the menu. */
+export function isInGroup(key: NavTitleKey | undefined, group: NavGroupKey): boolean {
+  return NAV_ITEMS.some(
+    (item) =>
+      'children' in item && item.group === group && item.children.some((page) => page.key === key),
+  );
+}
+
+/** What a phone's bottom bar goes to; everything else is under More. */
+export const BOTTOM_BAR: BottomBarItem[] = [
+  { key: 'home', to: '/home', icon: faHouse },
+  { key: 'users', to: '/users', icon: faChildren },
+  { key: 'devices', to: '/devices', icon: faDesktop },
+  { key: 'report', to: '/report', icon: faChartColumn, group: 'activity' },
 ];

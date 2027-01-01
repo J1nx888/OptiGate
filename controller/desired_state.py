@@ -8,8 +8,11 @@ from __future__ import annotations
 import sqlite3
 
 import db
+import interception_off
 from ipc_client import Target
 from reconcile import DesiredState
+from tunnel import HomeNetwork
+from unintercepted_phones import UninterceptedPhones
 
 # A device whose address the kernel has not confirmed within this long is
 # "absent": still intercepted when it comes back, but its address is not claimed
@@ -33,6 +36,10 @@ def db_backed_desired_state(
     itself). A device in a group whose OWN `ignored` flag is set is
     excluded the same way via the LEFT JOIN below -- group-level ignore
     is additive with the device's own bit, not a replacement for it.
+    A managed phone at home reporting its tunnel locked on (internal #632), or
+    an emergency bypass, is left out too
+    (controller/unintercepted_phones.py): the first one's traffic reaches
+    the box through the tunnel, the second one's isn't to be filtered.
     The worker's own ValidateTargets (phase3/arp-worker/internal/worker/
     safety.go) independently rejects the gateway/self/broadcast/
     multicast regardless of what's sent here, as defense in depth --
@@ -56,10 +63,18 @@ def db_backed_desired_state(
     excludes it if a REAL devices row says so, matching
     classify_device()'s own falsy-default treatment of a fully-NULL row
     in controller/policy_state.py.
+
+    While interception is turned off from the dashboard (internal #142) there
+    are no targets at all: the worker's corrective pass then sends every
+    device it was intercepting back to the gateway. An off setting that
+    can't be read raises, so the caller keeps what it last applied.
     """
+    if interception_off.read(conn) is not None:
+        return DesiredState(gateway=gateway, targets=(), full_duplex=full_duplex)
+
     rows = conn.execute(
         """
-        SELECT d.id AS device_id, b.mac_address, b.ipv4_address, b.last_confirmed_at
+        SELECT d.id AS device_id, d.user_id, b.mac_address, b.ipv4_address, b.last_confirmed_at
         FROM device_bindings b
         LEFT JOIN devices d ON d.id = b.device_id
         LEFT JOIN groups g ON g.id = d.group_id
@@ -69,9 +84,12 @@ def db_backed_desired_state(
     ).fetchall()
 
     present_since = db.iso_secs_ago(PRESENT_WITHIN_SECONDS)
+    phones = UninterceptedPhones(conn, HomeNetwork.load(conn))
     seen_macs: set[str] = set()
     targets: list[Target] = []
     for row in rows:
+        if phones.covers(row["device_id"], row["user_id"], row["mac_address"], row["ipv4_address"]):
+            continue
         # mac_address, not device_id -- an orphaned binding (deleted
         # device) has device_id NULL, and several DIFFERENT deleted
         # devices sharing that same NULL would otherwise collide in a

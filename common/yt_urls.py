@@ -41,15 +41,18 @@ FORBIDDEN_EMBED_PARAMS = frozenset({"playlist", "list", "listtype", "v"})
 RESERVED_EMBED_NAMES = frozenset({"videoseries", "live_stream"})
 # (path prefix, query parameter carrying the video id)
 _STATS_PATHS = (("/api/stats/", "docid"), ("/ptracking", "video_id"), ("/api/timedtext", "v"))
+# A real stats ping names one video. Each id costs a cache lookup in the
+# proxy's check, so a crafted ping can't make it do thousands (internal #463).
+MOST_STATS_IDS = 10
 _STATIC_PREFIXES = ("/s/", "/yts/")
 _STATIC_PATHS = frozenset({"/generate_204", "/error_204", "/favicon.ico", "/robots.txt"})
 
 
 def classify(path: str) -> YtRequest:
-    """`path` is Squid's %PATH for the decrypted request: path plus query."""
-    parts = urlsplit(path or "/")
-    route = parts.path or "/"
-    query = parse_qs(parts.query, keep_blank_values=True)
+    """`path`: the decrypted request's path and query as YouTube is sent
+    them, not decoded: a decoded "#" would hide what follows (internal #823)."""
+    route, _, raw_query = (path or "/").partition("?")
+    query = parse_qs(raw_query, keep_blank_values=True)
 
     embed = _EMBED_PATH.fullmatch(route)
     if embed:
@@ -65,7 +68,7 @@ def classify(path: str) -> YtRequest:
     for prefix, param in _STATS_PATHS:
         if route == prefix.rstrip("/") or route.startswith(prefix):
             ids = tuple(dict.fromkeys(v for v in query.get(param, []) if yt_policy.is_video_id(v)))
-            return YtRequest(YtRequestKind.STATS, ids)
+            return YtRequest(YtRequestKind.STATS, ids[:MOST_STATS_IDS])
     if route.startswith(_STATIC_PREFIXES) or route in _STATIC_PATHS:
         return YtRequest(YtRequestKind.STATIC)
     return YtRequest(YtRequestKind.OTHER)

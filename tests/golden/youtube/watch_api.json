@@ -1,0 +1,562 @@
+{
+  "catalog": {
+    "body": {
+      "approved_videos": [
+        {
+          "channel_id": "UCeeeeeeeeeeeeeeeeeeeeee",
+          "channel_title": null,
+          "duration_seconds": 600,
+          "favorite": false,
+          "is_short": 0,
+          "live_starts_at": null,
+          "live_state": null,
+          "published_at": "<ts>",
+          "resume_seconds": 0,
+          "thumbnail_url": null,
+          "title": "Directly Approved",
+          "video_id": "directVID01",
+          "watched": false
+        }
+      ],
+      "channels": [
+        {
+          "channel_id": "UCaaaaaaaaaaaaaaaaaaaaaa",
+          "thumbnail_url": null,
+          "title": "Ava Only"
+        },
+        {
+          "channel_id": "UC_x5XG1OV2P6uZZ5FSM9Ttw",
+          "thumbnail_url": null,
+          "title": "Blender"
+        },
+        {
+          "channel_id": "UCdddddddddddddddddddddd",
+          "thumbnail_url": null,
+          "title": "Blocked Channel"
+        },
+        {
+          "channel_id": "UCcccccccccccccccccccccc",
+          "thumbnail_url": null,
+          "title": "Live Show"
+        },
+        {
+          "channel_id": "UCbbbbbbbbbbbbbbbbbbbbbb",
+          "thumbnail_url": null,
+          "title": "Shorts Only"
+        }
+      ],
+      "counts": {
+        "recent": 5,
+        "shorts": 2
+      },
+      "favorites": [],
+      "history": [],
+      "live": [
+        {
+          "channel_id": "UCcccccccccccccccccccccc",
+          "channel_title": "Live Show",
+          "duration_seconds": 600,
+          "is_short": 0,
+          "live_starts_at": "<ts>",
+          "live_state": "live",
+          "published_at": "<ts>",
+          "thumbnail_url": null,
+          "title": "On Air",
+          "video_id": "liveNOW0001"
+        }
+      ],
+      "recent": [
+        {
+          "channel_id": "UCeeeeeeeeeeeeeeeeeeeeee",
+          "channel_title": null,
+          "duration_seconds": 600,
+          "favorite": false,
+          "is_short": 0,
+          "live_starts_at": null,
+          "live_state": null,
+          "published_at": "<ts>",
+          "resume_seconds": 0,
+          "thumbnail_url": null,
+          "title": "Directly Approved",
+          "video_id": "directVID01",
+          "watched": false
+        },
+        {
+          "channel_id": "UCaaaaaaaaaaaaaaaaaaaaaa",
+          "channel_title": "Ava Only",
+          "duration_seconds": 600,
+          "favorite": false,
+          "is_short": 0,
+          "live_starts_at": null,
+          "live_state": null,
+          "published_at": "<ts>",
+          "resume_seconds": 0,
+          "thumbnail_url": null,
+          "title": "For Ava",
+          "video_id": "avaVIDEO001",
+          "watched": false
+        },
+        {
+          "channel_id": "UC_x5XG1OV2P6uZZ5FSM9Ttw",
+          "channel_title": "Blender",
+          "duration_seconds": 600,
+          "favorite": false,
+          "is_short": 0,
+          "live_starts_at": null,
+          "live_state": null,
+          "published_at": "<ts>",
+          "resume_seconds": 0,
+          "thumbnail_url": null,
+          "title": "Big Buck Bunny",
+          "video_id": "aqz-KE-bpKQ",
+          "watched": false
+        },
+        {
+          "channel_id": "UCcccccccccccccccccccccc",
+          "channel_title": "Live Show",
+          "duration_seconds": 600,
+          "favorite": false,
+          "is_short": 0,
+          "live_starts_at": "<ts>",
+          "live_state": "ended",
+          "published_at": "<ts>",
+          "resume_seconds": 0,
+          "thumbnail_url": null,
+          "title": "Last Week's Stream",
+          "video_id": "liveENDED01",
+          "watched": false
+        },
+        {
+          "channel_id": "UC_x5XG1OV2P6uZZ5FSM9Ttw",
+          "channel_title": "Blender",
+          "duration_seconds": 600,
+          "favorite": false,
+          "is_short": 0,
+          "live_starts_at": null,
+          "live_state": null,
+          "published_at": "<ts>",
+          "resume_seconds": 0,
+          "thumbnail_url": null,
+          "title": "Sintel",
+          "video_id": "YE7VzlLtp-4",
+          "watched": false
+        }
+      ],
+      "removed": {
+        "channels": [],
+        "videos": []
+      },
+      "shorts": [
+        {
+          "channel_id": "UCbbbbbbbbbbbbbbbbbbbbbb",
+          "channel_title": "Shorts Only",
+          "duration_seconds": 600,
+          "favorite": false,
+          "is_short": 1,
+          "live_starts_at": null,
+          "live_state": null,
+          "published_at": "<ts>",
+          "resume_seconds": 0,
+          "thumbnail_url": null,
+          "title": "Only Short",
+          "video_id": "shortsOnly1",
+          "watched": false
+        },
+        {
+          "channel_id": "UC_x5XG1OV2P6uZZ5FSM9Ttw",
+          "channel_title": "Blender",
+          "duration_seconds": 600,
+          "favorite": false,
+          "is_short": 1,
+          "live_starts_at": null,
+          "live_state": null,
+          "published_at": "<ts>",
+          "resume_seconds": 0,
+          "thumbnail_url": null,
+          "title": "A Short",
+          "video_id": "shortAAAAAA",
+          "watched": false
+        }
+      ],
+      "syncing": false
+    },
+    "status": 200
+  },
+  "catalog_search": {
+    "body": {
+      "next_page": null,
+      "videos": [
+        {
+          "channel_id": "UC_x5XG1OV2P6uZZ5FSM9Ttw",
+          "channel_title": "Blender",
+          "duration_seconds": 600,
+          "favorite": false,
+          "is_short": 1,
+          "live_starts_at": null,
+          "live_state": null,
+          "published_at": "<ts>",
+          "resume_seconds": 0,
+          "thumbnail_url": null,
+          "title": "A Short",
+          "video_id": "shortAAAAAA",
+          "watched": false
+        },
+        {
+          "channel_id": "UC_x5XG1OV2P6uZZ5FSM9Ttw",
+          "channel_title": "Blender",
+          "duration_seconds": 600,
+          "favorite": false,
+          "is_short": 0,
+          "live_starts_at": null,
+          "live_state": null,
+          "published_at": "<ts>",
+          "resume_seconds": 0,
+          "thumbnail_url": null,
+          "title": "Big Buck Bunny",
+          "video_id": "aqz-KE-bpKQ",
+          "watched": false
+        },
+        {
+          "channel_id": "UC_x5XG1OV2P6uZZ5FSM9Ttw",
+          "channel_title": "Blender",
+          "duration_seconds": 600,
+          "favorite": false,
+          "is_short": 0,
+          "live_starts_at": null,
+          "live_state": null,
+          "published_at": "<ts>",
+          "resume_seconds": 0,
+          "thumbnail_url": null,
+          "title": "Sintel",
+          "video_id": "YE7VzlLtp-4",
+          "watched": false
+        }
+      ]
+    },
+    "status": 200
+  },
+  "channel_all": {
+    "body": {
+      "channel": {
+        "banner_url": null,
+        "channel_id": "UC_x5XG1OV2P6uZZ5FSM9Ttw",
+        "live_off": true,
+        "live_requested": false,
+        "synced": true,
+        "thumbnail_url": null,
+        "title": "Blender"
+      },
+      "live": [],
+      "next_page": null,
+      "videos": [
+        {
+          "channel_id": "UC_x5XG1OV2P6uZZ5FSM9Ttw",
+          "channel_title": "Blender",
+          "duration_seconds": 600,
+          "favorite": false,
+          "is_short": 0,
+          "live_starts_at": null,
+          "live_state": null,
+          "published_at": "<ts>",
+          "resume_seconds": 0,
+          "thumbnail_url": null,
+          "title": "Big Buck Bunny",
+          "video_id": "aqz-KE-bpKQ",
+          "watched": false
+        },
+        {
+          "channel_id": "UC_x5XG1OV2P6uZZ5FSM9Ttw",
+          "channel_title": "Blender",
+          "duration_seconds": 600,
+          "favorite": false,
+          "is_short": 0,
+          "live_starts_at": null,
+          "live_state": null,
+          "published_at": "<ts>",
+          "resume_seconds": 0,
+          "thumbnail_url": null,
+          "title": "Sintel",
+          "video_id": "YE7VzlLtp-4",
+          "watched": false
+        }
+      ]
+    },
+    "status": 200
+  },
+  "channel_blocked": {
+    "body": {
+      "channel": {
+        "banner_url": null,
+        "channel_id": "UCdddddddddddddddddddddd",
+        "live_off": true,
+        "live_requested": false,
+        "synced": true,
+        "thumbnail_url": null,
+        "title": "Blocked Channel"
+      },
+      "live": [],
+      "next_page": null,
+      "videos": []
+    },
+    "status": 200
+  },
+  "channel_live": {
+    "body": {
+      "channel": {
+        "banner_url": null,
+        "channel_id": "UCcccccccccccccccccccccc",
+        "live_off": false,
+        "live_requested": false,
+        "synced": true,
+        "thumbnail_url": null,
+        "title": "Live Show"
+      },
+      "live": [
+        {
+          "channel_id": "UCcccccccccccccccccccccc",
+          "channel_title": "Live Show",
+          "duration_seconds": 600,
+          "is_short": 0,
+          "live_starts_at": "<ts>",
+          "live_state": "live",
+          "published_at": "<ts>",
+          "thumbnail_url": null,
+          "title": "On Air",
+          "video_id": "liveNOW0001"
+        }
+      ],
+      "next_page": null,
+      "videos": [
+        {
+          "channel_id": "UCcccccccccccccccccccccc",
+          "channel_title": "Live Show",
+          "duration_seconds": 600,
+          "favorite": false,
+          "is_short": 0,
+          "live_starts_at": "<ts>",
+          "live_state": "ended",
+          "published_at": "<ts>",
+          "resume_seconds": 0,
+          "thumbnail_url": null,
+          "title": "Last Week's Stream",
+          "video_id": "liveENDED01",
+          "watched": false
+        }
+      ]
+    },
+    "status": 200
+  },
+  "channel_person_only": {
+    "body": {
+      "channel": {
+        "banner_url": null,
+        "channel_id": "UCaaaaaaaaaaaaaaaaaaaaaa",
+        "live_off": true,
+        "live_requested": false,
+        "synced": true,
+        "thumbnail_url": null,
+        "title": "Ava Only"
+      },
+      "live": [],
+      "next_page": null,
+      "videos": [
+        {
+          "channel_id": "UCaaaaaaaaaaaaaaaaaaaaaa",
+          "channel_title": "Ava Only",
+          "duration_seconds": 600,
+          "favorite": false,
+          "is_short": 0,
+          "live_starts_at": null,
+          "live_state": null,
+          "published_at": "<ts>",
+          "resume_seconds": 0,
+          "thumbnail_url": null,
+          "title": "For Ava",
+          "video_id": "avaVIDEO001",
+          "watched": false
+        }
+      ]
+    },
+    "status": 200
+  },
+  "channel_shorts_only": {
+    "body": {
+      "channel": {
+        "banner_url": null,
+        "channel_id": "UCbbbbbbbbbbbbbbbbbbbbbb",
+        "live_off": true,
+        "live_requested": false,
+        "synced": true,
+        "thumbnail_url": null,
+        "title": "Shorts Only"
+      },
+      "live": [],
+      "next_page": null,
+      "videos": [
+        {
+          "channel_id": "UCbbbbbbbbbbbbbbbbbbbbbb",
+          "channel_title": "Shorts Only",
+          "duration_seconds": 600,
+          "favorite": false,
+          "is_short": 1,
+          "live_starts_at": null,
+          "live_state": null,
+          "published_at": "<ts>",
+          "resume_seconds": 0,
+          "thumbnail_url": null,
+          "title": "Only Short",
+          "video_id": "shortsOnly1",
+          "watched": false
+        }
+      ]
+    },
+    "status": 200
+  },
+  "channel_shorts_only_summary": {
+    "body": {
+      "counts": {
+        "shorts": 1,
+        "videos": 0
+      },
+      "favorites": []
+    },
+    "status": 200
+  },
+  "me": {
+    "body": {
+      "blocked_by": null,
+      "blocked_now": false,
+      "bump_ok": true,
+      "include_shorts": true,
+      "integrations": {
+        "youtube": {
+          "available": true,
+          "blocked_by": null,
+          "reason": null
+        }
+      },
+      "known": true,
+      "name": "Ava",
+      "origin_ok": true,
+      "search": {
+        "daily_limit": 10,
+        "enabled": true,
+        "live_available": false,
+        "reason": "not_configured",
+        "remaining_today": 10,
+        "retention_days": 5,
+        "today": []
+      },
+      "stage": "curated",
+      "watch_url": "https://optigate.home/watch"
+    },
+    "status": 200
+  },
+  "requests": {
+    "body": {
+      "items": [
+        {
+          "channel_title": null,
+          "created_at": "<ts>",
+          "decided_at": null,
+          "expired": false,
+          "id": 1,
+          "kind": "video",
+          "live_starts_at": null,
+          "live_state": null,
+          "parent_note": null,
+          "status": "pending",
+          "target_id": "dQw4w9WgXcQ",
+          "thumbnail_url": null,
+          "title": "Never Gonna"
+        },
+        {
+          "channel_title": null,
+          "created_at": "<ts>",
+          "decided_at": "<ts>",
+          "expired": false,
+          "id": 2,
+          "kind": "channel",
+          "live_starts_at": null,
+          "live_state": null,
+          "parent_note": "ok",
+          "status": "declined",
+          "target_id": "UCffffffffffffffffffffff",
+          "thumbnail_url": null,
+          "title": "Some Channel"
+        },
+        {
+          "channel_title": null,
+          "created_at": "<ts>",
+          "decided_at": "<ts>",
+          "expired": false,
+          "id": 3,
+          "kind": "video",
+          "live_starts_at": null,
+          "live_state": null,
+          "parent_note": "ok",
+          "status": "approved",
+          "target_id": "directVID01",
+          "thumbnail_url": null,
+          "title": "Directly Approved"
+        }
+      ]
+    },
+    "status": 200
+  },
+  "video_approved": {
+    "body": {
+      "favorite": false,
+      "playable": true,
+      "reason": "yt_channel_approved",
+      "resume_seconds": 0,
+      "video_id": "aqz-KE-bpKQ",
+      "watched": false
+    },
+    "status": 200
+  },
+  "video_blocked": {
+    "body": {
+      "favorite": false,
+      "playable": false,
+      "reason": "yt_blocked_by_parent",
+      "resume_seconds": 0,
+      "video_id": "blockedVID1",
+      "watched": false
+    },
+    "status": 200
+  },
+  "video_direct": {
+    "body": {
+      "favorite": false,
+      "playable": true,
+      "reason": "yt_video_approved",
+      "resume_seconds": 0,
+      "video_id": "directVID01",
+      "watched": false
+    },
+    "status": 200
+  },
+  "video_live": {
+    "body": {
+      "favorite": false,
+      "playable": true,
+      "reason": "yt_channel_approved",
+      "resume_seconds": 0,
+      "video_id": "liveNOW0001",
+      "watched": false
+    },
+    "status": 200
+  },
+  "video_unknown": {
+    "body": {
+      "favorite": false,
+      "playable": false,
+      "reason": "yt_not_approved",
+      "resume_seconds": 0,
+      "video_id": "dQw4w9WgXcQ",
+      "watched": false
+    },
+    "status": 200
+  }
+}

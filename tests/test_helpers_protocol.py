@@ -7,8 +7,11 @@ their real `import auth` / `import db` etc. resolve correctly either way.
 """
 from __future__ import annotations
 
+import copy
 import io
 import itertools
+import pickle
+from dataclasses import asdict
 
 import pytest
 
@@ -17,12 +20,13 @@ import authz_helper
 import cr_api
 import db
 import identity
+import logging_util
 import matching
 import series_resolve
 import sni_helper
 import squid_helper
-from access_log_writer import Decision
-from helper_decisions import decided
+from access_log_writer import AccessLogEntry, Decision
+from helper_decisions import as_squid_writes, decided_as_squid_asks as decided
 from services.kid_home import KidDevice, KidRequests
 
 
@@ -103,13 +107,13 @@ def _add_domain(conn, pattern, mode, is_global=1, kind="generic"):
 # squid_helper.run() -- the shared protocol loop itself
 # ============================================================
 
-def _run_protocol(monkeypatch, lines, field_count, handler, **kwargs):
+def _run_protocol(monkeypatch, lines, field_count, handler):
     monkeypatch.setattr("sys.stdin", io.StringIO("\n".join(lines) + "\n" if lines else ""))
     out = io.StringIO()
     monkeypatch.setattr("sys.stdout", out)
     # squid_helper.run() opens its own db connection via db.get_conn(); the
     # `conn` fixture already monkeypatched db.DB_PATH for this test.
-    squid_helper.run("test", field_count, handler, **kwargs)
+    squid_helper.run("test", field_count, handler)
     return out.getvalue().splitlines()
 
 
@@ -129,7 +133,7 @@ def test_protocol_wrong_field_count_is_err(conn, monkeypatch):
     assert replies == ["ERR"]
 
 
-def test_protocol_unquotes_percent_encoded_fields_by_default(conn, monkeypatch):
+def test_protocol_unquotes_percent_encoded_fields(conn, monkeypatch):
     seen = {}
 
     def handler(c, a):
@@ -140,18 +144,43 @@ def test_protocol_unquotes_percent_encoded_fields_by_default(conn, monkeypatch):
     assert seen["value"] == "hello world"
 
 
-def test_protocol_keep_trailing_spaces_for_password_field(conn, monkeypatch):
-    seen = {}
+def test_protocol_fields_keep_what_squid_wrote(conn, monkeypatch):
+    seen = []
 
-    def handler(c, username, password):
-        seen["password"] = password
+    def handler(c, a):
+        seen.append(a)
         return Decision.allow()
 
-    _run_protocol(
-        monkeypatch, ["kid1 pass with spaces"], 2, handler,
-        unquote=False, keep_trailing_spaces=True,
-    )
-    assert seen["password"] == "pass with spaces"
+    _run_protocol(monkeypatch, ["/a%3f/..%2520/b%20c"], 1, handler)
+    assert seen[0] == "/a?/..%20/b c" and seen[0].raw == "/a%3f/..%2520/b%20c"
+
+
+def test_the_tests_write_a_line_as_the_real_squid_did():
+    """Seen on the proxy image's Squid (internal #612, K35): only these are escaped, never "%"."""
+    assert as_squid_writes("/a%3f/..%2520?x=a+b&y=(1)!*,$@;:").raw == "/a%3f/..%2520?x=a+b&y=(1)!*,$@;:"
+    assert as_squid_writes("[]{}|~'#").raw == "%5B%5D%7B%7D%7C%7E%27%23"
+
+
+def test_a_field_is_its_decoded_text_to_everything_else(conn):
+    field = squid_helper.Field("/a%2526b%20c")
+    text = "/a%26b c"
+    assert field == text and hash(field) == hash(text) and f"{field}" == text and {text: 1}[field] == 1
+    assert (field or "/") is field
+    assert type(field.split("?")[0]) is str and field.encode() == text.encode()
+    assert conn.execute("SELECT ?, typeof(?)", (field, field)).fetchone()[:] == (text, "text")
+
+
+def test_copying_a_field_never_decodes_it_again(conn):
+    """A log row is copied field by field (dataclasses.asdict) on its way
+    to the database."""
+    field = squid_helper.Field("/a%2526b%20c")
+    entry = AccessLogEntry(1, "kid", "example.com", field, True, "global_domain").stamped()
+    for copied in (copy.copy(field), copy.deepcopy(field), pickle.loads(pickle.dumps(field)), entry.path,
+                   asdict(entry)["path"], entry.stamped().path):
+        assert copied == "/a%26b c" and copied.raw == field.raw
+
+    logging_util.write_access(conn, **asdict(entry))
+    assert conn.execute("SELECT path FROM access_log").fetchone()[0] == "/a%26b c"
 
 
 def test_protocol_handler_exception_is_err_and_does_not_kill_the_loop(conn, monkeypatch):
@@ -848,15 +877,21 @@ def test_authz_leaves_series_name_null_when_no_one_has_the_show(conn, monkeypatc
 
 @pytest.fixture
 def fake_destination_check(monkeypatch):
-    import destination_check
-    calls = []
+    calls, asked_resolvers = [], []
+
+    class FakeCheck:
+        def __init__(self, verdict):
+            self.verdict = verdict
+
+        def check(self, host, destination, resolvers):
+            calls.append((host, destination))
+            asked_resolvers.append(resolvers)
+            return self.verdict
 
     def set_verdict(verdict):
-        def fake(host, destination):
-            calls.append((host, destination))
-            return verdict
-        monkeypatch.setattr(destination_check, "check", fake)
+        monkeypatch.setattr(authz_helper, "_DESTINATIONS", FakeCheck(verdict))
         return calls
+    set_verdict.resolvers = asked_resolvers
     return set_verdict
 
 
@@ -870,6 +905,16 @@ def test_authz_plain_http_to_another_address_is_denied_and_logged(conn, fake_des
     assert calls == [("example.com", "45.33.32.156")]
     row = conn.execute("SELECT * FROM access_log").fetchone()
     assert row["allowed"] == 0 and row["reason"] == reason
+
+
+def test_authz_asks_technitiums_box_listener(conn, fake_destination_check):
+    """The address check asks the resolver the device asked."""
+    import destination_check
+    fake_destination_check("ok")
+    user = _add_user(conn, "kid1", "pw")
+    _bind_ip_to_user(conn, user["id"], "192.168.1.5")
+    assert decided(authz_helper.decide, conn, "192.168.1.5", "unknown.example", "/", "93.184.215.14", "80", "-") is True
+    assert fake_destination_check.resolvers == [destination_check.LOOKUPS]
 
 
 def test_authz_plain_http_to_the_right_address_continues_as_before(conn, fake_destination_check):

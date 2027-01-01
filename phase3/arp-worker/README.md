@@ -1,47 +1,24 @@
-# pp-arp-worker (Milestone 2 scaffold)
+# pp-arp-worker
 
-Status: **builds, vets, and passes its full test suite** on the
-smoke-test VM as of 2026-08-29 (Ubuntu 24.04, Go 1.26.7 auto-toolchain,
-`go build ./...`, `go vet ./...`, `go test ./... -count=10` all clean —
-`-race` isn't available there, no C compiler on that sandboxed account).
-One real API mismatch was found and fixed during that first build:
-`github.com/mdlayher/arp`'s current version uses `netip.Addr`, not
-`net.IP`, in `Client.Resolve` and `arp.NewPacket` — `internal/arpio/mdlayher_adapter.go`
-now converts at that one boundary; the rest of the codebase still uses
-`net.IP` throughout, matching the stdlib conventions the rest of this
-project already follows. `peercred_unix.go`'s `SO_PEERCRED` handling
-built and vetted clean on the first try.
+Puts the box between the router and the devices it filters by answering
+ARP, and puts the real addresses back when it stops. Driven by
+`controller/`, with `CAP_NET_RAW` in its container (the interception
+profile).
 
-**Update 2026-08-30 — the core mechanism verified for real**: ran
-`internal/worker` + `internal/arpio` (via a small scratch program, not
-checked in) against real containers on a Docker bridge network — a
-genuine Linux L2 segment, unlike a cloud VNet, which enforces
-anti-ARP-spoofing IP/MAC binding at the SDN layer and would silently
-prevent this from working at all. Confirmed real: poisoning a victim's
-ARP cache, and corrective restoration on shutdown putting the real
-MAC back in that cache. Also found a genuine, previously-unknown gap
-while doing this: `mdlayher/arp`'s `WriteTo` sets the Ethernet frame's
-own source address to the ARP payload's claimed sender, so corrective
-ARP replies also mislead the *switch's* own MAC-forwarding table (not
-just the victim's ARP cache) into pointing the real gateway's MAC at
-the worker's port — confirmed by inspecting the bridge's FDB directly.
-Also confirmed the real-world fix is basically free: the moment the
-real gateway sends any frame of its own, the switch relearns instantly
-and connectivity recovers — a real router's constant traffic means
-this self-heals in about one packet's worth of time. See the internal development log's
-fail-open section for the full writeup. Since fixed in code:
-`internal/arpio`'s `Reply` builds each frame itself with the box's own
-MAC as the Ethernet source, whatever MAC the ARP payload names
-(2026-09-26).
+Two things to know before changing it:
 
-The worker runs in production, driven by `controller/`, with
-`CAP_NET_RAW` in its container (the interception profile, live since
-the G1 decision on 2026-09-02).
+- `github.com/mdlayher/arp` uses `netip.Addr`; the rest of this code uses
+  `net.IP`. `internal/arpio/mdlayher_adapter.go` converts at that one
+  boundary.
+- That library's `WriteTo` copies the ARP payload's sender MAC into the
+  Ethernet frame, so a corrective reply would also teach the *switch* that
+  the router is on the worker's port. `internal/arpio`'s `Reply` builds each
+  frame itself with the box's own MAC as the Ethernet source.
 
-See the internal design notes
-for the design this implements, and
-the internal development log for how Milestone 2 fits the
-overall plan.
+ARP poisoning works on a real network segment, a Docker bridge included. A
+cloud network that ties addresses to machines silently prevents it.
+
+How it fits the rest: [interception](../../docs/server/interception.md).
 
 ## Layout
 
@@ -88,7 +65,7 @@ toolchain is older than the `go` directive in `go.mod` requires,
   `cmd/pp-arp-worker/main.go`'s `HandleReplaceTargets`. It rejects the
   gateway, the worker's own IP, broadcast/multicast/network addresses,
   IPs outside the interface's subnet, and non-unicast, self or gateway
-  MACs (internal #95). It does **not** check `bypass_v4` (it's passed `nil`:
+  MACs. It does **not** check `bypass_v4` (it's passed `nil`:
   that set isn't in the `replace_targets` schema); the controller
   already leaves Ignore devices out of the target list.
 - Send failures are logged per call (`Config.OnSendError`) and counted;

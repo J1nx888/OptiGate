@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- internal #535: Google Messages' screens and notifications, and Chrome's and the Google app's screens for submitted searches; view ids to find the nodes read. -->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeWindowContentChanged|typeWindowStateChanged|typeNotificationStateChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagReportViewIds"
+    android:canRetrieveWindowContent="true"
+    android:description="@string/text_screen_description"
+    android:notificationTimeout="500"
+    android:packageNames="com.google.android.apps.messaging,com.android.chrome,com.google.android.googlequicksearchbox" />

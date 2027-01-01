@@ -1,128 +1,101 @@
 {
   "modes": {
-    "splice": "splice (host-only)",
-    "bump": "bump (decrypt, path rules)",
-    "trusted": "trusted (always pass, unchecked)"
+    "splice": "The whole site (checked by name)",
+    "bump": "Only some pages (checked by page)",
+    "trusted": "The whole site, for everyone, never checked"
   },
+  "never_checked_hint": "This rule blocks nobody, whoever you pick. The people you pick can also open the site when one of their blocked categories lists it.",
   "regex": {
-    "label": "Regular expression (advanced)",
-    "title": "Treat the pattern as a regular expression instead of a domain with * wildcards. Only needed for patterns wildcards can't express."
+    "label": "Advanced pattern (regular expression)",
+    "title": "Only for what * can't say."
   },
   "filter": {
-    "title": "Filter",
-    "label": "Show domains for",
-    "placeholder": "Search kids, groups, devices…",
-    "empty": "No kids, groups, or devices yet.",
-    "all": "All domains",
+    "label": "Show sites for",
+    "placeholder": "Search children, groups, devices…",
+    "empty": "No children, groups or devices yet.",
+    "all": "Anyone",
     "kinds": {
       "user": "kid",
       "group": "group",
       "device": "device"
     },
     "option": "{{label}} ({{kind}})",
-    "showing_user": "Showing domains assigned to <strong>{{name}}</strong> (plus everyone's global domains) -- <a>clear filter</a>",
-    "showing_group": "Showing domains assigned to the <strong>{{name}}</strong> group (plus everyone's global domains) -- <a>clear filter</a>",
-    "showing_device": "Showing domains assigned to <strong>{{name}}</strong> (plus everyone's global domains) -- <a>clear filter</a>"
+    "showing": "Sites for <strong>{{name}}</strong>, and the ones for everyone. <a>Show all</a>"
   },
   "list": {
-    "title": "Domains ({{count}})",
-    "aria": "Domains",
-    "legend_splice": "host-only, never decrypted",
-    "legend_bump": "fully decrypted, path/show rules apply",
-    "legend_trusted": "always passed through, unchecked",
-    "download": "Download domains",
-    "manage_access": "Manage access",
-    "selection_hint": "Check domains below to act on several at once.",
-    "selected_one": "{{count}} domain selected.",
-    "selected_other": "{{count}} domains selected.",
-    "confirm_bulk_delete": "Delete every checked domain? This cannot be undone.",
-    "bulk_access_hint": "Pick who gets the checked domains here, then apply -- replaces the ENTIRE access grant for every one checked (same as editing each one's own Manage page, just all at once).",
-    "bulk_access_apply": "Apply to checked domains",
-    "search": "Search pattern or note…",
-    "search_hint": "Searches every matching domain, not just this page -- showing results for “{{q}}”.",
-    "columns": {
-      "pattern": "Pattern",
-      "mode": "Mode",
-      "access": "Access",
-      "note": "Note"
-    },
-    "everyone": "Everyone",
-    "scoped": "Per-user/group/device",
-    "confirm_delete": "Delete this domain rule?",
-    "empty": "No domains configured.",
-    "no_match": "No domains match “{{q}}”."
+    "title": "Sites ({{count}})",
+    "aria": "Sites",
+    "name": "Site",
+    "search": "Search sites…",
+    "changing_hint": "Sites that are always allowed aren't in this list: open one to change it.",
+    "empty": "No sites yet.",
+    "no_match": "No sites match “{{q}}”."
   },
   "add": {
-    "title": "Add a domain",
-    "hint": "A domain includes all of its subdomains: <code>facebook.com</code> also covers <code>graph.facebook.com</code>. Use <code>*</code> for part of a name, e.g. <code>*mqtt*.facebook.com</code> or <code>*.fbcdn.net</code>.",
-    "pattern": "Pattern",
+    "title": "Add a site",
+    "how": "How to allow it",
+    "allowed": "Allowed for the people you pick, blocked for everyone else",
+    "hint": "A site includes everything under it: <code>facebook.com</code> also covers <code>graph.facebook.com</code>. Use <code>*</code> for part of a name, such as <code>*.fbcdn.net</code>.",
+    "pattern": "Site",
     "pattern_placeholder": "e.g. example.com or *.example.com",
-    "mode": "Mode",
+    "mode": "What is allowed",
     "note": "Note (optional)",
-    "submit": "Add domain",
-    "everyone_hint": "\"Everyone\" is for shared infrastructure (fonts, auth providers, CDNs). You can adjust any of this later from the domain's Manage page."
+    "for_others": "The list below is for someone who isn't picked here.",
+    "submit": "Add site"
   },
   "approve_page": {
-    "title": "Approve a specific page for {{name}}",
-    "hint": "Paste a full URL to approve just that page (and anything after it), without opening the rest of the site. Creates the domain in bump mode if it doesn't already exist, adds a page rule derived from the URL (including its <code>?query</code>, e.g. one specific video), and assigns the site to {{name}}. Page rules belong to the site, so anyone else already allowed on it can open that page too.",
-    "url": "Page URL",
+    "title": "Allow one page for {{name}}",
+    "hint": "Paste the page's address to allow that page and anything after it, not the rest of the site. Anyone else already allowed on the site can open the page too.",
+    "url": "Page address",
     "url_placeholder": "https://example.com/some/specific/page",
-    "submit": "Approve this page"
+    "submit": "Allow this page",
+    "new_rule": {
+      "title": "Block the rest of {{host}}?",
+      "body": "{{host}} has no rule yet, so allowing one page makes one:",
+      "child": "{{name}} can open only the pages you allow there. The rest is blocked.",
+      "others": "Everyone else is blocked from the whole site, unless you add them to its rule.",
+      "confirm": "Allow the page, block the rest"
+    }
   },
   "always_allow": {
-    "title": "Global Always Allow ({{count}})",
-    "hint": "Domains here are allowed regardless of any rule configured to block them -- a household category, a schedule, AdGuard's own built-in filter, or the uBlockOrigin extras. Use this only for things that must never be blocked under any circumstances (shared technical infrastructure an app depends on, not actual content). For a site you want a kid to have access to that should still respect schedules and categories, use the domains list above instead.",
-    "groups_hint": "Put the domains one app needs in a group (e.g. \"Messenger Kids\") and choose who the group applies to once, for all of them.",
-    "group_summary_one": "{{count}} domain · applies to {{scope}}",
-    "group_summary_other": "{{count}} domains · applies to {{scope}}",
-    "manage_group": "Manage group",
-    "remove_group": "Remove group",
-    "confirm_remove_group_one": "Delete the group “{{name}}” and its 1 domain? They could get blocked again.",
-    "confirm_remove_group_other": "Delete the group “{{name}}” and all {{count}} of its domains? They could get blocked again.",
-    "group_empty": "No domains in this group yet.",
-    "not_in_group": "Not in a group",
     "columns": {
-      "pattern": "Pattern",
-      "applies_to": "Applies to",
+      "pattern": "Site",
       "note": "Note"
     },
     "edit": "Edit",
-    "confirm_remove": "Remove this from Global Always Allow? {{pattern}} could get blocked again.",
-    "pattern_placeholder": "e.g. mobalytics.gg or *.fbcdn.net",
     "group": "Group (optional)",
-    "group_placeholder": "Group, e.g. Messenger Kids (optional)",
-    "submit": "Add always-allow domain",
-    "add_hint": "A domain includes all of its subdomains; use <code>*</code> for part of a name, e.g. <code>*mqtt*.facebook.com</code>. Adding to an existing group: the domain applies to whoever the group applies to, and the \"who\" settings above are ignored. A new group name creates that group with those settings.",
-    "table_aria": "Always-allow domains not in a group"
-  },
-  "scope": {
-    "nobody": "Not granted to anyone yet"
+    "group_placeholder": "Such as Messenger Kids",
+    "confirm_remove_group_one": "Delete the group “{{name}}” and its 1 site? They could get blocked again.",
+    "confirm_remove_group_other": "Delete the group “{{name}}” and all {{count}} of its sites? They could get blocked again.",
+    "add_hint": "For the sites an app needs to work, not for things to watch or read. A site that also has a rule of its own still follows that rule. Put one app's sites in a group to choose who they are for once: a site added to a group that exists is for whoever the group is for, whatever is picked above."
   },
   "detail": {
     "back_crunchyroll": "← Crunchyroll integration",
-    "crunchyroll_hint": "This is the built-in Crunchyroll domain. Shows are approved per-user from each user's page; the paths below are a defense-in-depth safety net, not the main show filter.",
-    "protected_hint": "This domain is required for Crunchyroll to work and can't be deleted from the dashboard -- see the <a>Crunchyroll integration page</a> for the full list.",
-    "mode_title": "Mode",
+    "crunchyroll_hint": "This is the built-in Crunchyroll site. Shows are approved on each child's page; the pages below are a second check.",
+    "protected_hint": "Crunchyroll needs this site, so it can't be deleted. The <a>Crunchyroll page</a> has the full list.",
+    "mode_title": "What is allowed",
     "note": "Note",
     "save": "Save",
-    "access_title": "Access",
+    "access_title": "Who it applies to",
     "save_access": "Save access",
-    "access_hint": "Saving replaces the current assignment with exactly what's checked, so removing access is the same action as granting it: just uncheck it and save. \"Everyone\" grants it regardless of what's checked below, but those are still saved underneath it, so turning \"Everyone\" back off later doesn't lose them.",
-    "paths_title": "Allowed paths ({{count}})",
-    "paths_aria": "Allowed paths",
-    "paths_hint": "Paste a page's path or full URL below -- everything from there onward is allowed (e.g. adding <code>/comics/foo</code> also allows <code>/comics/foo/bar</code> and <code>/comics/foo-anything-else</code>). Only enforced for bump domains (splice never decrypts far enough to see a path at all). <strong>Leave this empty and only the bare homepage (<code>/</code>) is allowed</strong> -- deny-by-default beyond that until you add at least one path here for whatever else on this site should be reachable.",
-    "prefill_hint": "A blocked request suggested the path below (the one that was actually denied) -- review it, broaden or narrow it as needed, then save.",
-    "paths_empty": "No path rules yet -- only / (the bare homepage) is currently allowed on this domain.",
-    "path": "Path or URL",
+    "access_hint": "Saving replaces who the site is for with exactly what is picked. While \"Everyone\" is on, the others are kept for when it is turned off.",
+    "paths_title": "Allowed pages ({{count}})",
+    "paths_aria": "Allowed pages",
+    "paths_front": "With no pages added, only the front page opens. Once you add a page, only the pages you added open: to keep the front page too, add <code>/</code>.",
+    "paths_hint": "Paste a page's address: that page and everything after it is allowed. Adding <code>/comics/foo</code> also allows <code>/comics/foo/bar</code> and <code>/comics/foo-anything-else</code>.",
+    "prefill_hint": "This is the page that was blocked. Make it wider or narrower if you need to, then add it.",
+    "paths_empty": "No pages yet, so only the front page is allowed.",
+    "path": "Page address",
     "path_placeholder": "e.g. /discover or https://example.com/discover",
-    "add_path": "Add path",
-    "pattern_column": "Pattern"
+    "add_path": "Add page",
+    "pattern_column": "Page"
   },
-  "back_all": "All domains",
+  "back_all": "All sites",
   "allowlist_entry": {
     "badge": "always allow",
-    "hint": "Allowed regardless of any rule configured to block it -- a household category, a schedule, AdGuard's own built-in filter, or the uBlockOrigin extras.",
-    "pattern_title": "Pattern & note",
+    "hint": "Always allowed, except when the internet is off.",
+    "confirm_delete": "Delete {{name}}? It could get blocked again.",
+    "pattern_title": "Site and note",
     "group_title": "Group",
     "in_group": "In <a>{{name}}</a>, which decides who this applies to.",
     "take_out": "Take out of the group",
@@ -130,23 +103,52 @@
     "pick_group": "Group",
     "put_in": "Put in group",
     "put_in_hint": "It then applies to whoever the group applies to.",
-    "no_groups": "Not in a group. Groups are created from the Domains page's Global Always Allow form.",
-    "applies_title": "Applies to",
-    "set_by_group": "Set by the group -- <a>manage {{name}}</a> to change it.",
-    "applies_hint": "Saving replaces the current assignment with exactly what's checked, so removing access is the same action as granting it: just uncheck it and save. \"Everyone\" applies it regardless of what's checked below, but those are still saved underneath it, so turning \"Everyone\" back off later doesn't lose them."
+    "no_groups": "Not in a group. A new group is made in Rules > Sites, when you add a site.",
+    "applies_title": "Who it applies to",
+    "set_by_group": "Set by the group: <a>open {{name}}</a> to change it.",
+    "applies_hint": "Saving replaces who this is for with exactly what is picked. While \"Everyone\" is on, the others are kept for when it is turned off."
   },
   "allowlist_group": {
     "badge": "always-allow group",
-    "hint_one": "{{count}} domain, allowed regardless of any rule configured to block it, for whoever this group applies to.",
-    "hint_other": "{{count}} domains, all allowed regardless of any rule configured to block them, for whoever this group applies to.",
+    "hint_one": "{{count}} site, always allowed except when the internet is off, for whoever the group is for.",
+    "hint_other": "{{count}} sites, always allowed except when the internet is off, for whoever the group is for.",
     "name_title": "Name",
     "name": "Name",
-    "applies_hint": "Applies to every domain in the group at once.",
-    "members_title": "Domains in this group",
-    "members_aria": "Domains in this group",
-    "add_more": "Add more from the Domains page's Global Always Allow form, with this group's name.",
-    "remove_one": "Remove group and its {{count}} domain",
-    "remove_other": "Remove group and its {{count}} domains"
+    "applies_hint": "For every site in the group at once.",
+    "members_title": "Sites in this group",
+    "members_aria": "Sites in this group",
+    "add_more": "To add more, use Add a site in Rules > Sites with this group's name.",
+    "remove_one": "Remove group and its {{count}} site",
+    "remove_other": "Remove group and its {{count}} sites"
   },
-  "required": "Required"
+  "required": "Required",
+  "advanced": {
+    "link": "For apps that skip OptiGate's DNS:",
+    "back": "All sites",
+    "title": "Sites: advanced",
+    "expected_title": "Destinations that never use OptiGate's DNS",
+    "expected_hint": "Some apps and services connect to addresses built into them, without looking them up: a parental app's servers, Netflix's video servers. A device set to refuse connections that skip OptiGate's DNS (on its page, or its person's) never refuses these, and the <a>DNS-pinned connections report</a> lists them as expected. IPv4 only, one network or address per entry, none overlapping another.",
+    "not_checking": "DNS-pinned connection checking is off, so nothing is refused or recorded right now.",
+    "columns": {
+      "cidr": "Network or address",
+      "note": "Note"
+    },
+    "empty": "Nothing on the list: every address DNS didn't give is refused on a device set to refuse.",
+    "limit": "{{count}} of at most {{max}} entries.",
+    "add_title": "Add a destination",
+    "cidr": "Network or address",
+    "note": "Note",
+    "confirm_remove": "Remove {{cidr}}? Devices set to refuse connections that skip OptiGate's DNS will refuse it again."
+  },
+  "words": {
+    "splice": "Allowed",
+    "pages_zero": "Only the front page is allowed",
+    "pages_one": "{{count}} page allowed, the rest blocked",
+    "pages_other": "{{count}} pages allowed, the rest blocked",
+    "trusted": "Open to everyone, never checked",
+    "always": "Always allowed, except when the internet is off",
+    "group_one": "{{always}} · {{count}} site",
+    "group_other": "{{always}} · {{count}} sites",
+    "found": "Has {{sites}}"
+  }
 }

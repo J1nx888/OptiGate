@@ -9,45 +9,40 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"net"
-	"net/url"
+	"slices"
 	"strings"
 
 	"sigs.k8s.io/knftables"
 
+	"github.com/J1nx888/parental_proxy/phase3/gocommon/dockeruser"
+	"github.com/J1nx888/parental_proxy/phase3/gocommon/ports"
 	"github.com/J1nx888/parental_proxy/phase3/nftables-manager/internal/policy"
 )
 
 // Manager wraps a knftables.Interface scoped to the dedicated
 // "optigate" table for everything except one deliberate,
-// narrow exception: dockerUserNft, used only to fix the FORWARD-chain
-// black hole documented on ensureDockerUserException below. Every
-// other method on this type only ever touches "optigate".
+// narrow exception: dockerUser, the one rule in Docker's DOCKER-USER
+// chain (see dockerUserRule). Every other method on this type only ever
+// touches "optigate".
 type Manager struct {
 	nft knftables.Interface
 
-	// dockerUserNft is scoped to the "ip filter" table Docker itself
-	// creates and manages -- see ensureDockerUserException's own doc
-	// comment for why this single, narrow exception exists.
-	dockerUserNft knftables.Interface
+	// dockerUser is nil in a directly-built Manager{}, and then does
+	// nothing.
+	dockerUser *dockeruser.Exception
 
 	// legacyNfts holds one interface per legacyTableNames entry, used
 	// only by pruneLegacyTables to delete tables a pre-rename version of
 	// this binary left behind. New() populates it; a directly-built
 	// Manager{} leaves it nil and pruneLegacyTables is then a no-op,
-	// same treatment ensureDockerUserException gives a nil
-	// dockerUserNft.
+	// as a nil dockerUser is.
 	legacyNfts map[string]knftables.Interface
 
-	// dnsRedirectPort is the local port baselineRules() redirects
-	// port-53/853 traffic to -- AdGuard's own DNS listener. Zero value
-	// (every existing test's plain Manager{...} struct literal, and any
-	// caller that doesn't care) falls back to DefaultDNSRedirectPort in
-	// baselineRules() below, so this field is optional in practice, not
-	// just in name. Configurable because avahi-daemon (mDNS), a common
-	// default package on Debian/Ubuntu, already squats the previous
-	// hardcoded :5353 default on many boxes -- see docker-compose.yml's
-	// ADGUARD_DNS_PORT and this binary's own -dns-redirect-port flag.
+	// dnsRedirectPort is the port baselineRules() redirects every
+	// port-53/853 flow to -- Technitium's DNS listener. Zero value (every
+	// existing test's plain Manager{...} struct literal) means
+	// ports.Resolver; New() sets it from docker-compose.yml's
+	// DNS_PORT and this binary's own -dns-redirect-port flag.
 	dnsRedirectPort int
 
 	// selfIP is this box's own LAN IP (e.g. "192.168.1.200"), used by
@@ -71,21 +66,26 @@ type Manager struct {
 	// nil when unknown; same role as snatApplied.
 	lanApplied *string
 
+	// pinningApplied is the state ApplyPinning last wrote when that state
+	// needs no refreshing (internal #360), nil when unknown or when it does; same
+	// role as snatApplied.
+	pinningApplied *string
+
 	// gatewayIP is the LAN gateway (validated IPv4, or ""), left out of
 	// unseen-sender detection -- see unseenRule.
 	gatewayIP string
 
 	// nftJSON runs `nft <args>` and returns its output; nil means the real
-	// binary. Only ReadUnpinned uses it (internal #134), for per-element counters
-	// knftables doesn't return; tests substitute canned output.
+	// binary. For what knftables doesn't return: ReadUnpinned's
+	// per-element counters (internal #134); tests substitute canned output.
 	nftJSON func(ctx context.Context, args ...string) ([]byte, error)
 }
 
-// dnsPort is AdGuard's DNS listener port: dnsRedirectPort, or
-// DefaultDNSRedirectPort when unset.
+// dnsPort is Technitium's DNS listener port: dnsRedirectPort, or
+// ports.Resolver if that field was left at its zero value.
 func (m *Manager) dnsPort() int {
 	if m.dnsRedirectPort == 0 {
-		return DefaultDNSRedirectPort
+		return ports.Resolver
 	}
 	return m.dnsRedirectPort
 }
@@ -97,41 +97,32 @@ func (m *Manager) SetGatewayIP(ip string) {
 	m.gatewayIP = ValidGatewayIP(ip)
 }
 
-// DefaultDNSRedirectPort is used whenever a Manager's dnsRedirectPort is
-// left at its zero value -- see that field's own comment. 5354, not
-// 5353: the latter is IANA-registered for mDNS and a common default
-// package (avahi-daemon) on many Linux distributions already binds it,
-// so picking a merely-different-by-convention neighbor keeps this
-// project from being the second thing fighting over the same
-// well-known port on someone else's box.
-const DefaultDNSRedirectPort = 5354
-
 // allManagedSets is every nftables set this package creates and reads
 // -- policy.AllSetNames' four mutually-exclusive classes plus the
-// orthogonal policy.SetBump. Deliberately not the same slice as
+// orthogonal ones: policy.SetBump, the DNS-pinning sets
+// (SetPinEnforce, SetPinExpected) and SetTunnelPin. Deliberately not the same slice as
 // policy.AllSetNames: that list's contract is "priority-ordered,
 // mutually exclusive" (see its doc comment), which bump_v4 doesn't
 // satisfy, but EnsureBaseline/ReadActual just need "every set this
 // process manages," so they get their own list instead of overloading
 // AllSetNames' meaning.
-var allManagedSets = append(append([]policy.SetName{}, policy.AllSetNames...), policy.SetBump)
+var allManagedSets = append(append([]policy.SetName{}, policy.AllSetNames...), policy.SetBump,
+	policy.SetPinEnforce, policy.SetPinExpected, policy.SetTunnelPin)
 
 // New opens a knftables interface for the `inet` family's
-// "optigate" table, plus a second interface scoped to Docker's
-// own "ip filter" table (see ensureDockerUserException). Requires
-// CAP_NET_ADMIN. dnsRedirectPort of 0 means DefaultDNSRedirectPort --
-// see that field's own comment. selfIP of "" means baselineRules()
-// installs no self-IP exception -- see that field's own comment; use
-// SelfIPFromDashboardURL to derive it from this project's existing
-// DASHBOARD_URL setting rather than inventing a second one.
+// "optigate" table, plus Docker's own "ip filter" table for the
+// DOCKER-USER rule. Requires CAP_NET_ADMIN. A dnsRedirectPort of 0 means
+// ports.Resolver -- see that field's own comment. selfIP of "" means
+// baselineRules() installs no self-IP exception -- see that field's own
+// comment; boxaddr.FromDashboardURL derives it from DASHBOARD_URL.
 func New(dnsRedirectPort int, selfIP string) (*Manager, error) {
 	nft, err := knftables.New(knftables.InetFamily, "optigate")
 	if err != nil {
 		return nil, fmt.Errorf("open knftables interface: %w", err)
 	}
-	dockerUserNft, err := knftables.New(knftables.IPv4Family, "filter")
+	dockerUser, err := dockeruser.Open(dockerUserRule, dockerUserComment)
 	if err != nil {
-		return nil, fmt.Errorf("open knftables interface for docker's ip filter table: %w", err)
+		return nil, err
 	}
 	legacyNfts := make(map[string]knftables.Interface, len(legacyTableNames))
 	for _, name := range legacyTableNames {
@@ -143,43 +134,14 @@ func New(dnsRedirectPort int, selfIP string) (*Manager, error) {
 	}
 	return &Manager{
 		nft:             nft,
-		dockerUserNft:   dockerUserNft,
+		dockerUser:      dockerUser,
 		legacyNfts:      legacyNfts,
 		dnsRedirectPort: dnsRedirectPort,
 		selfIP:          selfIP,
 	}, nil
 }
 
-// SelfIPFromDashboardURL extracts a literal IPv4 host from a
-// DASHBOARD_URL-shaped value (e.g. "http://192.168.1.200:8787" ->
-// "192.168.1.200") -- the Go-side equivalent of
-// common/optigate_rewrite.py's parse_block_page_ip(), which already
-// does this identical extraction for the Python side. DASHBOARD_URL is
-// this project's one existing source of truth for "this box's own LAN
-// IP" (docker-compose.yml's controller service already requires it) --
-// deliberately reused here rather than introducing a second,
-// separately-configured self-IP setting that could silently drift from
-// it if only one were ever updated. Returns "" for anything that isn't
-// a plain IPv4 host (a real hostname, an unset/malformed URL, or an
-// IPv6 literal) -- same "not configured, not an error" treatment the
-// Python original gives it: baselineRules() just skips the self-IP
-// exception rules entirely rather than failing.
-func SelfIPFromDashboardURL(dashboardURL string) string {
-	if dashboardURL == "" {
-		return ""
-	}
-	u, err := url.Parse(dashboardURL)
-	if err != nil {
-		return ""
-	}
-	ip := net.ParseIP(u.Hostname())
-	if ip == nil || ip.To4() == nil {
-		return ""
-	}
-	return ip.String()
-}
-
-// EnsureBaseline creates the table, the five named sets (allManagedSets), and the
+// EnsureBaseline creates the table, every named set (allManagedSets), and the
 // prerouting redirect chain if they don't already exist, and
 // (re-)establishes the redirect rules -- fully idempotent, safe to
 // call on every startup regardless of whether the table already has
@@ -271,8 +233,9 @@ func (m *Manager) EnsureBaseline(ctx context.Context) error {
 	}
 	m.snatApplied = nil // the chain was just emptied; forget what ApplySNAT last wrote
 	m.lanApplied = nil  // lanSet may have just been (re)created empty
+	m.pinningApplied = nil
 
-	return m.ensureDockerUserException(ctx)
+	return m.dockerUser.Ensure(ctx)
 }
 
 // RepairBaseline re-runs EnsureBaseline when the kernel no longer holds
@@ -294,51 +257,52 @@ func (m *Manager) RepairBaseline(ctx context.Context) (bool, error) {
 	return true, m.EnsureBaseline(ctx)
 }
 
+// baselineIntact asks the kernel twice, whatever the table holds: one
+// listing of every object's name and one of every rule (internal #360). Listing
+// each set's elements to see that it exists ran about 15 nft processes a
+// cycle, and read every pinned address each time.
 func (m *Manager) baselineIntact(ctx context.Context) bool {
-	rules, err := m.nft.ListRules(ctx, "prerouting")
-	if err != nil || len(rules) != len(m.baselineRules()) {
+	objects, err := m.nft.ListAll(ctx)
+	if err != nil {
 		return false
 	}
-	if _, err := m.nft.ListRules(ctx, snatChain); err != nil {
-		return false
-	}
-	if contain, err := m.nft.ListRules(ctx, containChain); err != nil || len(contain) != len(containRules) {
-		return false
-	}
-	for _, name := range allManagedSets {
-		if _, err := m.nft.ListElements(ctx, "set", string(name)); err != nil {
-			return false
+	present := func(kind string, names ...string) bool {
+		for _, name := range names {
+			if !slices.Contains(objects[kind], name) {
+				return false
+			}
 		}
+		return true
 	}
-	for _, set := range unseenSets() {
-		if _, err := m.nft.ListElements(ctx, "set", set.Name); err != nil {
-			return false
-		}
-	}
-	if !m.pinningIntact(ctx) {
+	if !present("chain", "prerouting", snatChain, containChain, pinLearnChain, pinCheckChain) ||
+		!present("set", baselineSetNames()...) || !present("map", pinGuardMap) {
 		return false
 	}
-	return m.dockerUserExceptionPresent(ctx)
+	rules, err := m.nft.ListRules(ctx, "")
+	if err != nil {
+		return false
+	}
+	perChain := map[string]int{}
+	for _, rule := range rules {
+		perChain[rule.Chain]++
+	}
+	if perChain["prerouting"] != len(m.baselineRules()) || perChain[containChain] != len(containRules) ||
+		perChain[pinCheckChain] != len(pinCheckRules) {
+		return false
+	}
+	return m.dockerUser.Present(ctx)
 }
 
-// dockerUserExceptionPresent reports whether the DOCKER-USER accept rule
-// is in place. A missing DOCKER-USER chain counts as present: that is the
-// case ensureDockerUserException deliberately skips, and treating it as
-// broken would re-run EnsureBaseline every tick.
-func (m *Manager) dockerUserExceptionPresent(ctx context.Context) bool {
-	if m.dockerUserNft == nil {
-		return true
+// baselineSetNames is every set EnsureBaseline creates.
+func baselineSetNames() []string {
+	var names []string
+	for _, name := range allManagedSets {
+		names = append(names, string(name))
 	}
-	rules, err := m.dockerUserNft.ListRules(ctx, "DOCKER-USER")
-	if err != nil {
-		return true
+	for _, set := range append(unseenSets(), pinningSets()...) {
+		names = append(names, set.Name)
 	}
-	for _, rule := range rules {
-		if rule.Comment != nil && *rule.Comment == dockerUserComment {
-			return true
-		}
-	}
-	return false
+	return names
 }
 
 // containChain is the forward-hook filter chain holding containRules.
@@ -346,13 +310,22 @@ const containChain = "forward_contain"
 
 // containRules drop forwarded traffic from devices that must not reach
 // anything beyond the box's own redirects (see EnsureBaseline, internal #59).
-var containRules = []string{
+// A decrypted device is refused HTTPS on the ports nothing redirects: the
+// same site answers there with no rule applied and nothing logged (internal #823).
+// Refused, not dropped, so a browser fails at once. The home's own
+// addresses stay reachable: a router's or a printer's page may use 8443.
+// DNS-pinned connections (internal #134) come last: into the check only while
+// the guard map says so -- see pinned.go.
+var containRules = append([]string{
 	"ip saddr @unauthenticated_v4 counter drop",
 	"ip saddr @quarantine_v4 counter drop",
-	// DNS-pinned connections (internal #134): into the check only while the
-	// guard map says so -- see pinned.go.
-	pinGuardRule,
-}
+	// An address in no policy set, such as one a device took besides its
+	// own (internal #823). A new connection is marked once the address has a set.
+	fmt.Sprintf("ip saddr @%s ct mark != 0x1 counter drop", unseenSet),
+	fmt.Sprintf("ip saddr @bump_v4 ip daddr != @%s tcp dport %s counter reject with tcp reset", lanSet, ports.AlternateHTTPS),
+	fmt.Sprintf("ip saddr @bump_v4 ip daddr != @%s udp dport %s counter reject with icmpx port-unreachable",
+		lanSet, ports.AlternateHTTPS),
+}, pinGuardRules...)
 
 // snatChain is the postrouting NAT chain in the "optigate" table that
 // holds the opt-in masquerade rule (see ApplySNAT).
@@ -458,8 +431,7 @@ var legacyTableNames = []string{"parental_proxy"}
 // current table so there is never a moment where both a legacy table
 // and the current one are live at the same hook. A directly-built
 // Manager{} (legacyNfts nil -- every existing test, and any caller that
-// only needs the current table) is a no-op, same as
-// ensureDockerUserException with a nil dockerUserNft.
+// only needs the current table) is a no-op, as a nil dockerUser is.
 func (m *Manager) pruneLegacyTables(ctx context.Context) error {
 	for name, legacy := range m.legacyNfts {
 		tx := legacy.NewTransaction()
@@ -473,7 +445,7 @@ func (m *Manager) pruneLegacyTables(ctx context.Context) error {
 
 // Teardown removes the "optigate" table entirely (the Go equivalent of
 // `nft delete table inet optigate`) and the one rule this project adds
-// outside it (see ensureDockerUserException). Without this, SIGTERM
+// outside it (dockerUserRule). Without this, SIGTERM
 // would leave every baseline redirect rule active in the kernel with
 // the managing process gone, requiring a manual `sudo nft delete table
 // inet optigate` on the host to return the box to normal pass-through.
@@ -489,122 +461,17 @@ func (m *Manager) Teardown(ctx context.Context) error {
 		return fmt.Errorf("delete optigate table: %w", err)
 	}
 
-	return m.removeDockerUserException(ctx)
+	return m.dockerUser.Remove(ctx)
 }
 
-// removeDockerUserException undoes ensureDockerUserException's own
-// insert, by the same comment-match that function already uses to
-// avoid duplicating it on every EnsureBaseline call -- see that
-// function's doc comment for the full reasoning. Never touches
-// DOCKER-USER itself (deleting or flushing the whole chain isn't this
-// project's business, only removing the one rule it added).
-func (m *Manager) removeDockerUserException(ctx context.Context) error {
-	if m.dockerUserNft == nil {
-		// Same "nothing to do" case EnsureBaseline's own
-		// ensureDockerUserException documents for a Manager built
-		// directly rather than via New().
-		return nil
-	}
-	existing, err := m.dockerUserNft.ListRules(ctx, "DOCKER-USER")
-	if err != nil {
-		log.Printf("DOCKER-USER chain not found (%v) -- nothing to remove", err)
-		return nil
-	}
-
-	tx := m.dockerUserNft.NewTransaction()
-	found := false
-	for _, rule := range existing {
-		if rule.Comment != nil && *rule.Comment == dockerUserComment {
-			tx.Delete(&knftables.Rule{Chain: "DOCKER-USER", Handle: rule.Handle})
-			found = true
-		}
-	}
-	if !found {
-		return nil
-	}
-	return m.dockerUserNft.Run(ctx, tx)
-}
-
-// dockerUserComment tags the one rule this project ever adds outside
-// its own table, so ensureDockerUserException can find and replace
-// exactly that rule (and nothing else a human or another tool put in
-// DOCKER-USER) on every restart, instead of accumulating a duplicate
-// copy each time -- the same idempotency goal EnsureBaseline's own
-// Flush-then-readd achieves within "optigate" itself, just done
-// by comment-matching here since flushing the whole chain would be
-// unsafe (DOCKER-USER isn't ours to clear).
+// dockerUserComment finds this service's one rule in DOCKER-USER;
+// tunnel-manager finds its own by a different comment.
 const dockerUserComment = "optigate: allow marked connections (see knftables_adapter.go)"
 
-// ensureDockerUserException works around a host-networking gap: every
-// container in this project runs with network_mode: host, so Docker's
-// own bridge-network NAT/isolation rules (the "ip filter" table's
-// DOCKER*/DOCKER-USER chains, auto-created the moment the Docker daemon
-// starts, independent of whether any bridge container ever runs)
-// provide this project literally nothing -- but its FORWARD base
-// chain's policy is still `drop` by default (Docker 20.10+), and
-// nothing else here tells it otherwise. A base chain's own `accept`
-// policy or an early same-hook chain's `accept` verdict does NOT
-// override a *different* base chain's later `drop` policy at the same
-// hook (an `accept` verdict only means "this particular chain is done
-// with the packet," or a *jumped-to* sub-chain -- netfilter still runs
-// every other base chain registered at that hook afterward, and any one
-// of them returning `drop` is immediately final). The one chain Docker
-// guarantees it creates once and never overwrites the contents of --
-// specifically so operators can add exactly this kind of exception --
-// is DOCKER-USER, jumped to from the very first line of Docker's own
-// FORWARD chain, before its policy=drop fallback ever applies.
-//
-// Sets are table-scoped in nftables, so a rule living in "ip filter"
-// can't reference "optigate"'s own @bypass_v4/@authenticated_v4
-// sets directly -- conntrack marks bridge the two tables instead:
-// baselineRules (in "optigate", evaluated first, at the
-// prerouting/dstnat hook) tags every bypass_v4/authenticated_v4
-// connection with `ct mark set 0x1`, a kernel-wide, table-independent
-// property; this function's one rule in DOCKER-USER then just checks
-// that mark. `ct mark` (not `meta mark`) specifically because it
-// persists for the connection's whole lifetime once set on its first
-// packet, not just the packet that set it -- exactly what's needed
-// since the mark is set in prerouting but read again later at the
-// forward hook.
-//
-// Deliberately does NOT touch DOCKER-USER at all if it doesn't exist
-// (ListRules returns an error) -- most likely explanation is Docker's
-// own iptables/nftables management is disabled entirely (e.g.
-// "iptables": false in daemon.json), in which case there's no
-// Docker-installed drop policy to work around in the first place, and
-// forcing the chain into existence here would be reaching further
-// into Docker's own management than this project has any business
-// doing. Logged, not fatal -- EnsureBaseline's caller decides whether
-// that's acceptable for its environment.
-func (m *Manager) ensureDockerUserException(ctx context.Context) error {
-	if m.dockerUserNft == nil {
-		// A Manager built directly (every existing test, and any future
-		// caller that only needs the "optigate" side) rather than
-		// via New() -- same "nothing to do" outcome as the chain not
-		// existing below, just without a real interface to even try.
-		return nil
-	}
-	existing, err := m.dockerUserNft.ListRules(ctx, "DOCKER-USER")
-	if err != nil {
-		log.Printf("DOCKER-USER chain not found (%v) -- skipping the forwarding-permit rule; "+
-			"this is expected if Docker's own iptables management is disabled, otherwise "+
-			"forwarded traffic for bypass/authenticated devices may be silently dropped", err)
-		return nil
-	}
-
-	tx := m.dockerUserNft.NewTransaction()
-	for _, rule := range existing {
-		if rule.Comment != nil && *rule.Comment == dockerUserComment {
-			tx.Delete(&knftables.Rule{Chain: "DOCKER-USER", Handle: rule.Handle})
-		}
-	}
-	tx.Insert(&knftables.Rule{
-		Chain:   "DOCKER-USER",
-		Rule:    "ct mark 0x1 counter accept",
-		Comment: knftables.PtrTo(dockerUserComment),
-	})
-	return m.dockerUserNft.Run(ctx, tx)
-}
+// dockerUserRule accepts the connections baselineRules marks (bypass_v4
+// and authenticated_v4), so they can leave the box. See package
+// dockeruser for why the rule is needed at all.
+const dockerUserRule = "ct mark 0x1 counter accept"
 
 // baselineRules are the redirect rules from the design skeleton,
 // applied in the order given (evaluation order matters -- bypass must
@@ -624,10 +491,10 @@ func (m *Manager) ensureDockerUserException(ctx context.Context) error {
 // device with DoT enabled (e.g. Android's one-tap Settings > Private
 // DNS, no browser setting or technical skill needed) would otherwise
 // resolve every domain via an encrypted TLS session straight to
-// whatever public resolver it's pointed at, with AdGuard's domain/
+// whatever public resolver it's pointed at, with OptiGate's domain/
 // category/schedule/SafeSearch/anti-DoH rules never in the path at all.
 // Redirecting to the SAME plain-DNS port already used for port 53 is
-// deliberate, not a mistake: AdGuard's listener there speaks plain DNS,
+// deliberate, not a mistake: Technitium's listener there speaks plain DNS,
 // not TLS, so a redirected DoT ClientHello simply fails the handshake
 // (this box has no certificate a random public resolver's hostname
 // would validate against, and minting one would mean actually
@@ -649,7 +516,7 @@ func (m *Manager) ensureDockerUserException(ctx context.Context) error {
 // -- a PREAUTH device using TCP-based plain DNS (large responses, some
 // resolvers' defaults) would bypass the DNS redirect the same way DoT
 // did, though it can never reach an actual destination beyond this
-// box's own :5353 either way once port 853 is closed off, since
+// box's own DNS redirect port either way once port 853 is closed off, since
 // PREAUTH's only other open door is tcp/80 to the captive portal.
 //
 // The two `ct mark set 0x1` statements mark real traffic for bypass_v4
@@ -660,28 +527,17 @@ func (m *Manager) ensureDockerUserException(ctx context.Context) error {
 // right tool for that (there's no local service for it to terminate
 // at), so unlike every other line here it doesn't end in a terminal
 // verdict. `ct mark` is the intentional choice over `meta mark`: it's
-// read again much later, at the forward hook, by
-// ensureDockerUserException's rule in a completely different table --
-// `ct mark` persists for a connection's whole lifetime once set on its
-// first packet, `meta mark` would not still be attached by then (see
-// that function's own doc comment for the full reasoning).
+// read again much later, at the forward hook, by dockerUserRule in a
+// completely different table -- `ct mark` persists for a connection's
+// whole lifetime once set on its first packet, `meta mark` would not
+// still be attached by then.
 // unauthenticated_v4 deliberately gets no such rule -- its only
 // legitimate paths are the locally-terminating redirects above;
 // anything else (e.g. a raw HTTPS request bypassing the captive portal)
 // is meant to fail, the same as any real-world captive portal.
 //
-// The DNS/DoT redirect target (:5353 below, historically -- see
-// DefaultDNSRedirectPort's own comment on why that changed) comes from
-// (*Manager).baselineRules() below, not this literal slice -- this
-// package-level var exists only so every existing test that references
-// `baselineRules` directly by name keeps working unchanged, built via a
-// zero-value Manager so it reflects DefaultDNSRedirectPort exactly like
-// any other caller that doesn't override the port.
-var baselineRules = (&Manager{}).baselineRules()
-
 // baselineRules builds the redirect ruleset using this Manager's own
-// dnsRedirectPort (DefaultDNSRedirectPort if left at zero -- see that
-// field's own comment). A method, not a package-level literal, so the
+// DNS port (dnsPort; see the dnsRedirectPort field's own comment). A method, not a package-level literal, so the
 // same box's chosen port (e.g. because :5354 also collided with
 // something) is reflected everywhere this ruleset gets used, not just
 // baked in once at compile time.
@@ -694,8 +550,8 @@ var baselineRules = (&Manager{}).baselineRules()
 // real port-80 listener -- it hits Squid first, which has no
 // special-case awareness that `optigate.home` is a synthetic system
 // hostname, so it shows the box's own IP instead of the requesting
-// device's. Second, and worse: when AdGuard DNS-rewrites a hard-denied
-// domain to the box's own IP for the friendly block page, the same
+// device's. Second, and worse: when OptiGate's DNS server answers a
+// hard-denied domain with the box's own IP for the friendly block page, the same
 // unconditional redirect sweeps a bump-enabled device's HTTPS attempt
 // to that rewritten address into Squid too, which then sees a
 // connection whose real destination is the box's own IP but whose SNI
@@ -725,26 +581,26 @@ var baselineRules = (&Manager{}).baselineRules()
 // for. quarantine_v4 has its own, different exception: see
 // quarantineRules. selfIP of "" (no
 // DASHBOARD_URL configured, or it's not a plain IPv4 host -- see
-// SelfIPFromDashboardURL) means these two exception rules are omitted
+// boxaddr.FromDashboardURL) means these two exception rules are omitted
 // entirely, leaving bump_v4's redirect unchanged.
 func (m *Manager) baselineRules() []string {
 	port := m.dnsPort()
 	rules := []string{"ip saddr @bypass_v4 ct mark set 0x1 return", unseenRule(m.gatewayIP)}
 	if m.selfIP != "" {
 		rules = append(rules,
-			fmt.Sprintf("ip saddr @bump_v4 ip daddr %s tcp dport 80 return", m.selfIP),
-			fmt.Sprintf("ip saddr @bump_v4 ip daddr %s tcp dport 443 return", m.selfIP),
+			fmt.Sprintf("ip saddr @bump_v4 ip daddr %s tcp dport %d return", m.selfIP, ports.HTTP),
+			fmt.Sprintf("ip saddr @bump_v4 ip daddr %s tcp dport %d return", m.selfIP, ports.HTTPS),
 			// Symmetry with the two tcp returns above -- nothing on this
 			// box listens on udp/443, but keeping the self-IP carve-out
 			// on all three protocols/ports means the "traffic to the box
 			// itself never enters the interception path" invariant holds
 			// no matter what a client sends.
-			fmt.Sprintf("ip saddr @bump_v4 ip daddr %s udp dport 443 return", m.selfIP),
+			fmt.Sprintf("ip saddr @bump_v4 ip daddr %s udp dport %d return", m.selfIP, ports.HTTPS),
 		)
 	}
 	rules = append(rules,
-		"ip saddr @bump_v4 tcp dport 80 redirect to :3129",
-		"ip saddr @bump_v4 tcp dport 443 redirect to :3130",
+		fmt.Sprintf("ip saddr @bump_v4 tcp dport %d redirect to :%d", ports.HTTP, ports.SquidIntercept),
+		fmt.Sprintf("ip saddr @bump_v4 tcp dport %d redirect to :%d", ports.HTTPS, ports.SNIRouter),
 		// QUIC / HTTP-3 (udp/443) has no ssl-bump equivalent -- there is
 		// no forged-certificate MITM for it -- so a bump device left
 		// free to use it sends every HTTPS request over a path Squid
@@ -756,16 +612,16 @@ func (m *Manager) baselineRules() []string {
 		// rule directly above redirects into Squid -- the standard fix
 		// every intercepting proxy uses, since QUIC can't be intercepted,
 		// only denied. Scoped to bump_v4 only: a DNS-tier
-		// (authenticated_v4) device's QUIC is already gated by AdGuard at
+		// (authenticated_v4) device's QUIC is already gated by OptiGate's DNS server at
 		// resolution time and has no decryption expectation to defeat.
-		"ip saddr @bump_v4 udp dport 443 drop",
-		fmt.Sprintf("ip saddr @authenticated_v4 udp dport 53 redirect to :%d", port),
-		fmt.Sprintf("ip saddr @authenticated_v4 tcp dport 53 redirect to :%d", port),
-		fmt.Sprintf("ip saddr @authenticated_v4 tcp dport 853 redirect to :%d", port),
+		fmt.Sprintf("ip saddr @bump_v4 udp dport %d drop", ports.HTTPS),
+		fmt.Sprintf("ip saddr @authenticated_v4 udp dport %d redirect to :%d", ports.DNS, port),
+		fmt.Sprintf("ip saddr @authenticated_v4 tcp dport %d redirect to :%d", ports.DNS, port),
+		fmt.Sprintf("ip saddr @authenticated_v4 tcp dport %d redirect to :%d", ports.DoT, port),
 		"ip saddr @authenticated_v4 ct mark set 0x1",
-		fmt.Sprintf("ip saddr @unauthenticated_v4 udp dport 53 redirect to :%d", port),
-		fmt.Sprintf("ip saddr @unauthenticated_v4 tcp dport 853 redirect to :%d", port),
-		"ip saddr @unauthenticated_v4 tcp dport 80 redirect to :3131",
+		fmt.Sprintf("ip saddr @unauthenticated_v4 udp dport %d redirect to :%d", ports.DNS, port),
+		fmt.Sprintf("ip saddr @unauthenticated_v4 tcp dport %d redirect to :%d", ports.DoT, port),
+		fmt.Sprintf("ip saddr @unauthenticated_v4 tcp dport %d redirect to :%d", ports.HTTP, ports.CaptivePortal),
 	)
 	return append(rules, m.quarantineRules()...)
 }
@@ -782,11 +638,11 @@ const quarantineDrop = "ip saddr @quarantine_v4 counter drop"
 //   - the box's own address on tcp 80 and 443, which serve the
 //     Troubleshooting Page and the Kids Dashboard. Not 8787 (the admin
 //     interface) and not any other port.
-//   - AdGuard, for plain DNS on udp/tcp 53 to any address, so
-//     `optigate.home` resolves. The controller gives AdGuard a rule that
-//     answers every name from a quarantined client with this box's
-//     address (controller/adguard_sync.py, build_quarantine_rules), so
-//     nothing is looked up for it upstream.
+//   - Technitium, for plain DNS on udp/tcp 53 to any address, so
+//     `optigate.home` resolves. The DNS policy gives a quarantined client
+//     a rule that answers every name with this box's address
+//     (controller/dns_rules.py, QuarantineRules), so nothing is looked up
+//     for it upstream.
 //
 // Everything else still ends at quarantineDrop, and containRules still
 // drops anything forwarded. Without selfIP there is no page to reach, so
@@ -797,15 +653,15 @@ func (m *Manager) quarantineRules() []string {
 	}
 	port := m.dnsPort()
 	return []string{
-		fmt.Sprintf("ip saddr @quarantine_v4 ip daddr %s tcp dport 80 return", m.selfIP),
-		fmt.Sprintf("ip saddr @quarantine_v4 ip daddr %s tcp dport 443 return", m.selfIP),
-		fmt.Sprintf("ip saddr @quarantine_v4 udp dport 53 redirect to :%d", port),
-		fmt.Sprintf("ip saddr @quarantine_v4 tcp dport 53 redirect to :%d", port),
+		fmt.Sprintf("ip saddr @quarantine_v4 ip daddr %s tcp dport %d return", m.selfIP, ports.HTTP),
+		fmt.Sprintf("ip saddr @quarantine_v4 ip daddr %s tcp dport %d return", m.selfIP, ports.HTTPS),
+		fmt.Sprintf("ip saddr @quarantine_v4 udp dport %d redirect to :%d", ports.DNS, port),
+		fmt.Sprintf("ip saddr @quarantine_v4 tcp dport %d redirect to :%d", ports.DNS, port),
 		quarantineDrop,
 	}
 }
 
-// ReadActual reads the live membership of all five sets (allManagedSets)
+// ReadActual reads the live membership of every managed set (allManagedSets)
 // from the kernel -- never cached, matching policy.ActualPolicy's own
 // doc comment on why a reconciler must always read fresh.
 func (m *Manager) ReadActual(ctx context.Context) (policy.ActualPolicy, error) {
@@ -830,17 +686,25 @@ func (m *Manager) ReadActual(ctx context.Context) (policy.ActualPolicy, error) {
 // transaction -- either all of it lands, or (per knftables' own
 // atomic-transaction guarantee cited in the design doc section 1)
 // none of it does.
+//
+// Every Remove is queued before any Add. The sets are interval sets
+// without auto-merge, so nft refuses an element that overlaps one still
+// in the set: a network replaced by an overlapping one within a single
+// poll (a pin edited, or a restore) would fail every cycle from then on,
+// freezing quarantine, bedtime and pauses with it (internal #463).
 func (m *Manager) ApplyDiffs(ctx context.Context, diffs map[policy.SetName]policy.SetDiff) error {
 	if len(diffs) == 0 {
 		return nil
 	}
 	tx := m.nft.NewTransaction()
 	for name, diff := range diffs {
-		for _, ip := range diff.Add {
-			tx.Add(&knftables.Element{Set: string(name), Key: []string{ip}})
-		}
 		for _, ip := range diff.Remove {
 			tx.Delete(&knftables.Element{Set: string(name), Key: []string{ip}})
+		}
+	}
+	for name, diff := range diffs {
+		for _, ip := range diff.Add {
+			tx.Add(&knftables.Element{Set: string(name), Key: []string{ip}})
 		}
 	}
 	return m.nft.Run(ctx, tx)

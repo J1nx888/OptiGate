@@ -8,7 +8,7 @@ The `spa/` project: the admin single-page app served at `/app/` and the kid-faci
 ## At a glance
 
 - Three apps, one project: the admin SPA (`spa/index.html` → `spa/src/main.tsx`, served at `/app/`), the Watch app (`spa/watch.html` → `spa/src/watch/main.tsx`, served at `/watch`) and the Kids Dashboard (`spa/kids.html` → `spa/src/kids/main.tsx`, served at `/kids`, [kids-app.md](kids-app.md)). They share the toolchain, the theme, the i18n setup and a few modules (`ApiError`, the `Notice` type, `looseT`); the Watch app has its own HTTP client, query client and components.
-- The admin SPA is the only admin interface. It replaced the classic server-rendered pages area by area (internal #135); they were removed in step 20c (2026-10-15), and their old addresses redirect to the same pages here (`/` opens `/app/report`; [../dashboard/routes.md](../dashboard/routes.md#old-classic-addresses)).
+- The admin SPA is the only admin interface. It replaced the classic server-rendered pages area by area; they were removed before 2.0, and their old addresses redirect to the same pages here (`/` opens `/app/report`; [../dashboard/routes.md](../dashboard/routes.md#old-classic-addresses)).
 - The admin SPA talks only to the same-origin JSON API at `/api/v1` (session cookie `og_session` + `X-CSRF-Token` on writes). The Watch app talks only to `/watch/api/v1` and has no admin session.
 - `yarn build` writes `spa/dist/`; the dashboard image builds it in a Node 24 stage and copies only `dist/` to `/app/spa_dist`. No Node.js in the runtime image.
 - `dashboard/spa_host.py` serves `/app/*`: `index.html` never cached, `/app/assets/*` cached for a year (content-hashed names), a strict CSP, and a plain 503 when the build is missing.
@@ -27,12 +27,12 @@ The `spa/` project: the admin single-page app served at `/app/` and the kid-faci
 | Change the admin SPA's CSP or caching | `SPA_CSP` / `register()` in `dashboard/spa_host.py` | `tests/test_api_foundation.py`, [../security/overview.md](../security/overview.md) |
 | Change the Watch page's CSP or headers | `WATCH_CSP` / `_harden()` in `dashboard/watch_page.py` | `tests/test_watch_api.py`, [watch-app.md](watch-app.md) |
 | Add a page | the recipe in [components.md](components.md#adding-a-new-page) | [pages.md](pages.md) |
-| Change the side navigation | `NAV_ITEMS` / `NavKey` in `spa/src/navigation.ts` | `spa/src/i18n/locales/en/nav.json`, `spa/src/components/shell/SideNav.test.tsx`, [pages.md](pages.md) |
+| Change the side navigation | `NAV_ITEMS` / `NavKey` in `spa/src/navigation.ts` (an integration folder's entry comes from its `admin.ts`, [integration folders](../architecture/integration-folders.md)) | `spa/src/i18n/locales/en/nav.json`, `spa/src/components/shell/SideNav.test.tsx`, [pages.md](pages.md) |
 | Change where an old classic address leads | `dashboard/services/ui_links.py` | `tests/test_classic_redirects.py`, `tests/test_ui_links.py` |
 | Change request defaults (timeouts, CSRF header, 401 handling) | `spa/src/api/client.ts` | `spa/src/auth/authStore.test.ts`, `spa/src/hooks/hooks.test.tsx` |
 | Change caching/retry defaults | `spa/src/api/queryClient.ts` | per-query overrides in `spa/src/api/endpoints/*.ts` |
 | Change sign-in / sign-out | `spa/src/auth/*`, the `onSignOut` handler in `TopBar` (`spa/src/components/shell/TopBar.tsx`) | `spa/src/auth/*.test.ts(x)`, `spa/e2e/shell.spec.ts`, [../security/overview.md](../security/overview.md) |
-| Add an i18n namespace | `spa/src/i18n/index.ts` (`resources`) + `spa/src/i18n/locales/en/<ns>.json` | typed automatically through `spa/src/i18n/i18next.d.ts` |
+| Add an i18n namespace | `spa/src/i18n/index.ts` (`resources`) + `spa/src/i18n/locales/en/<ns>.json`; also `spa/src/i18n/kidsPages.ts` if the Kids Dashboard or Watch page uses it (a Kids or Watch test fails otherwise) | typed automatically through `spa/src/i18n/i18next.d.ts`; an integration folder's `text.json` is its own untyped namespace (`useIntegrationText()`) |
 | Add a server message code | the Python service or route that raises it | `spa/src/i18n/locales/en/server.json`; `tests/test_i18n_server_codes.py` |
 | Add a diagnostic message shape (Health, Events) | `spa/src/i18n/diagnosticPatterns.json` + `diagnostics.<id>` in `health.json` | `tests/test_diagnostic_patterns.py`, `EXAMPLES` in `spa/src/i18n/translateDiagnostic.test.ts` |
 | Change colors, radius, typography, motion | `spa/src/theme/theme.ts` | `spa/e2e/shell.spec.ts` (dark background, no transitions under reduced motion), axe contrast in every spec |
@@ -42,7 +42,7 @@ The `spa/` project: the admin single-page app served at `/app/` and the kid-faci
 
 ## History: the classic interface
 
-The SPA replaced the classic Flask/Jinja admin pages area by area (internal #135), with both interfaces running side by side from step 09 and sharing one sign-in. Step 20 retired the classic one: 20a (2026-10-02) made the SPA the default, 20b (2026-10-08) redirected the classic pages, and 20c (2026-10-15) removed the classic code, its HTTP Basic sign-in, the `ui_default` switch, and the SPA's migration plumbing (`migration.ts`, `NotYetMigratedPage`, each nav item's `legacyPath`). `AppLink` is now a plain router link styled as an MUI link. The internal planning notes record the replacement for every classic test that was deleted (the internal planning notes, the internal planning notes, the internal planning notes, the internal planning notes).
+The SPA replaced the classic Flask/Jinja admin pages area by area, with both interfaces running side by side and sharing one sign-in. The classic one was then removed before 2.0: its code, its HTTP Basic sign-in, the `ui_default` switch, and the SPA's migration plumbing (`migration.ts`, `NotYetMigratedPage`, each nav item's `legacyPath`). `AppLink` is now a plain router link styled as an MUI link. The internal planning notes record the replacement for every classic test that was deleted (the internal planning notes, the internal planning notes, the internal planning notes, the internal planning notes).
 
 ## Technology stack
 
@@ -115,7 +115,7 @@ yarn install
 | `e2e` | `playwright test` | Builds, starts `dashboard/e2e_server.py`, runs desktop + phone with axe |
 | `verify` | `yarn lint && yarn format:check && yarn typecheck && yarn coverage && yarn build` | The gate; stops at the first failure |
 
-CI (`.github/workflows/tests.yml`) runs the same steps: job `spa` (install `--immutable`, lint, format check, typecheck, coverage, build) and job `e2e` (needs `spa`; installs `dashboard/requirements.txt` and Chromium, runs `yarn e2e`, uploads `spa/playwright-report` on failure).
+CI (`.github/workflows/tests.yml`) runs the same steps: job `spa` (install `--immutable`, lint, format check, typecheck, coverage, build) and job `e2e` (runs alongside `spa`, building the SPA itself; installs `dashboard/requirements.txt` and Chromium, runs `yarn e2e`, uploads `spa/playwright-report` on failure).
 
 ## Directory layout
 
@@ -128,13 +128,13 @@ CI (`.github/workflows/tests.yml`) runs the same steps: job `spa` (install `--im
 | the internal planning notes | Classic-test replacement audit |
 | `spa/src/main.tsx`, `App.tsx` | Admin entry: i18n + auth hooks, providers, `RouterProvider`, `Notifier`, `ConfirmDialog` |
 | `spa/src/router.tsx` | Every admin route, lazy page chunks, `RouteHandle` |
-| `spa/src/navigation.ts` | `NavKey` union and `NAV_ITEMS` (side navigation) |
-| `spa/src/api/` | `client.ts` (Axios), `errors.ts` (`ApiError`), `queryClient.ts`, `types.ts` (`Notice`, `Paginated`, `AccessSelection`), `endpoints/<area>.ts` |
+| `spa/src/navigation.ts` | `NavKey` union and `NAV_ITEMS` (the menu) |
+| `spa/src/api/` | `client.ts` (Axios, `pageClient`), `requests.ts` (`post`, `put`, `del`), `errors.ts` (`ApiError`), `queryClient.ts`, `types.ts` (`Notice`, `Paginated`, `AccessSelection`), `endpoints/<area>.ts` |
 | `spa/src/auth/` | `authStore.ts`, `RequireAuth.tsx`, `LoginPage.tsx`, `safeNext.ts` |
-| `spa/src/components/` | Shared UI ([components.md](components.md)); `shell/` (app frame), `form/` (`RhfTextField`) |
+| `spa/src/components/` | Shared UI ([components.md](components.md)); `shell/` (app frame), `form/` (`RhfTextField`, `RhfCheckbox`) |
 | `spa/src/hooks/` | `useActionMutation`, `useConfirm`, `useListParams`, `useServerFieldErrors` |
 | `spa/src/stores/` | Zustand stores `uiStore`, `noticeStore`, `confirmStore`; `safeStorage` |
-| `spa/src/i18n/` | `index.ts`, `i18next.d.ts`, `locales/en/*.json`, `useServerText`, `looseT`, `translateDiagnostic` + `diagnosticPatterns.json`, `formatNumber` |
+| `spa/src/i18n/` | `index.ts`, `i18next.d.ts`, `locales/en/*.json`, `serverMessage` + `useServerText`, `looseT`, `translateDiagnostic` + `diagnosticPatterns.json`, `formatNumber` |
 | `spa/src/datetime/` | `format.ts`, `locale.ts`, `useHouseholdZone.ts` |
 | `spa/src/schedules/` | `windowLabel.ts` (day/window/gap labels) |
 | `spa/src/pages/` | One folder per area ([pages.md](pages.md)) plus `NotFoundPage`, `RouteErrorPage` |
@@ -210,19 +210,19 @@ The image build (`dashboard/Dockerfile`, stage `spa-build`): `node:24-bookworm-s
 ```text
 /login                       LoginPage (public)
 <RequireAuth>                errorElement: RouteErrorPage
-  <AppShell>                 TopBar + SideNav + <Outlet/>
-    index                    → Navigate /report
+  <AppShell>                 TopBar + SideNav + BottomBar + <Outlet/>
+    index                    → Navigate /home
     page(...) routes         lazy-loaded page components
-    redirects                /integrations, /health, /events, /settings
+    redirects                /integrations, the addresses from before Rules and System
     *                        NotFoundPage
 ```
 
 - `page(path, titleKey, loader, exportName)` returns a `RouteObject` whose `lazy()` imports the module and picks the named export, so each page module becomes its own chunk and the first load fetches only the shell. A missing export throws (`Page module has no export named …`).
-- `handle.titleKey` is a `NavKey`, so the compiler checks that every page title exists in `nav.json`. `TopBar` reads the deepest match's handle for the bar title and `document.title` (`"<title> · OptiGate"`; `nav:titles.<key>` overrides for sub-pages such as "Settings · Network").
-- `SETTINGS_PAGES` generates the seven `/settings/<sub>` routes from one table.
+- `handle.titleKey` is a `NavKey`, so the compiler checks that every page title exists in `nav.json`. `TopBar` reads the deepest match's handle for the bar title and `document.title` (`"<title> · OptiGate"`).
+- `OLD_SYSTEM_ADDRESSES` (`spa/src/pages/system/oldAddresses.tsx`) sends the old Health, Settings and Events addresses to their place on `/system`.
 - The full route table with components, endpoints and tests is in [pages.md](pages.md#route-map).
 
-`spa/src/navigation.ts` defines the side navigation: `NavKey` (every nav and title key), `NavItem` (`key`, `to`, optional `icon`, `badge: 'pending' | 'health' | 'youtube'`, `children`) and `NAV_ITEMS` (Report, Users, Domains, Categories, Schedules, Devices, then the Integrations, Health and Settings groups).
+`spa/src/navigation.ts` defines the menu: `NavKey` (every page's key and title key), `NavPage` (`key`, `to`, optional `icon`, `badge: 'home' | 'health' | 'youtube' | 'requests'`, `integration`), `NavGroup` (`group`, `icon`, `startsOpen`, `children`), `NAV_ITEMS` (Home, Children, Devices, Rules, Integrations, Activity, System), `NAV_PAGES` (every page in one list, the tabs of Devices, Rules and System and every setting included, for Home's search) and `BOTTOM_BAR` (the phone's bar). Page addresses are older than the menu: Children is `/users`, Activity holds `/report` and `/alerts`, and `/health`, `/settings` and `/events` lead to System. Integrations lists the built-in pages, then each integration folder's (`ADMIN_FOLDERS`), keyed `integration:<key>` (`FolderNavKey`) and labelled by the folder's `nav` text ([integration folders](../architecture/integration-folders.md)).
 
 ## Data layer
 
@@ -235,11 +235,15 @@ The image build (`dashboard/Dockerfile`, stage `spa-build`): `node:24-bookworm-s
 | `baseURL` | `/api/v1` |
 | `timeout` | `DEFAULT_TIMEOUT_MS` = 30 s; calls that wait on an outside source pass `LONG_TIMEOUT_MS` = 180 s (category create/sync, Crunchyroll and show approvals, admin save, uploads, catalog refresh, YouTube key/approve/block/decide) |
 | Headers | `Accept: application/json` |
-| Request interceptor | Adds `X-CSRF-Token` (from the auth hooks) to every non-`GET`/`HEAD`/`OPTIONS` request |
+| Request interceptor | Adds `X-CSRF-Token` (from the auth hooks) to every non-`GET`/`HEAD`/`OPTIONS` request, and sends `{}` when a `POST`/`PUT`/`PATCH` has no body: the server takes a change only as JSON or an upload (`dashboard/webapi/guards.py`) |
 | Response interceptor | Turns every failure into an `ApiError`; a 401 from anything but `/auth/login` calls `onUnauthorized()` |
 | `configureAuth(hooks)` | Called once by `authStore.ts` to supply `getCsrfToken` and `onUnauthorized` |
 
 `POST`, `PUT` and `PATCH` always send a JSON body (an empty `{}` when there is nothing to send): the API's guard (`dashboard/webapi/guards.py`) refuses a write that isn't JSON or multipart, and only a bodyless `DELETE` is exempt. File uploads pass `FormData` and let Axios set the multipart boundary.
+
+`spa/src/api/requests.ts` has the endpoint files' `post(url, body?, timeout?)`, `put(url, body)` and `del(url)`: each returns the answer's body, a `NoticeResponse` unless the call names another type. Use them in a new endpoint file rather than a local copy.
+
+`pageClient(baseURL, marker)`, also in `client.ts`, is the client of a page with no admin session: the Kids Dashboard's `kidsApi` and the Watch app's `watchApi`. It uses `DEFAULT_TIMEOUT_MS`, sends `marker` (`X-OptiGate-Kids`, `X-OptiGate-Watch`) on every request and turns every failure into an `ApiError`; no CSRF token, no 401 handling.
 
 ### Errors
 
@@ -271,10 +275,10 @@ Each `spa/src/api/endpoints/<area>.ts` holds the area's TypeScript types (snake_
 
 | Module | Keys | Query hooks / fetchers | Mutation functions |
 |---|---|---|---|
-| `allowlist.ts` | `allowlistKeys`: `all`, `overview()`, `entry(id)`, `group(id)` | `useAllowlistQuery`, `useAllowlistEntryQuery`, `useAllowlistGroupQuery` | `allowlistApi` |
+| `allowlist.ts` | `allowlistKeys`: `all`, `groupNames()`, `entry(id)`, `group(id)` | `useAllowlistGroupNamesQuery`, `useAllowlistEntryQuery`, `useAllowlistGroupQuery` | `allowlistApi` |
 | `auth.ts` | `authKeys.session` | `useSessionQuery`, `fetchSession` | `login`, `logout`, `useLoginMutation`, `useLogoutMutation` |
 | `categories.ts` | `categoryKeys`: `all`, `list()`, `lookup(domain)`, `detail(id)`, `domains(id, params)` | `useCategoriesQuery`, `useCategoryLookupQuery`, `useCategoryQuery`, `useCategoryDomainsQuery` | `categoriesApi` |
-| `devices.ts` | `deviceKeys`: `all`, `list(params)`, `detail(id)`, `group(id)`, `groupDomains(id, page, perPage)` | `useDevicesQuery`, `useDeviceQuery`, `useGroupQuery`, `fetchGroupDomains` | `devicesApi`, `groupsApi` |
+| `devices.ts` | `deviceKeys`: `all`, `list(params)`, `detail(id)`, `group(id)` | `useDevicesQuery`, `useDeviceQuery`, `useGroupQuery` | `devicesApi`, `groupsApi` |
 | `domains.ts` | `domainKeys`: `all`, `list(params)`, `detail(id)` | `useDomainsQuery`, `useDomainQuery` | `domainsApi` |
 | `events.ts` | `eventKeys.list` | `useEventsQuery` | — |
 | `health.ts` | `healthKeys.view` | `useHealthQuery` | `setDnsPinningMode`, `resetNicBaseline` |
@@ -284,8 +288,9 @@ Each `spa/src/api/endpoints/<area>.ts` holds the area's TypeScript types (snake_
 | `overrides.ts` | — | — | `overridesApi` (`create`, `cancel`) |
 | `report.ts` | `reportKeys`: `all`, `view(params)` | `useReportQuery` | `reportApi` (`approve`, `dismiss`) |
 | `schedules.ts` | `scheduleKeys`: `all`, `list()`, `detail(id)` | `useSchedulesQuery`, `useScheduleQuery` | `schedulesApi` |
+| `siteCheck.ts` | `siteCheckKeys.all` | `useSiteCheck` (asks again for each press, never kept) | — |
 | `settings.ts` | `settingsKeys`: `all`, `view`, `rewrite` | `useSettingsQuery`, `useRewriteStatusQuery` | `settingsApi` |
-| `users.ts` | `userKeys`: `all`, `list()`, `detail(id)`, `domains(id, page, perPage)` | `useUsersQuery`, `useUserDetailQuery`, `fetchUserDomains` | `usersApi` |
+| `users.ts` | `userKeys`: `all`, `list()`, `detail(id)`, `sites(target, who, page, perPage)` | `useChildrenQuery`, `useUserDetailQuery`, `useTargetSitesQuery` | `usersApi` |
 | `youtube.ts` | `youtubeKeys`: `view` (`['integrations','youtube']`), `usage` (`[…,'usage']`) | `useYouTubeQuery`, `useYouTubeUsageQuery` | `youtubeApi` |
 
 Shared shapes: `spa/src/api/types.ts` (`Notice` with `level` and optional `followup`, `NoticeResponse`, `PageInfo`, `Paginated<T>`, `AccessSelection`); `users.ts` also exports types other modules reuse (`PatternJson`, `AssignedDomain`, `ScheduleSummary`, `ScheduleWindow`, `DayCode`, `CoverageGap`, `Show`); `DomainMode` lives in `components/badges.tsx`. Every function's HTTP method and path is listed per page in [pages.md](pages.md); endpoint semantics are in [../dashboard/api.md](../dashboard/api.md).
@@ -330,14 +335,16 @@ Zustand holds client state only; server data lives in TanStack Query and is neve
 
 ## Internationalization
 
-- `spa/src/i18n/index.ts` initialises i18next synchronously (`initAsync: false`) with bundled English resources: `lng: 'en'`, `fallbackLng: 'en'`, `supportedLngs: ['en']`, `defaultNS: 'common'`, `interpolation.escapeValue: false` (React escapes; never feed `t()` output to `dangerouslySetInnerHTML`). It also sets Luxon's default locale and `document.documentElement.lang` on language change.
+- Each page loads only its namespaces: the admin app every one (`spa/src/i18n/index.ts`), the Kids Dashboard and the Watch page `common`, `kids`, `watch` and `server` (`spa/src/i18n/kidsPages.ts`). `src/test/setup.ts` gives a test in `src/kids/` or `src/watch/`, or one that renders with `renderWatch`, the kids' set, and fails any test that translates from one of the app's namespaces its page didn't load.
+- `spa/src/i18n/init.ts` initialises i18next synchronously (`initAsync: false`) with bundled English resources: `lng: 'en'`, `fallbackLng: 'en'`, `supportedLngs: ['en']`, `defaultNS: 'common'`, `interpolation.escapeValue: false` (React escapes; never feed `t()` output to `dangerouslySetInnerHTML`). It also sets Luxon's default locale and `document.documentElement.lang` on language change.
 - `spa/src/i18n/i18next.d.ts` declares `CustomTypeOptions` from `resources.en`, so `t('ns:key')` keys are compile-checked. Keys built from data use `looseT()` or a local `LooseT` cast.
+- Text about phones that have the app (`pages/devices/`) is in `away.json`; the other integrations' is in `integrations.json`. What to call things: [wording.md](wording.md).
 - Plurals use i18next suffixes (`_one`, `_other`) with a `count` option. Inline markup is written as tags in the JSON (`<strong>`, `<code>`, `<a>`) and mapped to React elements with `<Trans components={…}>`, never as raw HTML.
 
 | Namespace | File | Used by |
 |---|---|---|
-| `common` (default) | `locales/en/common.json` | Shared components (actions, status, pagination, access selector, global sites, not found, route error, migration) |
-| `nav` | `nav.json` | Nav labels, page titles (`titles.*`), back links, health/YouTube alerts |
+| `common` (default) | `locales/en/common.json` | Shared components (actions, status, pagination, access selector, global sites, not found, route error, tables, pickers, the DNS pinning card, time ranges) |
+| `nav` | `nav.json` | Nav labels, page and setting titles, back links, health/YouTube alerts |
 | `auth` | `auth.json` | Login page, sign out |
 | `server` | `server.json` | Every API message `code` (`useServerText`, `useWatchServerText`) |
 | `report`, `users`, `domains`, `categories`, `schedules`, `devices`, `integrations`, `health`, `events`, `settings` | `<ns>.json` | The matching page area ([pages.md](pages.md)) |
@@ -351,9 +358,9 @@ Lint enforces the rule: `i18next/no-literal-string` in `jsx-only` mode errors on
 
 ## Dates and numbers
 
-- The API sends ISO-8601 UTC strings. `useHouseholdZone()` returns `household_time_zone` from `GET /api/v1/meta` (`'UTC'` until it loads); timestamps are shown in that zone, with the zone abbreviation in the text ("10/02/2026, 4:00 PM EDT") or in the column header (the Report).
-- Formatting follows the browser's own variant of the UI language: `formattingLocale()` in `spa/src/datetime/locale.ts` picks the first `navigator.languages` entry with the UI language's base (en-US gives `10/02/2026` and `6:00 PM`, en-GB `02/10/2026` and `18:00`), and `i18n/index.ts` sets it as Luxon's `Settings.defaultLocale`.
-- Helpers live in `spa/src/datetime/format.ts` (`formatTimestamp`, `splitTimestamp`, `formatMonthDay`, `formatClock`, `formatTimeIn`, `zoneAbbreviation`, `elapsedSeconds`, `nowIn`) and the `Timestamp` component; numbers use `formatNumber()` (`Intl.NumberFormat` in the UI language). Reference: [components.md](components.md#date-time-and-number-utilities).
+- The API sends ISO-8601 UTC strings. `useHouseholdZone()` returns `household_time_zone` from `GET /api/v1/meta` (`'UTC'` until it loads); timestamps are shown in that zone, with the zone abbreviation in the text ("10/02/2026, 4:00 PM EDT") or in the column header (Activity).
+- Formatting follows the browser's own variant of the UI language: `formattingLocale()` in `spa/src/datetime/locale.ts` picks the first `navigator.languages` entry with the UI language's base (en-US gives `10/02/2026` and `6:00 PM`, en-GB `02/10/2026` and `18:00`), and `i18n/init.ts` sets it as Luxon's `Settings.defaultLocale`.
+- Helpers live in `spa/src/datetime/format.ts` (`formatTimestamp`, `splitTimestamp`, `formatClock`, `formatTimeIn`, `zoneAbbreviation`, `elapsedSeconds`) and the `Timestamp` component; numbers use `formatNumber()` (`Intl.NumberFormat` in the UI language). Reference: [components.md](components.md#date-time-and-number-utilities).
 
 ## Theming
 
@@ -362,8 +369,8 @@ Lint enforces the rule: `i18next/no-literal-string` in `jsx-only` mode errors on
 - `cssVariables: { colorSchemeSelector: 'data' }` with `colorSchemes.light` and `colorSchemes.dark`, so the scheme can be forced per browser through a data attribute while "system" still follows the device.
 - Palette tokens come from the retired classic interface's stylesheet, except the light primary: `#2563eb` instead of the classic `#2f6fed`, which fails WCAG AA (4.17:1) on the `#f3f5fa` page background. Dark background `#0f172a`, paper `#1a2438`.
 - `shape.borderRadius: 12`; system-ui font stack; buttons without uppercase; defaults `MuiButton.disableElevation`, `MuiCard` `outlined`, `MuiTextField` `small`.
-- `MuiCssBaseline.styleOverrides` drops every transition under `prefers-reduced-motion: reduce`: sections, menus, dialogs and toasts appear without sliding or fading. Spinners still turn (they are animations, not transitions). The e2e suite runs with reduced motion and depends on this (internal #161).
-- `App.tsx` renders `<CssBaseline enableColorScheme />`. Settings → General → Appearance (`InterfaceCard`) switches `system` / `light` / `dark` with `useColorScheme().setMode`, per browser.
+- `MuiCssBaseline.styleOverrides` drops every transition under `prefers-reduced-motion: reduce`: sections, menus, dialogs and toasts appear without sliding or fading. Spinners still turn (they are animations, not transitions). The e2e suite runs with reduced motion and depends on this.
+- `App.tsx` renders `<CssBaseline enableColorScheme />`. System > Settings > Look (`LookSetting`) switches `system` / `light` / `dark` with `useColorScheme().setMode`, per browser.
 
 ## Accessibility
 
@@ -384,7 +391,7 @@ Vitest and Playwright tests are cited in these docs as `file` › "test name".
 
 - `spa/vitest.config.ts` merges the Vite config; `setupFiles: ['./src/test/setup.ts']`, `restoreMocks: true`, `testTimeout: 15_000`. Coverage (v8) covers `src/**/*.{ts,tsx}` minus tests, `src/test/**`, both `main.tsx` files and `.d.ts`, with thresholds of 70 % lines / 60 % branches on `src/components/**`, `src/hooks/**`, `src/datetime/**`, `src/auth/**` and `src/watch/**`. Pages are held to "every behavior tested" rather than a number.
 - `src/test/setup.ts` starts the MSW server with `onUnhandledRequest: 'error'` and resets the four Zustand stores and `localStorage` after each test.
-- `spa/playwright.config.ts`: `baseURL` `http://127.0.0.1:8799/app/`, one worker, not fully parallel (one shared database), one retry on CI; the `webServer` runs `yarn build && python ../dashboard/e2e_server.py` with `E2E_PORT=8799` and `E2E_SEED=watch`, reusing a running server outside CI. Every context asks for reduced motion (`contextOptions.reducedMotion`), which the theme honours, so nothing is moving when a spec acts on it. `global.setup.ts` signs in once and saves `e2e/.auth/admin.json` (gitignored).
+- `spa/playwright.config.ts`: `baseURL` `http://127.0.0.1:8799/app/`, one worker, not fully parallel (one shared database), one retry on CI; the `webServer` runs `yarn build && python ../dashboard/e2e_server.py` with `E2E_PORT` (8799 unless set) and `E2E_SEED=watch`, never reusing a running server. Every context asks for reduced motion (`contextOptions.reducedMotion`), which the theme honours, so nothing is moving when a spec acts on it. `global.setup.ts` signs in once and saves `e2e/.auth/admin.json` (gitignored).
 - `dashboard/e2e_server.py` serves the real app with a throwaway database and `OG_SPA_DIST=spa/dist`, without `dashboard.main()`'s background threads, so an e2e run never reaches the network. The first run needs `yarn playwright install chromium` and a `python` with `dashboard/requirements.txt` installed.
 
 Test utilities are described in [components.md](components.md#test-utilities); the whole test strategy, CI and fixtures are in [../testing/overview.md](../testing/overview.md).
@@ -394,7 +401,7 @@ Test utilities are described in [components.md](components.md#test-utilities); t
 - **Keep `changeOrigin: false` in the Vite proxy.** With `true`, Flask sees `Host: 127.0.0.1:8787` while the browser sends `Origin: http://127.0.0.1:5173`, and `_reject_cross_origin_writes` answers every write with 403.
 - **The CSRF token lives only in memory.** Persisting it would let any script with storage access forge writes; a reload gets it again from `GET /auth/session` using the HttpOnly cookie. Guard: `spa/src/auth/authStore.test.ts` › "adds the CSRF token to writes but not to reads".
 - **The admin SPA's CSP allows images only from `'self'` and `data:`, and no inline or third-party scripts.** Remote images (YouTube thumbnails) and CDN scripts silently fail in admin pages; only the Watch page's CSP allows the YouTube image and player hosts. Guard: `tests/test_api_foundation.py::test_client_side_routes_get_index_html_uncached_with_the_spa_csp`.
-- **`index.html` must stay uncached and assets immutable.** A deploy is picked up on the next navigation; a tab still running the old build fails to load renamed chunks, which `RouteErrorPage` turns into a "Reload" prompt. Guard: `tests/test_api_foundation.py::test_hashed_assets_are_cached_for_a_year`, `::test_missing_asset_is_404_not_index_html`.
+- **`index.html` must stay uncached and assets immutable.** A deploy is picked up on the next navigation; a tab still running the old build fails to load renamed chunks, so `RouteErrorPage` reloads the tab by itself, once for each build (`spa/src/pageFiles.ts`), and offers "Reload" if that didn't help. Guard: `tests/test_api_foundation.py::test_hashed_assets_are_cached_for_a_year`, `::test_missing_asset_is_404_not_index_html`.
 - **Every visible string goes through `t()`.** A literal in JSX fails `yarn lint` (`i18next/no-literal-string`), and a server code without a `server.json` entry fails pytest. Guard: `tests/test_i18n_server_codes.py::test_every_server_message_code_has_an_english_translation`, `::test_server_translations_only_use_params_the_code_sends`.
 - **The 7-day age gate and `enableScripts: false` are supply-chain controls, not inconveniences.** Bypass the gate for one reviewed command only (`--no-time-gate`); allow a build script per package through `dependenciesMeta`. Guard: `tests/test_dashboard_dockerfile.py::test_the_age_gate_and_script_block_travel_into_the_build`, `::test_the_spa_is_installed_from_the_lockfile_only`.
 - **TypeScript stays on `~6.0` and ESLint on `^9`.** typescript-eslint's peer range ends below TypeScript 6.1 and `eslint-plugin-jsx-a11y` does not declare ESLint 10; upgrading either breaks `yarn lint`.

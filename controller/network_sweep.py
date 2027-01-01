@@ -54,7 +54,7 @@ import time
 import active_scan
 import db
 import system_events
-from periodic import PeriodicTask
+from periodic import PeriodicTask, RunNowRequest
 
 log = logging.getLogger("controller.network_sweep")
 
@@ -142,83 +142,35 @@ def _enabled(conn: sqlite3.Connection) -> bool:
     return db.get_setting(conn, "network_sweep_enabled", "1") == "1"
 
 
-def _run_now_requested(conn: sqlite3.Connection, state: dict[str, object]) -> bool:
-    """"Run now" (dashboard Settings page): dashboard.py can't call into
-    this process directly -- separate container, separate memory -- so
-    it writes a fresh `network_sweep_run_now_requested_at` timestamp
-    and this tick loop notices it. A request is consumed exactly once
-    (compared against the last value THIS process already acted on,
-    tracked in-memory in `state`) -- so it fires once per button click,
-    not on every tick forever, and still fires for a second click even
-    without a new timestamp value (compared as "different from what we
-    last consumed," not "is it non-empty"). Deliberately bypasses BOTH
-    the enabled toggle and the interval check below -- an explicit
-    one-off admin action should run regardless of whether the automatic
-    schedule is off."""
-    requested_at = db.get_setting(conn, "network_sweep_run_now_requested_at", "")
-    if not requested_at or requested_at == state.get("last_run_now_consumed"):
-        return False
-    state["last_run_now_consumed"] = requested_at
-    return True
-
-
 def run_loop(on_error=None, on_success=None) -> PeriodicTask:
     """Starts the check-then-maybe-sweep loop on its own background
-    thread, until the returned PeriodicTask.stop() is called. Opens its
-    own long-lived DB connection lazily on the background thread --
-    sqlite3.Connection objects are only usable from the thread that
-    created them.
+    thread, with its own connection, until the returned
+    PeriodicTask.stop() is called.
 
-    Before that thread ever starts, though, this function takes a quick,
-    short-lived connection on the CALLING thread just to snapshot
-    whatever `network_sweep_run_now_requested_at` already holds, as the
-    "already consumed" baseline `_run_now_requested()` compares against.
-    Without this, a real manual click from days/sessions ago (still
-    sitting in that setting, never cleared) looks "new" to a
-    freshly-started process, since `state` itself always starts empty on
-    a restart -- confirmed live 2026-09-15: every controller startup
-    sweep was logging (and posting to the Events page) as "Manual sweep
-    complete" because of exactly this, going back to a single real click
-    from 2026-09-09. The automatic "run once at startup" path below still
-    fires a real sweep regardless (it never depended on this flag), so a
-    restart never actually skips discovery -- this only fixes which
-    sweeps get mislabeled as if an admin had just clicked the button.
-
-    Deliberately snapshotted HERE, synchronously, rather than lazily on
-    the background thread's own first tick: seeding it there would race
-    a genuinely fresh request against however long that first tick takes
-    to actually run -- a request written in that window would be
-    (wrongly) absorbed into the baseline instead of recognized as new.
-    Snapshotting before the background thread even starts closes that
-    window entirely: anything written after `run_loop()` returns is
-    unambiguously "new" relative to this baseline.
+    "Run now" (dashboard Settings page) is a RunNowRequest: it sweeps at
+    the next check and deliberately bypasses BOTH the enabled toggle and
+    the interval check -- an explicit one-off admin action runs whether
+    or not the automatic schedule is off. The value already stored at
+    start counts as seen: without that, a manual click from days ago
+    (never cleared) looked new to every freshly started process --
+    confirmed live 2026-09-15, when every controller startup sweep was
+    logged on the Events page as "Manual sweep complete". The automatic
+    sweep at startup still runs either way.
     """
-    state: dict[str, object] = {}
-    _seed_conn = db.get_conn()
-    try:
-        db.init_db_once(_seed_conn)
-        state["last_run_now_consumed"] = db.get_setting(_seed_conn, "network_sweep_run_now_requested_at", "")
-    finally:
-        _seed_conn.close()
+    run_now = RunNowRequest.seen_at_start("network_sweep_run_now_requested_at")
+    last_swept: list[float] = []
 
-    def task() -> None:
-        conn = state.get("conn")
-        if conn is None:
-            conn = db.get_conn()
-            db.init_db_once(conn)
-            state["conn"] = conn
-
-        manual = _run_now_requested(conn, state)
+    def task(conn: sqlite3.Connection) -> None:
+        manual = run_now.consume(conn)
         if not manual:
             if not _enabled(conn):
                 return
             now = time.monotonic()
-            last_swept = state.get("last_swept_monotonic")
-            if last_swept is not None and (now - last_swept) < _interval_seconds(conn):
+            if last_swept and (now - last_swept[0]) < _interval_seconds(conn):
                 return
 
         swept = sweep_once(conn)
-        state["last_swept_monotonic"] = time.monotonic()
+        last_swept[:] = [time.monotonic()]
         log.info(
             "network sweep: nudged %d address(es)%s", swept, " (manual run-now request)" if manual else ""
         )
@@ -236,9 +188,6 @@ def run_loop(on_error=None, on_success=None) -> PeriodicTask:
                 f"Manual sweep complete: probed {swept} address(es) in {local_network or '(nothing configured)'}.",
             )
 
-    pt = PeriodicTask(
-        _CHECK_INTERVAL_SECONDS, task, on_error=on_error, on_success=on_success,
-        thread_name="network-sweep",
+    return PeriodicTask.with_connection(
+        _CHECK_INTERVAL_SECONDS, task, thread_name="network-sweep", on_error=on_error, on_success=on_success
     )
-    pt.start()
-    return pt

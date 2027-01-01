@@ -1,0 +1,15 @@
+# What fetch.py downloads into the /data volume, each checked against
+# its SHA-256 (from the files' own Hugging Face listings, 2026-11-22).
+# Columns: name kind sha256 url. kind: whisper, or guardian (opt-in, 5 GB).
+#
+# Licenses (the internal design notes section 6): Whisper weights
+# MIT/Apache-2.0, distil-small.en MIT (an alternative only), Granite
+# Guardian Apache-2.0. The test audio is whisper.cpp's own public-domain
+# sample, built into the image, so nothing else is downloaded.
+
+ggml-base.en-q5_1.bin       whisper   4baf70dd0d7c4247ba2b81fafd9c01005ac77c2f9ef064e00dcf195d0e2fdd2f  https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en-q5_1.bin
+ggml-base.en-q8_0.bin       whisper   a4d4a0768075e13cfd7e19df3ae2dbc4a68d37d36a7dad45e8410c9a34f8c87e  https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en-q8_0.bin
+ggml-small.en-q5_1.bin      whisper   bfdff4894dcb76bbf647d56263ea2a96645423f1669176f4844a1bf8e478ad30  https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en-q5_1.bin
+ggml-small.en-q8_0.bin      whisper   67a179f608ea6114bd3fdb9060e762b588a3fb3bd00c4387971be4d177958067  https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en-q8_0.bin
+ggml-distil-small.en.bin    whisper   7691eb11167ab7aaf6b3e05d8266f2fd9ad89c550e433f86ac266ebdee6c970a  https://huggingface.co/distil-whisper/distil-small.en/resolve/main/ggml-distil-small.en.bin
+granite-guardian-4.1-8b-Q4_K_M.gguf  guardian  979114c9e6a589a1e37c2d597677555d3eb78c2856e920ed4ec97f7bded787a4  https://huggingface.co/ibm-granite/granite-guardian-4.1-8b-GGUF/resolve/main/granite-guardian-4.1-8b-Q4_K_M.gguf

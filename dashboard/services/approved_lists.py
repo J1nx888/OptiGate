@@ -12,74 +12,13 @@ from __future__ import annotations
 import sqlite3
 from typing import ClassVar
 
+import integration_folders
 import integration_registry
 from services import youtube_watch
-from services.integration_audience import IntegrationAudience
+from services.approved_source import ApprovedSource, AudienceSource
 from services.kid_home import KidDevice, NowAndNext, ServiceTiles
 from services.result import Notice, ServiceError
 from services.users import SHOW_APPROVALS
-
-
-class ApprovedSource:
-    """One integration's approved items for one person. A subclass lists
-    every item of a kind, hidden ones included, sorted by title."""
-
-    KEY: ClassVar[str] = ""
-    PAGE = 48
-
-    def __init__(self, conn: sqlite3.Connection, device: KidDevice, client_ip: str) -> None:
-        if device.user_id is None:
-            raise ValueError("an approved list belongs to a person")
-
-        self._conn = conn
-        self._device = device
-        self._client_ip = client_ip
-        self._entry = integration_registry.get(self.KEY)
-
-    def count(self, kind: str) -> int:
-        return len(self.items(kind))
-
-    def page(self, kind: str, page: int) -> dict:
-        items = self.items(kind)
-        start = max(0, page) * self.PAGE
-
-        return {
-            "items": items[start:start + self.PAGE],
-            "next_page": page + 1 if len(items) > start + self.PAGE else None,
-        }
-
-    def items(self, kind: str) -> list[dict]:
-        raise NotImplementedError
-
-    def remove(self, kind: str, target_id: str) -> Notice:
-        raise NotImplementedError
-
-    def put_back(self, kind: str, target_id: str) -> Notice:
-        raise NotImplementedError
-
-    def _item(self, kind: str, target_id: str, title: str, *, thumbnail_url: str | None = None,
-              notes: tuple[str, ...] = (), hidden: bool = False) -> dict:
-        """The shape every frontend draws. A hidden item leads nowhere."""
-        link = None if hidden else self._entry.item_url(kind, target_id)
-
-        return {
-            "integration": self._entry.key,
-            "kind": kind,
-            "target_id": target_id,
-            "title": title or target_id,
-            "thumbnail_url": thumbnail_url if self._picture_allowed(thumbnail_url) else None,
-            "notes": list(notes),
-            "link": link,
-            "external": link is not None and not link.startswith("/"),
-            "hidden": hidden,
-        }
-
-    def _picture_allowed(self, url: str | None) -> bool:
-        return bool(url) and any(url.startswith(f"https://{host}/") for host in self._entry.image_hosts)
-
-    @staticmethod
-    def _by_title(items: list[dict]) -> list[dict]:
-        return sorted(items, key=lambda item: (item["title"].casefold(), item["target_id"]))
 
 
 class YouTubeSource(ApprovedSource):
@@ -121,31 +60,21 @@ class YouTubeSource(ApprovedSource):
         return youtube_watch.put_back(self._conn, self._viewer, kind, target_id)
 
 
-class CrunchyrollSource(ApprovedSource):
+class CrunchyrollSource(AudienceSource):
     """The person's approved shows (`user_shows`), the ones the proxy's
     show check allows."""
 
     KEY = integration_registry.CRUNCHYROLL
-
-    def __init__(self, conn: sqlite3.Connection, device: KidDevice, client_ip: str) -> None:
-        super().__init__(conn, device, client_ip)
-
-        self._audience = IntegrationAudience(conn, SHOW_APPROVALS)
+    APPROVALS = SHOW_APPROVALS
 
     def items(self, kind: str) -> list[dict]:
-        hidden = self._audience.removed_ids(self._device.user_id)
+        hidden = self.removed_ids()
         rows = self._conn.execute(
             "SELECT series_id, series_name FROM user_shows WHERE user_id = ?", (self._device.user_id,)
         ).fetchall()
 
         return self._by_title([self._item(kind, r["series_id"], r["series_name"], hidden=r["series_id"] in hidden)
                                for r in rows])
-
-    def remove(self, kind: str, target_id: str) -> Notice:
-        return self._audience.remove(self._device.user_id, target_id)
-
-    def put_back(self, kind: str, target_id: str) -> Notice:
-        return self._audience.put_back(self._device.user_id, target_id)
 
 
 class ApprovedLists:
@@ -155,6 +84,7 @@ class ApprovedLists:
     SOURCES: ClassVar[dict[str, type[ApprovedSource]]] = {
         YouTubeSource.KEY: YouTubeSource,
         CrunchyrollSource.KEY: CrunchyrollSource,
+        **{name: part.SOURCE for name, part in integration_folders.FOLDERS.modules("approved_list")},
     }
 
     def __init__(self, conn: sqlite3.Connection, device: KidDevice, client_ip: str,

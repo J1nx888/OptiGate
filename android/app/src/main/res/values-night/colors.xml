@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Kids Dashboard's palette (spa/src/theme/theme.ts), dark (internal #481). -->
+<resources>
+    <color name="og_primary">#6693F5</color>
+    <color name="og_on_primary">#0B1120</color>
+    <color name="og_primary_container">#1E3A8A</color>
+    <color name="og_on_primary_container">#DBE6FD</color>
+    <color name="og_background">#0F172A</color>
+    <color name="og_surface">#1A2438</color>
+    <color name="og_on_surface">#E5EAF3</color>
+    <color name="og_on_surface_variant">#94A3B8</color>
+    <color name="og_outline">#334155</color>
+    <color name="og_error">#F87171</color>
+    <color name="og_on_error">#0B1120</color>
+
+    <color name="og_good_container">#14532D</color>
+    <color name="og_on_good_container">#DCFCE7</color>
+    <color name="og_warn_container">#78350F</color>
+    <color name="og_on_warn_container">#FEF3C7</color>
+    <color name="og_bad_container">#7F1D1D</color>
+    <color name="og_on_bad_container">#FEE2E2</color>
+    <color name="og_info_container">#1E3A8A</color>
+    <color name="og_on_info_container">#DBEAFE</color>
+</resources>

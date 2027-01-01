@@ -14,7 +14,7 @@ def _old_database(monkeypatch, tmp_path):
     conn.executescript(
         """
         CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT UNIQUE NOT NULL,
-            display_name TEXT, password_hash TEXT, created_at TEXT);
+            display_name TEXT NOT NULL, password_hash TEXT NOT NULL, created_at TEXT NOT NULL);
         CREATE TABLE schedules (
             id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL,
             days_of_week TEXT NOT NULL, start_time TEXT NOT NULL, end_time TEXT NOT NULL,
@@ -26,7 +26,7 @@ def _old_database(monkeypatch, tmp_path):
             schedule_id INTEGER NOT NULL REFERENCES schedules(id) ON DELETE CASCADE,
             user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
             UNIQUE(schedule_id, user_id));
-        INSERT INTO users (id, username, display_name, created_at) VALUES (1, 'kid', 'Kid', 'x');
+        INSERT INTO users (id, username, display_name, password_hash, created_at) VALUES (1, 'kid', 'Kid', 'x', 'x');
         INSERT INTO schedules (id, name, days_of_week, start_time, end_time, time_zone, lockout_all, created_at)
             VALUES (1, 'Bedtime', 'mon,tue', '21:00', '06:00', 'America/Chicago', 1, 'x'),
                    (2, 'School', 'mon,tue,wed,thu,fri', '08:00', '15:00', 'America/Chicago', 0, 'x');

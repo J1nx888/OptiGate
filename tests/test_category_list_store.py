@@ -158,9 +158,8 @@ def test_deleting_a_categorys_rows_is_chunked(conn, monkeypatch):
     for i in range(25):
         _row(conn, category, rf"d{i}\.example", source="manual" if i < 5 else "subscription")
 
-    assert CategoryListStore(conn).delete_subscription_rows(category) == 20
-    assert len(_rows(conn, category)) == 5
-    assert CategoryListStore(conn).delete_all_rows(category) == 5
+    assert CategoryListStore(conn).delete_all_rows(category) == 25
+    assert not _rows(conn, category)
 
 
 def test_delete_in_chunks_removes_only_matching_rows_and_counts_them(conn):

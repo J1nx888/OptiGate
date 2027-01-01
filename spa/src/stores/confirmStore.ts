@@ -6,6 +6,8 @@ export interface ConfirmRequest {
   /** What will happen, one line each, listed under the body. */
   points?: string[];
   confirmLabel: string;
+  /** "Cancel" when left out. */
+  cancelLabel?: string;
   destructive: boolean;
 }
 

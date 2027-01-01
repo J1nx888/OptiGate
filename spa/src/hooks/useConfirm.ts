@@ -8,6 +8,8 @@ interface ConfirmOptions {
   /** What will happen, one line each (an integration's on/off popup). */
   points?: string[];
   confirmLabel?: string;
+  /** What not doing it means, when "Cancel" would mislead. */
+  cancelLabel?: string;
   destructive?: boolean;
 }
 
@@ -23,6 +25,7 @@ export function useConfirm() {
       body: options.body,
       points: options.points,
       confirmLabel: options.confirmLabel ?? t('confirm.ok'),
+      cancelLabel: options.cancelLabel,
       destructive: options.destructive ?? true,
     });
 }

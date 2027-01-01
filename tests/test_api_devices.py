@@ -8,7 +8,9 @@ import io
 import pytest
 
 import db
-from api_factories import make_device, make_group, make_schedule, make_user
+import oui_lookup
+from api_factories import make_device, make_domain, make_group, make_schedule, make_user
+from policy_class import PolicyClass, classify_device
 
 MAC = "aa:bb:cc:dd:ee:01"
 
@@ -129,10 +131,85 @@ def test_list_shape_status_inputs_and_search_by_ip(signed_in):
     assert rows[a]["current_ip"] == "192.168.1.200" and rows[a]["current_hostname"] == "ipad.local"
     assert rows[a]["network_last_seen"] == "2026-10-01T10:00:00Z" and rows[a]["binding_source"] == "rtnetlink"
     assert rows[b]["group_ignored"] is True and rows[b]["effective_ignored"] is True and rows[b]["ignored"] is False
-    assert body["groups"] == [{"id": tvs, "name": "TVs", "ignored": True, "bypass_login": False}]
+    assert body["groups"] == [{"id": tvs, "name": "TVs", "ignored": True, "bypass_login": False, "device_count": 1,
+                               "site_count": 0, "pause": {"by": None, "since": None, "device_count": 1, "paused_count": 0}}]
     assert [o["kind"] for o in body["assignment_options"]] == ["none", "ignored", "user", "group"]
     assert [d["id"] for d in _list(signed_in, "?q=192.168.1.2")["items"]] == [a]
     assert [d["id"] for d in _list(signed_in, "?q=TVs")["items"]] == [b]
+
+
+def test_the_list_is_in_name_order_with_nameless_devices_last(signed_in):
+    nameless = make_device("aa:bb:cc:dd:ee:01")
+    printer = make_device("aa:bb:cc:dd:ee:02", label="printer")
+    laptop = make_device("aa:bb:cc:dd:ee:03", label="Laptop")
+    assert [d["id"] for d in _list(signed_in)["items"]] == [laptop, printer, nameless]
+
+
+def test_a_device_is_found_by_its_maker_and_its_network_name(signed_in, monkeypatch):
+    monkeypatch.setattr(oui_lookup, "vendor_for_mac", lambda mac: "Samsung 100%" if mac == MAC else None)
+    phone = make_device(MAC)
+    tablet = make_device("aa:bb:cc:dd:ee:02")
+    _binding("aa:bb:cc:dd:ee:02", "192.168.1.200", hostname="tablet.local", device_id=tablet)
+    assert [d["id"] for d in _list(signed_in, "?q=samsung")["items"]] == [phone]
+    assert [d["id"] for d in _list(signed_in, "?q=tablet.loc")["items"]] == [tablet]
+    # What was typed is text, not a pattern.
+    assert _list(signed_in, "?q=s_msung")["items"] == []
+
+
+def test_the_list_can_show_one_persons_the_groups_or_no_ones_devices(signed_in):
+    ava, ben = make_user("ava", "Ava"), make_user("ben", "Ben")
+    phone = make_device("aa:bb:cc:dd:ee:01", label="Phone", user_id=ava)
+    tablet = make_device("aa:bb:cc:dd:ee:02", label="Tablet", user_id=ben)
+    tv = make_device("aa:bb:cc:dd:ee:03", label="TV", group_id=make_group("TVs"))
+    printer = make_device("aa:bb:cc:dd:ee:04", label="Printer", ignored=1)
+
+    def shown(query):
+        return [d["id"] for d in _list(signed_in, query)["items"]]
+
+    assert shown(f"?owner=user:{ava}") == [phone]
+    assert shown(f"?owner=user:{ben}&q=phone") == []
+    assert shown("?owner=groups") == [tv]
+    assert shown("?owner=none") == [printer]
+    assert shown("?owner=user:x") == shown("?owner=") == [phone, printer, tablet, tv]
+
+
+def test_a_device_is_online_from_the_network_or_from_the_apps_check_in(signed_in):
+    at_home, away, gone = (make_device(f"aa:bb:cc:dd:ee:0{n}") for n in (1, 2, 3))
+    now = db.now_iso()
+    _binding("aa:bb:cc:dd:ee:01", "192.168.1.200", last_seen=now, device_id=at_home)
+    _binding("aa:bb:cc:dd:ee:03", "192.168.1.201", device_id=gone)
+    _exec("INSERT INTO managed_devices (device_id, signing_key, app_version, enrolled_at, heartbeat_at) "
+          "VALUES (?, 'key', '1.0', ?, ?)", (away, now, now))
+    rows = {d["id"]: d for d in _list(signed_in)["items"]}
+    assert [rows[d]["online"] for d in (at_home, away, gone)] == [True, True, False]
+    assert [rows[d]["has_app"] for d in (at_home, away, gone)] == [False, True, False]
+    assert rows[gone]["last_seen_at"] == "2026-10-01T10:00:00Z"
+    assert signed_in.get(f"/api/v1/devices/{away}").get_json()["device"]["online"] is True
+
+
+def test_each_group_says_how_many_devices_and_sites_it_has_and_how_many_are_paused(signed_in):
+    tvs = make_group("TVs")
+    make_group("Empty")
+    paused = make_device("aa:bb:cc:dd:ee:01", group_id=tvs)
+    signed_in.post(f"/api/v1/devices/{paused}/pause", json={})
+    make_device("aa:bb:cc:dd:ee:02", group_id=tvs)
+    make_device("aa:bb:cc:dd:ee:03", group_id=tvs, ignored=1)
+    _exec("INSERT INTO group_domains (group_id, domain_id) VALUES (?, ?)", (tvs, make_domain()))
+    empty, group = _list(signed_in)["groups"]
+    assert (group["device_count"], group["site_count"]) == (3, 1)
+    # The one that isn't filtered can't be paused with the others.
+    assert group["pause"] == {"by": None, "since": None, "device_count": 2, "paused_count": 1}
+    assert (empty["device_count"], empty["pause"]) == (
+        0, {"by": None, "since": None, "device_count": 0, "paused_count": 0})
+
+
+def test_the_whole_house_lets_a_new_device_online_and_leaves_it_no_ones(signed_in):
+    d = make_device(MAC, is_authenticated=0)
+    signed_in.post(f"/api/v1/devices/{d}/bypass-login", json={})
+    after = _device(d)
+    assert classify_device(after) is PolicyClass.AUTHENTICATED
+    assert (after["user_id"], after["group_id"], after["ignored"]) == (None, None, 0)
+    assert _list(signed_in)["pending"] == []
 
 
 def test_pending_list_is_independent_of_search_and_page_and_counts_logins(signed_in):
@@ -175,6 +252,17 @@ def test_detail_and_404(signed_in):
     assert any(o["id"] == f"group:{tvs}" for o in body["assignment_options"])
     assert _err(signed_in.get("/api/v1/devices/999"), 404)["code"] == "devices.not_found"
     assert _err(signed_in.patch("/api/v1/devices/999", json={}), 404)["code"] == "devices.not_found"
+
+
+def test_detail_says_which_schedule_is_on_for_the_device(signed_in):
+    tablet = make_device(MAC, user_id=make_user("ava", "Ava"))
+    every_day = "mon,tue,wed,thu,fri,sat,sun"
+    make_schedule("Tablet rest", windows=((every_day, "00:00", "23:59"), (every_day, "23:00", "01:00")),
+                  device_ids=[tablet])
+    make_schedule("Not its own", windows=((every_day, "00:00", "23:59"),),
+                  device_ids=[make_device("aa:bb:cc:dd:ee:09")])
+
+    assert [s["name"] for s in signed_in.get(f"/api/v1/devices/{tablet}").get_json()["on_now"]] == ["Tablet rest"]
 
 
 def _patch(signed_in, d, **body):
@@ -253,6 +341,27 @@ def test_pause_all_keeps_the_admins_own_device_and_excludes_ignored(signed_in):
     assert _list(signed_in)["household_paused_at"] is None
 
 
+@pytest.mark.parametrize("client_ip", ["10.214.0.5", "::ffff:10.214.0.5"], ids=["plain", "mapped"])
+def test_pause_all_keeps_an_admin_phone_at_home_on_the_tunnel_online(signed_in, client_ip):
+    """internal #463: the phone called from its tunnel address, which no device is
+    bound to, so its own device was paused with the rest."""
+    from services import devices
+
+    phone = make_device(MAC)
+    other = make_device("aa:bb:cc:dd:ee:02")
+    _binding(MAC, "192.168.1.200", device_id=phone)
+    _exec("INSERT INTO admin_peers (name, address, public_key, created_at, last_endpoint) "
+          "VALUES ('Phone', '10.214.0.5', 'key', ?, '192.168.1.200')", (db.now_iso(),))
+    conn = db.get_conn()
+    try:
+        notice = devices.pause_all(conn, client_ip)
+    finally:
+        conn.close()
+
+    assert notice.followup is not None
+    assert not _device(phone)["quarantined_at"] and _device(other)["quarantined_at"]
+
+
 def test_pause_all_without_a_known_requester_has_no_followup(signed_in):
     make_device(MAC)
     notice = signed_in.post("/api/v1/devices/pause-all", json={}).get_json()["notice"]
@@ -288,6 +397,31 @@ def test_bulk_assign_group_authenticates_and_clears_user_and_ignore(signed_in):
         "code"] == "groups.not_found"
     assert _err(signed_in.post("/api/v1/devices/bulk-assign-group", json={"ids": [], "group_id": tvs}))["code"] == \
         "common.no_selection"
+
+
+def test_a_device_on_the_tunnel_cannot_be_left_unfiltered(signed_in):
+    """internal #823: the tunnel carries only filtered devices, so each of these cut the phone's internet."""
+    tvs, unfiltered = make_group("TVs"), make_group("Printers", ignored=1)
+    phone = make_device(MAC, label="Spare phone", group_id=tvs)
+    laptop = make_device("aa:bb:cc:dd:ee:02")
+    _exec("INSERT INTO tunnel_peers (device_id, address, public_key, created_at) "
+          "VALUES (?, '10.214.0.2', 'key', '2026-10-01T00:00:00Z')", (phone,))
+
+    for refused in (
+        signed_in.patch(f"/api/v1/devices/{phone}", json={"assignment": "ignored"}),
+        signed_in.patch(f"/api/v1/devices/{phone}", json={"assignment": f"group:{unfiltered}"}),
+        signed_in.post("/api/v1/devices/bulk-ignore", json={"ids": [laptop, phone], "ignored": True}),
+        signed_in.post("/api/v1/devices/bulk-assign-group", json={"ids": [laptop, phone], "group_id": unfiltered}),
+        signed_in.put(f"/api/v1/groups/{tvs}/ignored", json={"enabled": True}),
+    ):
+        error = _err(refused, 409)
+        assert (error["code"], error["params"]) == ("devices.unfiltered.tunnel", {"names": "Spare phone"})
+    assert _q("SELECT group_id, ignored FROM devices ORDER BY id") == [(tvs, 0), (None, 0)]
+    assert _q("SELECT ignored FROM groups WHERE id = ?", (tvs,)) == [(0,)]
+
+    # Its other settings still save, and a device that isn't on the tunnel is free to go unfiltered.
+    assert signed_in.patch(f"/api/v1/devices/{phone}", json={"label": "Phone"}).status_code == 200
+    assert signed_in.patch(f"/api/v1/devices/{laptop}", json={"assignment": "ignored"}).status_code == 200
 
 
 def test_bulk_ignore_clears_assignments_and_unignore_leaves_unassigned(signed_in):
@@ -327,8 +461,9 @@ def test_csv_uses_binding_last_seen_and_is_formula_safe(signed_in):
     make_device(MAC, label="=cmd", ignored=1)
     _binding(MAC, "192.168.1.200", last_seen="2026-10-01T10:00:00Z")
     lines = signed_in.get("/api/v1/devices/export.csv").get_data(as_text=True).splitlines()
-    assert lines == ["MAC address,Label,Assigned to,Ignored,SSL-Bump,Bypass login,Paused,Last seen",
-                     f"{MAC},'=cmd,Ignored,yes,no,no,no,2026-10-01T10:00:00Z"]
+    assert lines == ["MAC address,Label,Whose it is,Not filtered,Single pages and shows,"
+                     "Goes online without signing in,Paused,Last seen",
+                     f"{MAC},'=cmd,,yes,no,no,no,2026-10-01T10:00:00Z"]
 
 
 def test_devices_need_a_session(api_client):
@@ -340,12 +475,12 @@ def test_devices_need_csrf(api_client, signed_in):
     assert _q("SELECT COUNT(*) FROM devices") == [(0,)]
 
 
-def test_pending_rules_and_order(signed_in):
-    """Ignored, bypassing and group-ignored devices are never pending; pending
-    devices sort first in the roster; login attempts never leak between MACs."""
+def test_pending_rules(signed_in):
+    """Ignored, bypassing and group-ignored devices are never pending;
+    login attempts never leak between MACs."""
     tvs = make_group("TVs", ignored=1)
     skip = make_group("Skip", bypass_login=1)
-    authenticated = make_device("aa:bb:cc:dd:ee:09")
+    make_device("aa:bb:cc:dd:ee:09")
     make_device("aa:bb:cc:dd:ee:02", is_authenticated=0, ignored=1)
     make_device("aa:bb:cc:dd:ee:03", is_authenticated=0, group_id=tvs)
     make_device("aa:bb:cc:dd:ee:04", is_authenticated=0, group_id=skip)
@@ -359,9 +494,7 @@ def test_pending_rules_and_order(signed_in):
     assert sorted(p["id"] for p in body["pending"]) == [pending, other]
     attempts = {p["id"]: p["login_attempts"] for p in body["pending"]}
     assert attempts[pending]["count"] == 1 and attempts[other] is None
-    order = [d["id"] for d in body["items"]]
-    assert set(order[:2]) == {pending, other}  # the pending ones sort first
-    assert order.index(authenticated) > 1
+    assert {d["id"] for d in body["items"] if d["pending"]} == {pending, other}
 
 
 def test_dismiss_edge_cases(signed_in):
@@ -422,3 +555,34 @@ def test_detail_names_the_categories_blocked_for_the_device_and_why(signed_in):
     body = signed_in.get(f"/api/v1/devices/{d}").get_json()
     assert [(s["id"], s["via"]) for s in body["schedules"]] == [(school, [{"kind": "person", "person_name": "Alex"}])]
     assert [(r["category"]["id"], r["via"]) for r in body["blocked_categories"]] == [(games, [{"kind": "everyone"}])]
+
+
+def test_a_change_writes_only_what_it_names(signed_in):
+    """internal #771: a rename from an old page put back the owner and the switches it had loaded."""
+    ava = make_user("ava", "Ava")
+    d = make_device(MAC, label="Tablet", user_id=ava, is_authenticated=0)
+    assert signed_in.patch(f"/api/v1/devices/{d}",
+                           json={"bypass_login": True, "bump_enabled": True}).status_code == 200
+    keep = ("user_id", "group_id", "ignored", "bump_enabled", "bypass_login", "is_authenticated")
+    before = {column: _device(d)[column] for column in keep}
+
+    assert signed_in.patch(f"/api/v1/devices/{d}", json={"label": "Ava's tablet"}).status_code == 200
+    assert _device(d)["label"] == "Ava's tablet"
+    assert {column: _device(d)[column] for column in keep} == before
+
+    assert signed_in.patch(f"/api/v1/devices/{d}", json={"assignment": f"group:{make_group('TVs')}"}).status_code == 200
+    row = _device(d)
+    assert (row["user_id"], row["is_authenticated"], row["label"], row["bypass_login"]) == (None, 1, "Ava's tablet", 1)
+
+    assert signed_in.patch(f"/api/v1/devices/{d}", json={"label": ""}).status_code == 200
+    assert _device(d)["label"] is None
+
+
+@pytest.mark.parametrize("assignment", ["user:999", "group:999"])
+def test_a_child_or_group_deleted_meanwhile_is_a_stale_selection(signed_in, assignment):
+    device = make_device()
+    changed = signed_in.patch(f"/api/v1/devices/{device}", json={"assignment": assignment})
+    added = signed_in.post("/api/v1/devices", json={"mac_address": "02:00:00:00:00:77", "assignment": assignment})
+
+    for answer in (changed, added):
+        assert (answer.status_code, answer.get_json()["error"]["code"]) == (409, "common.stale_selection")

@@ -3,17 +3,25 @@ import { DateTime, Info } from 'luxon';
 import type { ScheduleWindow } from '@/api/endpoints/users';
 import { formatClock, formatTimeIn } from '@/datetime/format';
 
-const ORDER = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
+/** The days' codes, Monday first. */
+export const WEEKDAY_CODES = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
+
+const RANGE_DASH = '–';
 
 /** "Mon–Thu", "Sat, Sun", "Every day": runs of three or more days collapse
- *  to a range (port of dashboard._format_days, in the UI language). */
-export function formatDays(days: readonly string[], everyDay: string): string {
+ *  to a range (port of dashboard._format_days, in the UI language).
+ *  `through` joins a range's ends. */
+export function formatDays(
+  days: readonly string[],
+  everyDay: string,
+  through = RANGE_DASH,
+): string {
   const chosen = new Set(days);
-  if (ORDER.every((d) => chosen.has(d))) return everyDay;
+  if (WEEKDAY_CODES.every((d) => chosen.has(d))) return everyDay;
   const names = Info.weekdays('short'); // Monday first, in the UI locale
   const runs: number[][] = [];
   let run: number[] = [];
-  ORDER.forEach((code, index) => {
+  WEEKDAY_CODES.forEach((code, index) => {
     if (chosen.has(code)) run.push(index);
     else if (run.length) {
       runs.push(run);
@@ -24,10 +32,17 @@ export function formatDays(days: readonly string[], everyDay: string): string {
   return runs
     .flatMap((r) =>
       r.length >= 3
-        ? [`${names[r[0] ?? 0] ?? ''}–${names[r[r.length - 1] ?? 0] ?? ''}`]
+        ? [`${names[r[0] ?? 0] ?? ''}${through}${names[r[r.length - 1] ?? 0] ?? ''}`]
         : r.map((i) => names[i] ?? ''),
     )
     .join(', ');
+}
+
+/** "Sunday": a day code's full name in the UI locale. */
+export function dayName(code: string): string {
+  return (
+    Info.weekdays('long')[WEEKDAY_CODES.indexOf(code as (typeof WEEKDAY_CODES)[number])] ?? code
+  );
 }
 
 /** "Mon–Thu 3:00 PM–8:30 PM" (times in the browser's locale), or "Sat all

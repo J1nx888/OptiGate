@@ -78,6 +78,15 @@ class IntegrationNews:
             (cls._clip(note, cls.MAX_NOTE), integration_registry.get(integration).key, user_id, kind, target_id),
         )
 
+    @classmethod
+    def retitle(cls, conn: sqlite3.Connection, integration: str, kind: str, target_id: str, title: str) -> None:
+        """A parent renamed an approved thing: its entries follow, and a
+        seen one stays seen. Runs inside the caller's write."""
+        conn.execute(
+            "UPDATE integration_news SET title = ? WHERE integration = ? AND kind = ? AND target_id = ?",
+            (title[:cls.MAX_TITLE], integration_registry.get(integration).key, kind, target_id),
+        )
+
     @staticmethod
     def _clip(text: str | None, limit: int) -> str | None:
         return text[:limit] if text else None

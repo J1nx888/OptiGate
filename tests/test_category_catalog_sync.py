@@ -169,16 +169,22 @@ def test_sync_category_catalog_raises_on_unreachable_host(monkeypatch, conn):
         ccs.sync_category_catalog(conn)
 
 
-def test_sync_category_catalog_logs_a_warning_when_the_tree_was_truncated(monkeypatch, conn, caplog):
-    import json as _json
-
-    body = _json.dumps({"truncated": True, "tree": [{"path": "data/category-porn", "type": "blob"}]}).encode()
+@pytest.mark.parametrize("body", [
+    b'{"truncated": true, "tree": [{"path": "data/category-porn", "type": "blob"}]}',
+    b'{"truncated": false, "tree": []}',
+    b'{"message": "API rate limit exceeded"}',
+    b'[]',
+    b'{"tree": [null, "data/category-porn", {"path": 7, "type": "blob"}]}',
+], ids=["cut-off", "empty", "error-object", "list", "odd-entries"])
+def test_a_reply_that_isnt_a_whole_listing_keeps_the_last_catalog(monkeypatch, conn, body):
+    """internal #463: a malformed 200 reply wiped the catalog, or raised past
+    the manual refresh."""
+    before = [r["slug"] for r in conn.execute("SELECT slug FROM category_catalog ORDER BY slug")]
     monkeypatch.setattr(category_fetch._OPENER, "open", lambda request, timeout=None: FakeResponse(body))
 
-    with caplog.at_level("WARNING"):
+    with pytest.raises(category_fetch.CategoryFetchError):
         ccs.sync_category_catalog(conn)
-
-    assert any("truncated" in r.message for r in caplog.records)
+    assert before and [r["slug"] for r in conn.execute("SELECT slug FROM category_catalog ORDER BY slug")] == before
 
 
 # ============================================================

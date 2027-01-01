@@ -38,12 +38,6 @@ def spa_dist_dir(app: Flask) -> Path:
     return Path(configured) if configured else Path(__file__).parent / "spa_dist"
 
 
-def is_built(app: Flask) -> bool:
-    """Whether this image/checkout has the SPA build (the internal planning notes: nothing
-    may point the admin at /app/ when it would only answer 503)."""
-    return (spa_dist_dir(app) / "index.html").is_file()
-
-
 def _harden(response: Response) -> Response:
     response.headers["Content-Security-Policy"] = SPA_CSP
     response.headers["X-Content-Type-Options"] = "nosniff"

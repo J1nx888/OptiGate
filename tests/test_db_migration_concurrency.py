@@ -47,6 +47,7 @@ def _drop_last_subscription_hash_column(conn) -> None:
             "SELECT id, name, subscription_url, last_synced_at, is_global, created_at FROM categories_new"
         )
         conn.execute("DROP TABLE categories_new")
+        conn.execute("PRAGMA user_version = 0")  # an older database
         conn.commit()
     finally:
         conn.execute("PRAGMA legacy_alter_table=OFF")
@@ -105,14 +106,11 @@ class _PausingConnection(sqlite3.Connection):
     exact interleaving that used to crash, instead of relying on OS
     thread-scheduling luck to maybe hit the race.
 
-    A fixed short sleep, not an event B sets: B's own db.init_db() call
-    contests the SAME write lock from its very first statement
-    (executescript(SCHEMA)'s CREATE TABLE IF NOT EXISTS calls are still
-    real write statements even when every table already exists), so B
-    can never reach a point of its own to signal "go ahead" -- it's
-    correctly blocked, by design, for as long as this pause lasts.
-    Waiting on such a signal here would just race this sleep against
-    B's own busy_timeout with no ordering guarantee at all."""
+    A fixed short sleep, not an event B sets: B sees migration 1 still
+    pending (A hasn't committed) and blocks on its own BEGIN IMMEDIATE
+    for as long as this pause lasts, so it has no point of its own to
+    signal "go ahead". Once A commits, B reads the new number under the
+    lock and skips the migration (internal #185)."""
 
     _pause: threading.Event
 

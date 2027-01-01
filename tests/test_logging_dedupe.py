@@ -154,3 +154,11 @@ def test_the_pending_request_count_uses_the_partial_index(conn):
         )
     )
     assert "idx_access_log_pending" in plan, plan
+
+
+def test_a_caller_may_count_the_query_gh823(conn):
+    search = dict(user_id=1, username="kid1", domain="www.youtube.com", allowed=True, reason="yt_search",
+                  match_query=True)
+    for words in ("cats", "dogs", "cats"):
+        logging_util.log_access(conn, path=f"/results?search_query={words}", **search)
+    assert [row["path"] for row in _rows(conn)] == ["/results?search_query=cats", "/results?search_query=dogs"]

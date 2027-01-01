@@ -4,7 +4,7 @@ import { api } from '../client';
 import type { AccessSelection, NoticeResponse } from '../types';
 import type { PatternJson } from './users';
 
-/** Who an entry or group applies to, as names (services/allowlist.scope_json). */
+/** Who a rule applies to, as names (services/applies_to.py). */
 export interface Scope {
   is_global: boolean;
   users: string[];
@@ -17,9 +17,7 @@ export interface AllowlistMember extends PatternJson {
   note: string | null;
 }
 
-export interface AllowlistOverview {
-  groups: { id: number; name: string; scope: Scope; members: AllowlistMember[] }[];
-  ungrouped: (AllowlistMember & { scope: Scope })[];
+export interface AllowlistGroupNames {
   group_names: string[];
 }
 
@@ -46,22 +44,23 @@ export interface NewAllowlistEntry {
 
 export const allowlistKeys = {
   all: ['allowlist'] as const,
-  overview: () => [...allowlistKeys.all, 'overview'] as const,
+  groupNames: () => [...allowlistKeys.all, 'group-names'] as const,
   entry: (id: number) => [...allowlistKeys.all, 'entry', id] as const,
   group: (id: number) => [...allowlistKeys.all, 'group', id] as const,
 };
 
-export function useAllowlistQuery() {
+/** The groups a new always-allowed site can go in. */
+export function useAllowlistGroupNamesQuery() {
   return useQuery({
-    queryKey: allowlistKeys.overview(),
-    queryFn: async () => (await api.get<AllowlistOverview>('/allowlist')).data,
+    queryKey: allowlistKeys.groupNames(),
+    queryFn: async () => (await api.get<AllowlistGroupNames>('/allowlist')).data.group_names,
   });
 }
 
 export function useAllowlistEntryQuery(id: number) {
   return useQuery({
     queryKey: allowlistKeys.entry(id),
-    queryFn: async () => (await api.get<AllowlistEntryDetail>(`/allowlist/${id}`)).data,
+    queryFn: () => allowlistApi.detail(id),
   });
 }
 
@@ -75,6 +74,7 @@ export function useAllowlistGroupQuery(id: number) {
 const data = <T>(p: Promise<{ data: T }>) => p.then((r) => r.data);
 
 export const allowlistApi = {
+  detail: (id: number) => data(api.get<AllowlistEntryDetail>(`/allowlist/${id}`)),
   create: (entry: NewAllowlistEntry) => data(api.post<NoticeResponse>('/allowlist', entry)),
   update: ({ id, ...body }: { id: number; pattern: string; is_regex: boolean; note: string }) =>
     data(api.patch<NoticeResponse>(`/allowlist/${id}`, body)),

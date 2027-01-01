@@ -70,14 +70,20 @@ def _cache_get(
 
 
 def _cache_put(conn: sqlite3.Connection, object_id: str, series_id: str | None) -> None:
+    """Best effort: the answer was already fetched, so a cache write that
+    fails (a locked or read-only database) must not turn it into a deny
+    (internal #463). The next lookup simply asks again."""
     object_id = object_id.upper()
     series_id = series_id.upper() if isinstance(series_id, str) else None
     ttl = POSITIVE_TTL_SECONDS if series_id is not None else NEGATIVE_TTL_SECONDS
-    conn.execute(
-        "INSERT INTO series_cache (object_id, series_id, expires_at) VALUES (?, ?, ?) "
-        "ON CONFLICT(object_id) DO UPDATE SET series_id = excluded.series_id, expires_at = excluded.expires_at",
-        (object_id, series_id or _MISSING, time.time() + ttl),
-    )
+    try:
+        conn.execute(
+            "INSERT INTO series_cache (object_id, series_id, expires_at) VALUES (?, ?, ?) "
+            "ON CONFLICT(object_id) DO UPDATE SET series_id = excluded.series_id, expires_at = excluded.expires_at",
+            (object_id, series_id or _MISSING, time.time() + ttl),
+        )
+    except sqlite3.Error:
+        pass
 
 
 def _record_resolver_error(conn: sqlite3.Connection, exc: Exception) -> None:

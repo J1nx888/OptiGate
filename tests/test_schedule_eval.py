@@ -280,12 +280,6 @@ def test_override_targets_via_user_id_when_device_has_no_direct_override(conn):
     assert schedule_eval.is_full_lockout_active(conn, device, now) is False
 
 
-def test_active_override_for_device_returns_none_with_no_override(conn):
-    device = _insert_device(conn, "aa:bb:cc:dd:ee:15")
-    now = datetime(2026, 8, 31, 22, 0, tzinfo=timezone.utc)
-    assert schedule_eval.active_override_for_device(conn, device, now) is None
-
-
 # --- active_schedules_for_target() (backs the user/group detail pages' -----
 # "what's active right now" display) --------------------------------------
 

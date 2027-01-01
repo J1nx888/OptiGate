@@ -16,9 +16,16 @@ const HOME: KnownHome = {
   person: 'Alex',
   device: { name: 'Tablet', status: 'filtered', group: null },
   time_zone: 'America/New_York',
-  rules: { now: { kind: 'none', schedules: [] }, shifted: false, until: null, next: null },
+  rules: {
+    now: { kind: 'none', schedules: [] },
+    holiday: null,
+    shifted: false,
+    until: null,
+    next: null,
+  },
   tiles: [],
   news_unseen: 0,
+  alerts: { offered: false, public_key: null, subscribed: false },
 };
 
 const NO_REQUESTS: RequestsAnswer = { recent: [], requests: [], youtube_waiting: 0 };
@@ -158,6 +165,8 @@ describe('What is approved for me', () => {
     if (!art || !blender) throw new Error('two channels expected');
 
     expect(within(art).getByText('Hidden')).toBeInTheDocument();
+    expect(art.querySelector('img')).toHaveStyle({ opacity: 0.5 });
+    expect(blender.querySelector('img')).toHaveStyle({ opacity: 1 });
     expect(within(art).queryByRole('link')).not.toBeInTheDocument();
     expect(
       within(art).getByRole('button', { name: 'Put Art Club back on your list' }),

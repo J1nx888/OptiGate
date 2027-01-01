@@ -61,3 +61,20 @@ class HouseholdOrigins:
             return f"https://{self._hostname}"
 
         return f"https://{self._hostname}:{self._dashboard_port}"
+
+    @property
+    def away_from_home(self) -> str:
+        """The admin page a parent's away-from-home alert opens (internal #214)."""
+        return f"{self.dashboard}/app/integrations/away-from-home"
+
+    @property
+    def health(self) -> str:
+        """The admin page an alert about the box itself opens."""
+        return f"{self.dashboard}/app/system?tab=health"
+
+    def device_page(self, device_id: int, part: str = "") -> str:
+        """A device's admin page, which a managed phone's alerts open (internal #214
+        Phase 2); `part` opens one of its groups (internal #684)."""
+        page = f"{self.dashboard}/app/devices/{device_id}"
+
+        return f"{page}#{part}" if part else page

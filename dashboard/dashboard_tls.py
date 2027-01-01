@@ -19,7 +19,11 @@ Every cycle re-checks the existing certificate and reissues it if it's
 missing, wasn't issued by the current CA (an admin replaced the CA), is
 within RENEW_BEFORE_DAYS of expiry, or doesn't cover exactly the names
 the dashboard is reachable at (DASHBOARD_URL's host, the optigate.home
-name, localhost). dashboard-tls reloads HAProxy when the file changes.
+name, localhost, and the box's tunnel address while away from home is on). dashboard-tls reloads HAProxy when the file changes.
+
+While the OptiGate app manages a phone, the certificate also keeps the
+household names it carried before (internal #819): a phone asks for the box by
+the name it knows, and learns a new one only from the box's answer.
 
 Uses the openssl CLI, same as the dashboard's existing CA validation
 (no extra Python dependency)."""
@@ -36,6 +40,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 import db
+import tunnel
 
 log = logging.getLogger("dashboard_tls")
 
@@ -45,19 +50,27 @@ DEFAULT_TLS_PATH = Path(os.environ.get("OG_DASHBOARD_TLS_PATH", "/tls/dashboard.
 VALIDITY_DAYS = 397
 RENEW_BEFORE_DAYS = 30
 DEFAULT_INTERVAL_SECONDS = 300.0
+# Until the first certificate exists: the proxy creates the CA a few seconds
+# after both containers start, and nothing answers on 8787 until then.
+FIRST_ISSUE_RETRY_SECONDS = 5.0
 
 
 class DashboardTlsError(RuntimeError):
     pass
 
 
-def desired_names(dashboard_url: str | None, hostname: str) -> tuple[list[str], list[str]]:
+def desired_names(
+    dashboard_url: str | None, hostname: str, tunnel_address: str | None = None,
+) -> tuple[list[str], list[str]]:
     """Returns (dns_names, ip_addresses) the certificate must cover: the
     host in DASHBOARD_URL (the address setup.sh configures for LAN
-    access), the optigate.home-style name, and loopback for SSH
-    port-forwarded access."""
+    access), the optigate.home-style name, loopback for SSH
+    port-forwarded access, and the box's tunnel address while away from
+    home is on, where admin phones open the dashboard (internal #247)."""
     dns = {"localhost", hostname.lower()}
     ips = {"127.0.0.1"}
+    if tunnel_address:
+        ips.add(tunnel_address)
     host = urlparse(dashboard_url).hostname if dashboard_url else None
     if host:
         try:
@@ -144,6 +157,15 @@ def issue(
         os.replace(staging, pem_path)
 
 
+def _former_names(conn, pem_path: Path) -> set[str]:
+    """The household names on the certificate there is, while the app manages any phone."""
+    if conn.execute("SELECT 1 FROM managed_devices LIMIT 1").fetchone() is None:
+        return set()
+
+    dns, _ips = _cert_names(pem_path) or ([], [])
+    return {name for name in dns if name.endswith(db.OPTIGATE_HOSTNAME_SUFFIX)}
+
+
 def ensure(
     conn, pem_path: Path, ca_cert_path: Path, ca_key_path: Path, dashboard_url: str | None,
 ) -> str | None:
@@ -151,7 +173,11 @@ def ensure(
     reissued, or None if the existing one was still good."""
     if not ca_cert_path.exists() or not ca_key_path.exists():
         raise DashboardTlsError(f"the OptiGate CA isn't there yet ({ca_cert_path}) -- the proxy container creates it")
-    dns, ips = desired_names(dashboard_url, db.optigate_hostname(conn))
+    network = tunnel.configured_range(conn)
+    dns, ips = desired_names(
+        dashboard_url, db.optigate_hostname(conn), str(tunnel.box_address(network)) if network else None,
+    )
+    dns = sorted({*dns, *_former_names(conn, pem_path)})
     reason = reissue_reason(pem_path, ca_cert_path, dns, ips)
     if reason:
         issue(pem_path, ca_cert_path, ca_key_path, dns, ips)
@@ -165,11 +191,13 @@ def start(
     pem_path: Path = DEFAULT_TLS_PATH,
     interval: float = DEFAULT_INTERVAL_SECONDS,
     stop_event: threading.Event | None = None,
+    first_issue_retry: float = FIRST_ISSUE_RETRY_SECONDS,
 ) -> threading.Thread:
     """Runs ensure() immediately and then every `interval` seconds on a
     daemon thread (own DB connection, sqlite3 connections are
     single-thread). A failed cycle is logged and retried next cycle --
-    the existing certificate, if any, keeps being served meanwhile."""
+    the existing certificate, if any, keeps being served meanwhile. With
+    no certificate yet, the next cycle comes after `first_issue_retry`."""
     stop = stop_event or threading.Event()
 
     def _loop() -> None:
@@ -184,7 +212,7 @@ def start(
                     log.warning("dashboard HTTPS certificate not issued: %s -- retrying next cycle", exc)
                 except Exception:
                     log.exception("dashboard HTTPS certificate check failed -- retrying next cycle")
-                if stop.wait(interval):
+                if stop.wait(interval if pem_path.exists() else min(interval, first_issue_retry)):
                     break
         finally:
             if conn is not None:

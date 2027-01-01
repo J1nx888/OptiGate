@@ -10,17 +10,19 @@ import json
 import logging
 import sqlite3
 from dataclasses import dataclass
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote
 
 import db
 import device_identity
+import integration_registry as registry
 import logging_util
+import watch_origin
 import yt_api
 import yt_block
 import yt_policy
-from policy_class import bump_eligible
-from services import youtube_audience
-from services.result import Notice, ServiceError
+import yt_restricted
+from services import curated_requests, watch_viewer, youtube_audience
+from services.result import Notice, ServiceError, not_found
 
 log = logging.getLogger(__name__)
 
@@ -30,30 +32,31 @@ VIDEO_PAGE = 48   # one page of any list that loads more as the viewer scrolls (
 LIBRARY_ROW = 48  # favorites, and watched before
 MAX_QUERY_LEN = 100
 MAX_QUERY_WORDS = 6
-MAX_PENDING_REQUESTS = 20
 TODAYS_SEARCHES = 20
 SEARCH_CACHE_SECONDS = 24 * 60 * 60
-EVENTS = ("play", "pause", "end", "progress", "unapproved")
+EVENTS = yt_policy.WATCH_LOG.events
 # Carrying on where a video was left (internal #160). Below RESUME_MIN_SECONDS
 # it simply starts over; within FINISH_TAIL_SECONDS (or the last 5%) of
 # the end it counts as finished and starts over next time.
 PROGRESS_EVENTS = ("play", "pause", "end", "progress")
 RESUME_MIN_SECONDS = 10
 FINISH_TAIL_SECONDS = 15
-_DEVICE_SQL = (
-    "SELECT d.*, (d.bypass_login OR COALESCE(g.bypass_login, 0)) AS bypass_login, "
-    "COALESCE(g.ignored, 0) AS group_ignored "
-    "FROM devices d LEFT JOIN groups g ON g.id = d.group_id WHERE d.id = ?"
-)
-
-
+# Asking for live streams (internal #310). A kid's "Check for live streams" on
+# a channel whose live streams are off for them: one look reuses another
+# for LIVE_LOOK_FRESH_SECONDS, each person gets LIVE_LOOKS_PER_DAY, and
+# none is made past LIVE_LOOK_STOP_AT_PERCENT of the day's quota (the
+# frequent live check stops at the same point).
+ON_AIR = ("live", "upcoming")
+LIVE_LOOK_FRESH_SECONDS = 5 * 60
+LIVE_LOOKS_PER_DAY = 10
+LIVE_LOOK_STOP_AT_PERCENT = 80
+# An unanswered request for an upcoming stream lapses this long after its start.
+STREAM_REQUEST_GRACE_SECONDS = 24 * 60 * 60
 @dataclass(frozen=True)
-class Viewer:
-    device: sqlite3.Row
-    user: sqlite3.Row | None
-    stage: str | None
-    bump_ok: bool
-    options: yt_policy.UserOptions
+class Viewer(watch_viewer.Viewer):
+    """The shared viewer plus what YouTube's section needs."""
+    stage: str | None = None
+    options: yt_policy.UserOptions = yt_policy.UserOptions()
     # YouTube is blocked for this device right now by a category, schedule
     # or domain rule (common/yt_block.py): the Watch page is blocked too.
     blocked_now: bool = False
@@ -61,69 +64,63 @@ class Viewer:
     blocked_by: tuple[str, str] | None = None
 
     @property
-    def name(self) -> str:
-        if self.user is not None:
-            return self.user["display_name"]
-        return self.device["label"] or "this device"
+    def access(self) -> watch_viewer.Access:
+        return watch_viewer.Access(registry.YOUTUBE, self.stage == yt_policy.STAGE_CURATED, self.blocked_by)
 
-    @property
-    def requester(self) -> tuple[int | None, int | None]:
-        """(user_id, device_id) a request or search is recorded under: the
-        person when known, else the device."""
-        if self.user is not None:
-            return self.user["id"], None
-        return None, self.device["id"]
+
+watch_viewer.register(watch_viewer.WatchSection(
+    key=registry.YOUTUBE,
+    switched_on=lambda conn, device: yt_policy.effective_stage(conn, device) == yt_policy.STAGE_CURATED,
+    block_reason=yt_block.block_reason,
+    not_on=("watch.not_curated", "YouTube on this page isn't turned on for {name}."),
+    blocked=("watch.blocked_now", "YouTube isn't available right now."),
+))
+
+REQUESTS = curated_requests.RequestTable(
+    table="yt_requests",
+    # "live": all live streams from an approved channel (internal #310).
+    kinds=("video", "channel", "live"),
+    copied=("title", "channel_id", "channel_title", "thumbnail_url", "live_state", "live_starts_at"),
+    parent=("channel_id", "channel"),
+    max_pending=20,
+    not_found=lambda: not_found("youtube.request.not_found", "That request no longer exists."),
+    already_decided=lambda: ServiceError("youtube.request.already_decided", "That request was already answered.",
+                                         status=409),
+)
 
 
 def resolve_viewer(conn, client_ip: str | None) -> Viewer | None:
-    if not client_ip:
+    base = watch_viewer.resolve_viewer(conn, client_ip)
+    if base is None:
         return None
-    device = device_identity.resolve_device(conn, client_ip)
-    if device is None:
-        return None
-    full = conn.execute(_DEVICE_SQL, (device["id"],)).fetchone()
-    user = device_identity.resolve_user_for_device(conn, device)
-    blocked_by = yt_block.block_reason(conn, full)
+    blocked_by = yt_block.block_reason(conn, base.device)
     return Viewer(
-        device=full,
-        user=user,
-        stage=yt_policy.effective_stage(conn, full),
-        bump_ok=bump_eligible(full, bool(full["group_ignored"])),
-        options=yt_policy.user_options(conn, full),
+        device=base.device,
+        user=base.user,
+        bump_ok=base.bump_ok,
+        stage=yt_policy.effective_stage(conn, base.device),
+        options=yt_policy.user_options(conn, base.device),
         blocked_now=blocked_by is not None,
         blocked_by=blocked_by,
     )
 
 
 def require_curated(viewer: Viewer | None) -> Viewer:
-    if viewer is None:
-        raise ServiceError("watch.unknown_device", "OptiGate doesn't know this device yet.", status=403)
-    if viewer.stage != yt_policy.STAGE_CURATED:
-        raise ServiceError("watch.not_curated", "YouTube on this page isn't turned on for {name}.",
-                           params={"name": viewer.name}, status=403)
-    if not viewer.bump_ok:
-        raise ServiceError("watch.needs_bump",
-                           "This device needs OptiGate's filtering certificate before videos can play here.",
-                           status=403)
-    if viewer.blocked_now:
-        raise ServiceError("watch.blocked_now", "YouTube isn't available right now.", status=403)
-    return viewer
-
-
-def origin_ok(conn, host: str) -> bool:
-    """Whether the page was opened at an address the embed check accepts
-    (see yt_policy.watch_origins)."""
-    hosts = {urlsplit(origin).netloc for origin in yt_policy.watch_origins(conn)}
-    return host.lower() in hosts
+    return watch_viewer.require_curated(viewer, viewer.access if viewer is not None else None)
 
 
 # ---- search budget ----
+
+# What uses up one of the day's searches: one that reached YouTube, and
+# a video looked up for a link pasted on the Kids Check page.
+SPENT_SOURCES = "('live', 'link')"
+
 
 def live_searches_today(conn, viewer: Viewer) -> int:
     user_id, device_id = viewer.requester
     column, value = ("user_id", user_id) if user_id is not None else ("device_id", device_id)
     row = conn.execute(
-        f"SELECT COUNT(*) FROM yt_searches WHERE {column} = ? AND quota_day = ? AND source = 'live'",
+        f"SELECT COUNT(*) FROM yt_searches WHERE {column} = ? AND quota_day = ? AND source IN {SPENT_SOURCES}",
         (value, yt_api.quota_day()),
     ).fetchone()
     return int(row[0])
@@ -152,7 +149,7 @@ def todays_searches(conn, viewer: Viewer) -> list[str]:
     seen: dict[str, str] = {}
     for row in conn.execute(
         f"SELECT query, normalized_query FROM yt_searches WHERE {column} = ? AND quota_day = ? "
-        "AND source != 'saved' ORDER BY id DESC",
+        "AND source IN ('live', 'cache') ORDER BY id DESC",
         (value, yt_api.quota_day()),
     ):
         seen.setdefault(row["normalized_query"], row["query"])
@@ -190,8 +187,11 @@ def me(conn, viewer: Viewer | None, host: str) -> dict:
     """Always answers (no require_curated): the page uses it to explain
     why nothing plays."""
     base = {
-        "watch_url": yt_policy.canonical_watch_origin(conn) + "/watch",
-        "origin_ok": origin_ok(conn, host),
+        "watch_url": watch_origin.canonical_watch_origin(conn) + "/watch",
+        "origin_ok": watch_viewer.origin_ok(conn, host),
+        "integrations": watch_viewer.availability(
+            conn, viewer, {registry.YOUTUBE: viewer.access} if viewer is not None else None
+        ),
     }
     if viewer is None:
         return {**base, "known": False}
@@ -236,15 +236,16 @@ def _visible_filter(conn, viewer: Viewer, where: str = "", params: tuple = ()) -
     # What each channel is approved for: regular videos, Shorts, or both.
     # Shorts also need the person's own Shorts option.
     content = {
-        r["channel_id"]: (bool(r["include_videos"]), bool(r["include_shorts"]), bool(r["include_live"]))
+        r["channel_id"]: (bool(r["include_videos"]), bool(r["include_shorts"]))
         for r in conn.execute(
-            f"SELECT channel_id, include_videos, include_shorts, include_live FROM yt_channels "
+            f"SELECT channel_id, include_videos, include_shorts FROM yt_channels "
             f"WHERE channel_id IN ({_placeholders(channels)})", channels)
     }
     person_shorts = viewer.options.include_shorts
-    regular_channels = sorted(c for c, (videos, _, _) in content.items() if videos)
-    shorts_channels = sorted(c for c, (_, shorts, _) in content.items() if shorts and person_shorts)
-    live_channels = sorted(c for c, (_, _, live) in content.items() if live)
+    regular_channels = sorted(c for c, (videos, _) in content.items() if videos)
+    shorts_channels = sorted(c for c, (_, shorts) in content.items() if shorts and person_shorts)
+    # Live streams are on per person (internal #310), as the proxy checks.
+    live_channels = sorted(set(content) & yt_policy.approved_ids(conn, "live", viewer.device))
     # Where both kinds are allowed, a video not yet known to be either shows too.
     both_channels = sorted(set(regular_channels) & set(shorts_channels))
     sql = (
@@ -261,12 +262,25 @@ def _visible_filter(conn, viewer: Viewer, where: str = "", params: tuple = ()) -
     return sql, (*regular_channels, *shorts_channels, *both_channels, *live_channels, *direct, *hidden, *params)
 
 
+# The columns a list is sorted by. All are in idx_yt_videos_visible, so the
+# sort reads only the index.
+_SORT_KEYS = "video_id, published_at, live_state, live_starts_at"
+
+
 def _visible_videos(conn, viewer: Viewer, where: str = "", params: tuple = (), *, limit: int, offset: int = 0,
                     order: str = "published_at DESC") -> list[sqlite3.Row]:
+    """One page of the viewer's videos. The keys are sorted first, from the
+    index, and only the page's rows are fetched (internal #360): sorting whole
+    rows, descriptions and all, read every matching video from the table.
+    MATERIALIZED keeps SQLite from folding the two steps back into one."""
     sql, values = _visible_filter(conn, viewer, where, params)
-    return conn.execute(
-        f"SELECT * FROM yt_videos WHERE {sql} ORDER BY {order} LIMIT ? OFFSET ?", (*values, limit, offset)
-    ).fetchall()
+    ids = [r[0] for r in conn.execute(
+        f"WITH keys AS MATERIALIZED (SELECT {_SORT_KEYS} FROM yt_videos WHERE {sql}) "
+        f"SELECT video_id FROM keys ORDER BY {order} LIMIT ? OFFSET ?", (*values, limit, offset))]
+    rows = {r["video_id"]: r for r in conn.execute(
+        f"SELECT * FROM yt_videos WHERE video_id IN ({_placeholders(ids)})", ids)}
+    # A video the sync pruned between the two statements just drops out.
+    return [rows[video_id] for video_id in ids if video_id in rows]
 
 
 def _visible_count(conn, viewer: Viewer, where: str = "", params: tuple = ()) -> int:
@@ -299,12 +313,17 @@ def _kept(conn, viewer: Viewer, kind: str) -> set[str]:
 
 
 def kept_channels(conn, viewer: Viewer) -> list[sqlite3.Row]:
-    """The viewer's approved channels still on their Watch page, by title."""
+    """The viewer's approved channels still on their Watch page, by title.
+    include_live says whether the channel's live streams are on for the
+    viewer (internal #310)."""
     channel_ids = sorted(_kept(conn, viewer, "channel"))
+    live_ids = sorted(set(channel_ids) & yt_policy.approved_ids(conn, "live", viewer.device))
 
     return conn.execute(
-        f"SELECT channel_id, title, thumbnail_url, include_shorts, include_live FROM yt_channels "
-        f"WHERE channel_id IN ({_placeholders(channel_ids)}) ORDER BY title COLLATE NOCASE", channel_ids,
+        f"SELECT channel_id, title, thumbnail_url, include_shorts, "
+        f"channel_id IN ({_placeholders(live_ids)}) AS include_live FROM yt_channels "
+        f"WHERE channel_id IN ({_placeholders(channel_ids)}) ORDER BY title COLLATE NOCASE",
+        (*live_ids, *channel_ids),
     ).fetchall()
 
 
@@ -473,9 +492,19 @@ def catalog(conn, viewer: Viewer, sort: str = "newest") -> dict:
     }
 
 
-def channel_videos(conn, viewer: Viewer, channel_id: str, page: int, sort: str = "newest") -> dict:
+def _require_kept_channel(conn, viewer: Viewer, channel_id: str) -> None:
     if channel_id not in _kept(conn, viewer, "channel"):
         raise ServiceError("watch.channel.not_approved", "That channel isn't approved for you.", status=404)
+
+
+def channel_videos(conn, viewer: Viewer, channel_id: str, page: int, sort: str = "newest",
+                   name: str = "videos") -> dict:
+    """A page of one of the channel's lists (CHANNEL_LISTS): its videos,
+    past streams included, or its Shorts."""
+    if name not in CHANNEL_LISTS:
+        raise ServiceError("watch.list.unknown", "That list doesn't exist.", status=404)
+
+    _require_kept_channel(conn, viewer, channel_id)
     channel = conn.execute(
         "SELECT channel_id, title, thumbnail_url, banner_url, last_synced_at IS NOT NULL AS synced "
         "FROM yt_channels WHERE channel_id = ?", (channel_id,)).fetchone()
@@ -489,16 +518,106 @@ def channel_videos(conn, viewer: Viewer, channel_id: str, page: int, sort: str =
             conn.execute("UPDATE yt_channels SET banner_url = ? WHERE channel_id = ?", (banner, channel_id))
         except yt_api.YouTubeApiError:
             banner = ""
-    # Streams on air or coming up head the channel's first page; its list
-    # is everything else, past streams included.
+    # Streams on air or coming up head the channel's first page.
     live = [] if page > 0 else [video_json(v) for v in _visible_videos(
         conn, viewer, "channel_id = ? AND live_state IN ('live', 'upcoming')", (channel_id,), limit=CATALOG_ROW,
         order="live_state = 'upcoming', live_starts_at")]
 
+    live_off = not yt_policy.channel_includes_live(conn, channel_id, viewer.device)
+
     return {
-        "channel": {**dict(channel), "synced": bool(channel["synced"]), "banner_url": banner or None},
+        "channel": {**dict(channel), "synced": bool(channel["synced"]), "banner_url": banner or None,
+                    # Off for the viewer: the page offers to look and ask (internal #310).
+                    "live_off": live_off,
+                    "live_requested": ("live", channel_id) in _pending(conn, viewer)},
         "live": live,
-        **_video_page(conn, viewer, f"channel_id = ? AND {_NOT_ON_AIR}", (channel_id,), page, sort),
+        **_video_page(conn, viewer, f"channel_id = ? AND {CHANNEL_LISTS[name]}", (channel_id,), page, sort),
+    }
+
+
+def channel_summary(conn, viewer: Viewer, channel_id: str, sort: str = "newest") -> dict:
+    """How long each of the channel's lists is, and the viewer's favorites
+    from it: the channel page's tabs. Small, so it is fetched again
+    whenever a favorite changes."""
+    _require_kept_channel(conn, viewer, channel_id)
+    user_id = _user_id(viewer)
+    favorites = [] if user_id is None else [video_json(v) for v in _visible_videos(
+        conn, viewer, "channel_id = ? AND video_id IN (SELECT video_id FROM yt_favorites WHERE user_id = ?)",
+        (channel_id, user_id), limit=LIBRARY_ROW, order=VIDEO_SORTS.get(sort, VIDEO_SORTS["newest"]))]
+
+    return {
+        "counts": {name: _visible_count(conn, viewer, f"channel_id = ? AND {where}", (channel_id,))
+                   for name, where in CHANNEL_LISTS.items()},
+        "favorites": _add_progress(conn, viewer, favorites),
+    }
+
+
+def _live_look_allowed(conn) -> bool:
+    """The YouTube key is set and today's quota has room for a look."""
+    if not yt_api.is_configured(conn) or yt_api.is_exhausted(conn):
+        return False
+
+    limit = yt_api.daily_limit(conn)
+    return limit > 0 and yt_api.units_used(conn) * 100 < limit * LIVE_LOOK_STOP_AT_PERCENT
+
+
+def _look_for_streams(conn, channel_id: str) -> None:
+    """The newest page of the channel's live playlist (1 unit) and those
+    videos' current state (1 unit), stored like the sync stores them:
+    everything in that playlist is a stream. Raises YouTubeApiError."""
+    ids, _ = yt_api.playlist_video_ids(conn, yt_api.live_playlist_id(channel_id), purpose="resolve")
+
+    for row in yt_api.get_videos(conn, ids, purpose="resolve"):
+        row["is_short"] = 0
+        row["live_state"] = row.get("live_state") or "ended"
+        yt_api.upsert_video(conn, row)
+
+
+def live_streams(conn, viewer: Viewer, channel_id: str) -> dict:
+    """A kid's "Check for live streams" on an approved channel whose live
+    streams are off for them (internal #310): what is live or coming up, each
+    with whether it was asked for already. Looked up only when asked;
+    a look from the last few minutes is reused, by anyone."""
+    if channel_id not in _kept(conn, viewer, "channel") or yt_policy.blocked_by_parent(conn, None, channel_id):
+        raise ServiceError("watch.channel.not_approved", "That channel isn't approved for you.", status=404)
+
+    user_id, device_id = viewer.requester
+    fresh = conn.execute(
+        "SELECT 1 FROM yt_live_checks WHERE channel_id = ? AND checked_at >= ?",
+        (channel_id, db.iso_secs_ago(LIVE_LOOK_FRESH_SECONDS)),
+    ).fetchone()
+
+    if fresh is None:
+        column, value = ("user_id", user_id) if user_id is not None else ("device_id", device_id)
+        used = conn.execute(
+            f"SELECT COUNT(*) FROM yt_live_checks WHERE {column} = ? AND checked_at >= ?",
+            (value, db.iso_secs_ago(24 * 60 * 60)),
+        ).fetchone()[0]
+        if used >= LIVE_LOOKS_PER_DAY:
+            raise ServiceError("watch.live.limit", "You've checked a lot today. Try again tomorrow.", status=429)
+        if not _live_look_allowed(conn):
+            raise ServiceError("watch.live.unavailable", "Checking isn't possible right now. Try again later.",
+                               status=503)
+        try:
+            _look_for_streams(conn, channel_id)
+        except yt_api.YouTubeApiError:
+            raise ServiceError("watch.live.unavailable", "Checking isn't possible right now. Try again later.",
+                               status=503) from None
+        conn.execute("INSERT INTO yt_live_checks (user_id, device_id, channel_id, checked_at) VALUES (?, ?, ?, ?)",
+                     (user_id, device_id, channel_id, db.now_iso()))
+        # Only the last day counts towards the cap.
+        conn.execute("DELETE FROM yt_live_checks WHERE checked_at < ?", (db.iso_secs_ago(2 * 24 * 60 * 60),))
+
+    pending = _pending(conn, viewer)
+    streams = conn.execute(
+        f"SELECT * FROM yt_videos WHERE channel_id = ? AND live_state IN ('live', 'upcoming') AND embeddable = 1 "
+        f"AND {yt_policy.NOT_BLOCKED_SQL} ORDER BY live_state = 'upcoming', live_starts_at LIMIT ?",
+        (channel_id, CATALOG_ROW),
+    ).fetchall()
+    return {
+        "streams": [{**video_json(s), "requested": ("video", s["video_id"]) in pending,
+                     "approved": video_status(conn, viewer, s["video_id"])["playable"]} for s in streams],
+        "live_requested": ("live", channel_id) in pending,
     }
 
 
@@ -511,6 +630,12 @@ HOME_LISTS = {
     "recent": f"is_short = 0 AND {_NOT_ON_AIR}",
     "shorts": "is_short = 1 AND live_state IS NULL",
     "live": "live_state = 'live'",
+}
+
+# A channel page's lists, each a tab: the same split as the home page.
+CHANNEL_LISTS = {
+    "videos": HOME_LISTS["recent"],
+    "shorts": HOME_LISTS["shorts"],
 }
 
 
@@ -564,6 +689,38 @@ def video_status(conn, viewer: Viewer, video_id: str) -> dict:
     # instead of fetching its lists again.
     status = _add_progress(conn, viewer, [{"video_id": video_id}])[0]
     return {**status, "playable": playable, "reason": decision.reason}
+
+
+# How far back a failed video looks for the proxy's Restricted Mode row:
+# twice the access log's dedupe window, since tapping the same video again
+# within it writes no new row (internal #336).
+RESTRICTED_MODE_WINDOW_SECONDS = 2 * logging_util.DEDUPE_WINDOW_SECONDS
+# Embed-page rows that don't say which address the device used: a refused
+# Referer, and the Watch page's own self-check (record_event()).
+_NOT_AN_EMBED_ADDRESS = ("yt_bad_referer", "yt_unapproved_play")
+
+
+def video_problem(conn, viewer: Viewer, video_id: str) -> dict:
+    """Why a video the player failed on may not have played, for the
+    player's message (internal #336): whether the proxy saw this device open a
+    Watch-page video through YouTube's Restricted Mode address lately.
+
+    True when the device's newest embed-page row within the window is a
+    yt_restricted_mode one: the proxy writes it right after the video's
+    own row, so any later video opened at YouTube's usual address ends it.
+    Only about the caller's own device, and for any video: Restricted Mode
+    is a property of the device, and a repeated tap of this video writes
+    no row. When unsure (no rows) it says no."""
+    if not yt_policy.is_video_id(video_id):
+        raise not_found("watch.video.not_found", "There's no such video.")
+    row = conn.execute(
+        "SELECT reason FROM access_log WHERE device_id = ? AND ts >= ? AND ("
+        "reason = ? OR (domain = ? AND path LIKE '/embed/%' AND reason NOT IN (?, ?))"
+        ") ORDER BY id DESC LIMIT 1",
+        (viewer.device["id"], db.iso_secs_ago(RESTRICTED_MODE_WINDOW_SECONDS), yt_restricted.REASON,
+         yt_policy.EMBED_HOST, *_NOT_AN_EMBED_ADDRESS),
+    ).fetchone()
+    return {"video_id": video_id, "restricted_mode": row is not None and row["reason"] == yt_restricted.REASON}
 
 
 def video_description(conn, viewer: Viewer, video_id: str) -> dict:
@@ -624,10 +781,7 @@ def _saved_results(conn, query: str) -> list[dict]:
 
 
 def _pending(conn, viewer: Viewer) -> set[tuple[str, str]]:
-    user_id, device_id = viewer.requester
-    column, value = ("user_id", user_id) if user_id is not None else ("device_id", device_id)
-    return {(r["kind"], r["target_id"]) for r in conn.execute(
-        f"SELECT kind, target_id FROM yt_requests WHERE {column} = ? AND status = 'pending'", (value,))}
+    return curated_requests.pending(conn, REQUESTS, viewer)
 
 
 def _learn_results_from_approved_channels(conn, viewer: Viewer, items: list[dict]) -> None:
@@ -709,7 +863,7 @@ def youtube_search(conn, viewer: Viewer, raw_query: str, *, ip: str | None = Non
     logging_util.log_access(
         conn, user_id=log_user_id, username=username, domain="www.youtube.com",
         path="/results?search_query=" + quote(query), allowed=True, reason="yt_search",
-        device_id=log_device_id, ip_address=ip,
+        device_id=log_device_id, ip_address=ip, match_query=True,
     )
     return {"source": source, "results": _annotate(conn, viewer, items), "search": search_state(conn, viewer)}
 
@@ -717,28 +871,39 @@ def youtube_search(conn, viewer: Viewer, raw_query: str, *, ip: str | None = Non
 # ---- requests ----
 
 def _request_target(conn, kind: str, target_id: str) -> dict | None:
-    """Display fields for a request, from OptiGate's own tables only."""
+    """Display fields for a request, from OptiGate's own tables only. A
+    request for one stream keeps whether it was live or upcoming when
+    asked, and when it starts (internal #310)."""
     if kind == "video":
         row = conn.execute(
-            "SELECT video_id AS target_id, title, channel_id, channel_title, thumbnail_url FROM yt_search_items "
-            "WHERE video_id = ? UNION ALL SELECT video_id, title, channel_id, channel_title, thumbnail_url "
-            "FROM yt_videos WHERE video_id = ? LIMIT 1", (target_id, target_id),
+            "SELECT video_id AS target_id, title, channel_id, channel_title, thumbnail_url, live_state, "
+            "live_starts_at FROM yt_videos WHERE video_id = ? UNION ALL SELECT video_id, title, channel_id, "
+            "channel_title, thumbnail_url, NULL, NULL FROM yt_search_items WHERE video_id = ? LIMIT 1",
+            (target_id, target_id),
+        ).fetchone()
+    elif kind == "live":
+        row = conn.execute(
+            "SELECT channel_id AS target_id, title, channel_id, title AS channel_title, thumbnail_url, "
+            "NULL AS live_state, NULL AS live_starts_at FROM yt_channels WHERE channel_id = ?", (target_id,),
         ).fetchone()
     else:
         row = conn.execute(
-            "SELECT channel_id AS target_id, channel_title AS title, channel_id, channel_title, thumbnail_url "
-            "FROM yt_search_items WHERE channel_id = ? UNION ALL SELECT channel_id, channel_title, channel_id, "
-            "channel_title, NULL FROM yt_videos WHERE channel_id = ? LIMIT 1", (target_id, target_id),
+            "SELECT channel_id AS target_id, channel_title AS title, channel_id, channel_title, thumbnail_url, "
+            "NULL AS live_state, NULL AS live_starts_at FROM yt_search_items WHERE channel_id = ? UNION ALL "
+            "SELECT channel_id, channel_title, channel_id, channel_title, NULL, NULL, NULL FROM yt_videos "
+            "WHERE channel_id = ? LIMIT 1", (target_id, target_id),
         ).fetchone()
-    return dict(row) if row is not None and row["title"] else None
+    if row is None or not row["title"]:
+        return None
+
+    target = dict(row)
+    # Only a stream on air or coming up is time-sensitive; a recording is an ordinary video.
+    if target["live_state"] not in ON_AIR:
+        target["live_state"] = target["live_starts_at"] = None
+    return target
 
 
-def create_request(conn, viewer: Viewer, kind: str, target_id: str) -> Notice:
-    if kind not in ("video", "channel"):
-        raise ServiceError("watch.request.bad_kind", "That can't be requested.", field="kind")
-    target = _request_target(conn, kind, target_id)
-    if target is None:
-        raise ServiceError("watch.request.unknown", "Search for it first, then ask.", status=404)
+def _refuse_request(conn, viewer: Viewer, kind: str, target_id: str, target: dict) -> None:
     if yt_policy.blocked_by_parent(conn, target_id if kind == "video" else None, target["channel_id"]):
         raise ServiceError("watch.request.blocked", "A parent has blocked that, so it can't be asked for.",
                            status=403)
@@ -746,74 +911,119 @@ def create_request(conn, viewer: Viewer, kind: str, target_id: str) -> Notice:
         raise ServiceError("watch.request.already_approved", "You can already watch that.", status=409)
     if kind == "channel" and yt_policy.approved_for(conn, "channel", target_id, viewer.device):
         raise ServiceError("watch.request.already_approved", "You can already watch that.", status=409)
+    if kind == "live":
+        # A channel's live streams only for a channel the viewer has (internal #310).
+        if target_id not in _kept(conn, viewer, "channel"):
+            raise ServiceError("watch.request.channel_first", "Ask for the channel first.", status=409)
+        if yt_policy.channel_includes_live(conn, target_id, viewer.device):
+            raise ServiceError("watch.request.already_approved", "You can already watch that.", status=409)
+
+
+def create_request(conn, viewer: Viewer, kind: str, target_id: str) -> Notice:
+    return curated_requests.create(conn, REQUESTS, viewer, kind, target_id,
+                                   lookup=_request_target, refuse=_refuse_request)
+
+
+# ---- a link pasted on the Kids Check page ----
+
+_LINK_BLOCKED = ("watch.link.blocked", "A parent has blocked that video, so it can't be asked for.")
+
+
+def linked_video(conn, viewer: Viewer, video_id: str, *, ip: str | None = None) -> dict:
+    """The video behind a YouTube link, to ask for from the Kids Check
+    page. One OptiGate hasn't seen is looked up on YouTube and uses one
+    of the day's searches (owner decision 2026-10-29)."""
+    if yt_policy.blocked_by_parent(conn, video_id, None):
+        raise ServiceError(*_LINK_BLOCKED, status=403)
+
+    target = _request_target(conn, "video", video_id) or _look_up_link(conn, viewer, video_id, ip)
+
+    if yt_policy.blocked_by_parent(conn, video_id, target["channel_id"]):
+        raise ServiceError(*_LINK_BLOCKED, status=403)
+
     pending = _pending(conn, viewer)
-    if (kind, target_id) in pending:
-        return Notice("watch.request.already_pending", "You already asked for this. A parent will look at it.")
-    if len(pending) >= MAX_PENDING_REQUESTS:
-        raise ServiceError("watch.request.limit_reached",
-                           "You have lots of requests waiting. Wait for a parent to answer some first.", status=429)
+    channel_id = target["channel_id"]
+
+    return {
+        "video_id": video_id, "title": target["title"], "channel_id": channel_id,
+        "channel_title": target["channel_title"], "thumbnail_url": target["thumbnail_url"],
+        "approved": video_status(conn, viewer, video_id)["playable"],
+        "requested": ("video", video_id) in pending,
+        "channel_approved": yt_policy.approved_for(conn, "channel", channel_id, viewer.device),
+        "channel_requested": ("channel", channel_id) in pending,
+    }
+
+
+def _look_up_link(conn, viewer: Viewer, video_id: str, ip: str | None) -> dict:
+    state = search_state(conn, viewer)
+
+    if state["reason"] == "daily_limit":
+        raise ServiceError("watch.link.limit", "You've used today's searches. Try again tomorrow.", status=429)
+    if not state["live_available"]:
+        raise ServiceError("watch.link.unavailable",
+                           "OptiGate can't look that video up right now. Search for it on the Watch page.",
+                           status=503)
+    try:
+        found = yt_api.resolve_video(conn, video_id)
+    except yt_api.YouTubeApiError:
+        raise ServiceError("watch.link.unavailable",
+                           "OptiGate can't look that video up right now. Search for it on the Watch page.",
+                           status=503) from None
+
     user_id, device_id = viewer.requester
     conn.execute(
-        "INSERT INTO yt_requests (user_id, device_id, kind, target_id, title, channel_id, channel_title, "
-        "thumbnail_url, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (user_id, device_id, kind, target_id, target["title"], target["channel_id"], target["channel_title"],
-         target["thumbnail_url"], db.now_iso()),
+        "INSERT INTO yt_searches (ts, quota_day, user_id, device_id, query, normalized_query, source, result_count) "
+        "VALUES (?, ?, ?, ?, ?, ?, 'link', ?)",
+        (db.now_iso(), yt_api.quota_day(), user_id, device_id, video_id, video_id, int(found is not None)),
     )
-    return Notice("watch.request.sent", "Request sent. A parent will see it on the dashboard.")
+    log_user_id, username, log_device_id = device_identity.log_identity_fields(viewer.device, viewer.user)
+    logging_util.log_access(
+        conn, user_id=log_user_id, username=username, domain="www.youtube.com", path="/watch?v=" + video_id,
+        allowed=True, reason="yt_link", device_id=log_device_id, ip_address=ip,
+    )
+    target = _request_target(conn, "video", video_id) if found is not None else None
+
+    if target is None:
+        raise ServiceError("watch.link.not_found", "YouTube has no video at that link.", status=404)
+    return target
+
+
+def expire_stream_requests(conn) -> None:
+    """A request for an upcoming stream nobody answered lapses a day after
+    the stream's start (internal #310): declined, marked expired, no note. A
+    request made while the stream was live stays: its recording can
+    still be approved. Writes only when there is something to expire."""
+    cutoff = db.iso_secs_ago(STREAM_REQUEST_GRACE_SECONDS)
+    where = "status = 'pending' AND live_state = 'upcoming' AND live_starts_at IS NOT NULL AND live_starts_at < ?"
+    if conn.execute(f"SELECT 1 FROM yt_requests WHERE {where} LIMIT 1", (cutoff,)).fetchone() is None:
+        return
+
+    with db.transaction(conn):
+        conn.execute(f"UPDATE yt_requests SET status = 'declined', expired = 1, decided_at = ? WHERE {where}",
+                     (db.now_iso(), cutoff))
 
 
 def list_requests(conn, viewer: Viewer) -> list[dict]:
-    user_id, device_id = viewer.requester
-    column, value = ("user_id", user_id) if user_id is not None else ("device_id", device_id)
+    expire_stream_requests(conn)
     return [
         {"id": r["id"], "kind": r["kind"], "target_id": r["target_id"], "title": r["title"],
          "channel_title": r["channel_title"], "thumbnail_url": r["thumbnail_url"], "status": r["status"],
-         "parent_note": r["parent_note"], "created_at": r["created_at"], "decided_at": r["decided_at"]}
-        for r in conn.execute(
-            f"SELECT * FROM yt_requests WHERE {column} = ? AND kid_dismissed = 0 "
-            "ORDER BY created_at DESC LIMIT 50", (value,))
+         "parent_note": r["parent_note"], "created_at": r["created_at"], "decided_at": r["decided_at"],
+         "live_state": r["live_state"], "live_starts_at": r["live_starts_at"], "expired": bool(r["expired"])}
+        for r in curated_requests.own_list(conn, REQUESTS, viewer)
     ]
 
 
-def _own_request(conn, viewer: Viewer, request_id: int) -> sqlite3.Row:
-    """One of the viewer's own requests, or a 404: a kid can never touch
-    (or learn about) someone else's."""
-    user_id, device_id = viewer.requester
-    column, value = ("user_id", user_id) if user_id is not None else ("device_id", device_id)
-    row = conn.execute(
-        f"SELECT * FROM yt_requests WHERE id = ? AND {column} = ? AND kid_dismissed = 0", (request_id, value)
-    ).fetchone()
-    if row is None:
-        raise ServiceError("watch.request.not_found", "That request isn't on your list any more.", status=404)
-    return row
-
-
 def cancel_request(conn, viewer: Viewer, request_id: int) -> Notice:
-    """The kid takes back a request a parent hasn't answered yet: it
-    leaves the parent's list too."""
-    row = _own_request(conn, viewer, request_id)
-    if row["status"] != "pending":
-        raise ServiceError("watch.request.already_answered", "A parent already answered that one.", status=409)
-    conn.execute("DELETE FROM yt_requests WHERE id = ? AND status = 'pending'", (request_id,))
-    return Notice("watch.request.cancelled", "Request cancelled.")
+    return curated_requests.cancel(conn, REQUESTS, viewer, request_id)
 
 
 def dismiss_request(conn, viewer: Viewer, request_id: int) -> Notice:
-    """Hide an answered request from the kid's own list. It changes
-    nothing else: an approval stays approved."""
-    row = _own_request(conn, viewer, request_id)
-    if row["status"] == "pending":
-        raise ServiceError("watch.request.still_waiting",
-                           "A parent hasn't answered that yet. Cancel it instead.", status=409)
-    conn.execute("UPDATE yt_requests SET kid_dismissed = 1 WHERE id = ?", (request_id,))
-    return Notice("watch.request.dismissed", "Removed from your list.")
+    return curated_requests.dismiss(conn, REQUESTS, viewer, request_id)
 
 
 def dismiss_answered(conn, viewer: Viewer) -> Notice:
-    user_id, device_id = viewer.requester
-    column, value = ("user_id", user_id) if user_id is not None else ("device_id", device_id)
-    conn.execute(f"UPDATE yt_requests SET kid_dismissed = 1 WHERE {column} = ? AND status != 'pending'", (value,))
-    return Notice("watch.request.dismissed_all", "Answered requests removed from your list.")
+    return curated_requests.dismiss_answered(conn, REQUESTS, viewer)
 
 
 # ---- what played ----
@@ -852,11 +1062,7 @@ def record_event(conn, viewer: Viewer, video_id: str, event: str, position: floa
     if position is not None and not 0 <= position <= 24 * 60 * 60:
         position = None
     user_id = viewer.user["id"] if viewer.user is not None else None
-    conn.execute(
-        "INSERT INTO yt_watch_events (ts, device_id, user_id, video_id, event, position_seconds) "
-        "VALUES (?, ?, ?, ?, ?, ?)",
-        (db.now_iso(), viewer.device["id"], user_id, video_id, event, position),
-    )
+    yt_policy.WATCH_LOG.record(conn, viewer.device["id"], user_id, video_id, event, position)
     _save_progress(conn, user_id, video_id, event, position)
     if event == "unapproved":
         log_user_id, username, log_device_id = device_identity.log_identity_fields(viewer.device, viewer.user)

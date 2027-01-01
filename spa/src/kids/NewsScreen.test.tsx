@@ -3,11 +3,16 @@ import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
 
+import { QueryClientProvider } from '@tanstack/react-query';
+import { render } from '@testing-library/react';
+
 import { server } from '@/test/msw/server';
 import { renderWatch } from '@/test/renderWatch';
+import { makeTestQueryClient } from '@/test/renderWithProviders';
 
-import type { KnownHome, NewsItem, RequestsAnswer } from './api';
+import { kidsKeys, type KnownHome, type NewsItem, type RequestsAnswer } from './api';
 import { KidsApp } from './KidsApp';
+import { NewsScreen } from './NewsScreen';
 
 const NO_REQUESTS: RequestsAnswer = { recent: [], requests: [], youtube_waiting: 0 };
 
@@ -47,7 +52,13 @@ const HOME: KnownHome = {
   person: 'Alex',
   device: { name: 'Tablet', status: 'filtered', group: null },
   time_zone: 'America/New_York',
-  rules: { now: { kind: 'none', schedules: [] }, shifted: false, until: null, next: null },
+  rules: {
+    now: { kind: 'none', schedules: [] },
+    holiday: null,
+    shifted: false,
+    until: null,
+    next: null,
+  },
   tiles: [
     {
       key: 'youtube',
@@ -60,6 +71,7 @@ const HOME: KnownHome = {
     },
   ],
   news_unseen: 1,
+  alerts: { offered: false, public_key: null, subscribed: false },
 };
 
 function serve(items: NewsItem[], calls: string[] = []) {
@@ -121,6 +133,16 @@ describe('My Content: New', () => {
     expect(within(second).queryByText('New')).not.toBeInTheDocument();
   });
 
+  it("shows an entry's picture", async () => {
+    serve([CHANNEL]);
+    await openNews();
+
+    const entry = await screen.findByRole('listitem');
+    const picture = entry.querySelector('img');
+    expect(picture).toHaveAttribute('src', CHANNEL.thumbnail_url);
+    expect(picture).toHaveStyle({ width: '72px', height: '40px' });
+  });
+
   it('links each entry to the thing, opening a service own site in a new tab', async () => {
     serve([CHANNEL, SHOW]);
     await openNews();
@@ -140,6 +162,33 @@ describe('My Content: New', () => {
 
     await waitFor(() => {
       expect(calls).toEqual(['seen 1']);
+    });
+  });
+
+  it('marks news that arrives while the screen is open seen too (internal #463)', async () => {
+    const calls: string[] = [];
+    serve([CHANNEL], calls);
+    const queryClient = makeTestQueryClient();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <NewsScreen zone="America/New_York" />
+      </QueryClientProvider>,
+    );
+    await waitFor(() => {
+      expect(calls).toEqual(['seen 1']);
+    });
+
+    serve(
+      [
+        { ...CHANNEL, id: 3, target_id: 'UC_other', title: 'Another channel' },
+        { ...CHANNEL, seen: true },
+      ],
+      calls,
+    );
+    await queryClient.invalidateQueries({ queryKey: kidsKeys.news });
+
+    await waitFor(() => {
+      expect(calls).toEqual(['seen 1', 'seen 1']);
     });
   });
 

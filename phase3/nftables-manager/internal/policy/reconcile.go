@@ -36,8 +36,10 @@ func Reconcile(desired DesiredPolicy, actual ActualPolicy) map[SetName]SetDiff {
 			diffs[name] = d
 		}
 	}
-	if d := diffSet(desired.Bump, actual[SetBump]); !d.Empty() {
-		diffs[SetBump] = d
+	for _, name := range []SetName{SetBump, SetPinEnforce, SetPinExpected, SetTunnelPin} {
+		if d := diffSet(desired.ByName(name), actual[name]); !d.Empty() {
+			diffs[name] = d
+		}
 	}
 	return diffs
 }

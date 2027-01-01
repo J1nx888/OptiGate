@@ -1,7 +1,7 @@
 """Global Allow groups (internal #27): common/allowlist_groups.py's
 write-through, and common/db.py's one-time migration of notes into groups.
 Enforcement is checked through matching.device_allowlist_reason() --
-the same function controller/adguard_sync.py uses -- to show a group
+the same function controller/dns_rules.py uses -- to show a group
 change reaches what actually gets allowed."""
 from __future__ import annotations
 
@@ -107,6 +107,7 @@ def test_group_names_are_unique_ignoring_case(conn):
 
 def _rerun_migration(conn):
     conn.execute("DELETE FROM settings WHERE key = 'allowlist_groups_migrated'")
+    conn.execute("PRAGMA user_version = 0")  # an older database
     db.init_db(conn)
 
 

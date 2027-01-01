@@ -207,7 +207,7 @@ def test_stale_snapshot_is_skipped_rather_than_misattributed(conn):
 
 def test_a_never_heartbeat_snapshot_is_skipped(conn):
     """sent_counters_at is None until the heartbeat pacer has completed
-    at least one round-trip (see controller/main.py's arp_send_health
+    at least one round-trip (see controller/worker_link.py's ArpSendHealth
     initial value) -- must not be treated as a real, very-stale
     timestamp."""
     identity.record_binding(conn, MAC_A, IP_A, source="rtnetlink")

@@ -147,7 +147,7 @@
   {
     "id": "ipv6_dns",
     "source": "dashboard/ipv6_watch.py findings()",
-    "pattern": "^(?<who>.+) is announcing an IPv6 DNS server \\((?<servers>.+)\\)\\. Devices that use it look names up without AdGuard, so DNS blocking doesn't apply to them\\.$"
+    "pattern": "^(?<who>.+) is announcing an IPv6 DNS server \\((?<servers>.+)\\)\\. Devices that use it look names up without OptiGate's DNS filtering, so DNS blocking doesn't apply to them\\.$"
   },
   {
     "id": "ipv6_local_no_route",
@@ -208,21 +208,6 @@
     "id": "effect_conntrack_checksum",
     "source": "dashboard/host_tuning_status.py CRITICAL",
     "pattern": "^packets wrongly marked invalid, so downloads stall$"
-  },
-  {
-    "id": "sni_login_not_picked_up",
-    "source": "dashboard/services/health.py sni_router_login_problem()",
-    "pattern": "^sni-router hasn't picked up the login saved on the Settings page, so its stats page still uses the previous one\\. Restarting the sni-router container applies it\\.$"
-  },
-  {
-    "id": "sni_login_rejected_at_startup",
-    "source": "dashboard/services/health.py sni_router_login_problem()",
-    "pattern": "^HAProxy rejected the login last saved on the Settings page, so sni-router started with no stats-page login at all \\(see 'docker logs optigate-sni-router'\\)\\. Saving the admin password again writes a fresh copy\\.$"
-  },
-  {
-    "id": "sni_login_rejected",
-    "source": "dashboard/services/health.py sni_router_login_problem()",
-    "pattern": "^HAProxy rejected the login last saved on the Settings page, so its stats page keeps the previous one \\(see 'docker logs optigate-sni-router'\\)\\. Saving the admin password again writes a fresh copy\\.$"
   },
   {
     "id": "event_throttled",

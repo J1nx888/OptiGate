@@ -16,6 +16,9 @@ global
     log stdout format raw local0
     stats socket /run/sni-router/haproxy-admin.sock mode 600 level admin
     stats timeout 30s
+    # Far above a home's use (tens), far below the 262,000 HAProxy would
+    # take from the container's file limit (internal #823).
+    maxconn 10000
 
 defaults
     mode tcp
@@ -48,12 +51,19 @@ frontend sni_router_in
     # instead of the real one.
     bind :3130 transparent
 
-    # Wait for a full TLS ClientHello before making any routing decision.
-    # A real browser's ClientHello (GREASE/ALPN/session tickets) can run
-    # 1-4KB; 5s is generous headroom, not a tight budget -- not yet
-    # independently confirmed against a real browser (only a Python TLS
-    # client so far, see the internal development log's Phase 0 writeup).
-    tcp-request inspect-delay 5s
+    # Only what the firewall redirected here has port 443 as its real
+    # destination. A device that connects to port 3130 itself has this very
+    # port, and direct_backend would connect back to it, again and again
+    # (internal #823). Nor may one device take every connection.
+    tcp-request connection reject unless { dst_port 443 }
+    stick-table type ip size 10k expire 10m store conn_cur
+    tcp-request connection track-sc0 src
+    tcp-request connection reject if { sc0_conn_cur gt 1000 }
+
+    # How long the TLS ClientHello may take to arrive before the rules
+    # below are read without it. A slow phone sends it seconds after it
+    # connected; keep this below `timeout client`.
+    tcp-request inspect-delay 15s
 
     # Recover this connection's true original destination up front. Both
     # backends below read this now (see squid_backend's own comment for
@@ -84,8 +94,9 @@ frontend sni_router_in
     # to Squid, never folded into the plain "no match" default. All
     # three of this household's real bump domains (Crunchyroll,
     # Asurascans, Webtoons) are already confirmed Cloudflare/ECH-fronted
-    # (the internal development log, 2026-09-11). If the DNS-side ECH-strip mechanism
-    # (controller/adguard_sync.py's build_ech_strip_rules()) ever
+    # (the internal development log, 2026-09-11). The DNS App withholds every name's HTTPS
+    # record from the devices sent here. If the DNS-side ECH-strip mechanism
+    # (controller/dns_rules.py's EchStripRules) ever
     # regresses, this is what keeps that failure LOUD (blocked, same as
     # today) instead of silently bypassing Squid entirely -- see
     # the internal development log's ECH history, which has already broken production
@@ -111,10 +122,10 @@ frontend sni_router_in
     # placeholder-string change or any other surprise is auditable after
     # the fact, not just when the currently-known cases fire. Reachable
     # via `docker logs optigate-sni-router`, the same workflow already
-    # used for Squid's/AdGuard's own container logs.
+    # used for Squid's own container logs.
     log-format "sni_router sni=%[var(sess.sni)] backend=%b ech_safety_net=%[var(sess.ech_hit)] client=%ci:%cp orig_dst=%[var(sess.orig_dst)]:%[var(sess.orig_dst_port)]"
 
-    # This "accept" must be the LAST tcp-request content rule, not the
+    # This "accept" must come after every set-dst/set-var rule, not
     # first -- confirmed live that `accept` is a terminal action that
     # stops ALL further tcp-request content evaluation the moment its
     # condition matches. An earlier version of this file put it right
@@ -129,6 +140,12 @@ frontend sni_router_in
     # content-switching time, not dependent on any prior tcp-request
     # content action having run.
     tcp-request content accept if { req.ssl_hello_type 1 }
+
+    # Reached only without a complete ClientHello. When nothing came in
+    # time, or a TLS handshake (0x16) did but isn't readable as one hello,
+    # the site is unknown: the default backend would relay it past every
+    # rule (internal #823). Bytes that aren't TLS still go to that backend.
+    tcp-request content reject if { req.len 0 } or { req.payload(0,1) -m bin 16 }
 
     use_backend squid_backend if is_bump_or_splice_domain or is_ech_placeholder
     default_backend direct_backend

@@ -17,7 +17,7 @@ const ORIGIN_PATH: Record<OriginKind, (id: number) => string> = {
   allowlist: (id) => `/allowlist/${id}`,
 };
 
-/** "← Back to user Alex · All users" (internal #133). The destination URL is
+/** "← Back to user Alex · All children" (internal #133). The destination URL is
  *  always built here from a validated kind + id, never taken from the query. */
 export function BackLink({ listPath, listLabel }: { listPath: string; listLabel: string }) {
   const { t } = useTranslation('nav');

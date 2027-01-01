@@ -92,6 +92,27 @@ def test_add_needs_a_name_a_real_zone_and_a_unique_name(signed_in):
     assert _err(_add(signed_in, name="Bedtime"), 409)["code"] == "schedules.add.duplicate"
 
 
+NOBODY = {"is_global": False, "user_ids": [], "group_ids": [], "device_ids": []}
+
+
+def test_add_can_say_who_it_is_for(signed_in):
+    ava, tablet = make_user("ava", "Ava"), make_device(label="Tablet")
+    added = _add(signed_in, name="Homework", access={**NOBODY, "user_ids": [ava], "device_ids": [tablet]})
+    assert added.status_code == 201, added.get_json()
+    schedule = added.get_json()["id"]
+    assert _q("SELECT schedule_id, user_id FROM schedule_users") == [(schedule, ava)]
+    assert _q("SELECT schedule_id, device_id FROM schedule_devices") == [(schedule, tablet)]
+    assert [s["name"] for s in signed_in.get(f"/api/v1/users/{ava}").get_json()["schedules"]] == ["Homework"]
+
+
+def test_add_for_someone_deleted_since_leaves_no_schedule_behind(signed_in):
+    ava = make_user("ava", "Ava")
+    error = _err(_add(signed_in, name="Homework", access={**NOBODY, "user_ids": [ava, 999]}), 409)
+    assert error["code"] == "common.stale_selection"
+    assert _q("SELECT COUNT(*) FROM schedules") == [(0,)]
+    assert _q("SELECT COUNT(*) FROM schedule_users") == [(0,)]
+
+
 # ---- list / detail ----
 
 def test_list_rows_overrides_and_gaps(signed_in):
@@ -106,6 +127,9 @@ def test_list_rows_overrides_and_gaps(signed_in):
         ("Bedtime", True, True), ("School", False, False)]
     assert body["items"][1]["windows"] == [
         {"days": ["mon", "tue", "wed", "thu", "fri"], "start_time": "08:00", "end_time": "15:00"}]
+    assert [s["applies_to"] for s in body["items"]] == [
+        {"is_global": True, "users": [], "groups": [], "devices": []},
+        {"is_global": False, "users": ["Alex"], "groups": [], "devices": []}]
     assert body["active_overrides"] == [{"id": 1, "schedule_name": "School", "target_label": "Alex",
                                          "target_kind": "user", "expires_at": until}]
     (gap,) = [g for g in body["coverage_gaps"] if g["label"] == "Alex"]
@@ -121,8 +145,7 @@ def test_detail_and_404(signed_in):
     body = signed_in.get(f"/api/v1/schedules/{school}").get_json()
     assert body["schedule"]["name"] == "School" and body["category_ids"] == [social]
     assert body["access"] == {**NOBODY, "user_ids": [alex]}
-    assert body["all_categories"] == [{"id": social, "name": "Social", "over_threshold": False}]
-    assert body["max_scoped"] == matching.MAX_SCOPED_CATEGORY_DOMAINS
+    assert body["all_categories"] == [{"id": social, "name": "Social", "always": {"everyone": False, "names": []}}]
     assert isinstance(body["coverage_gaps"], list)
     assert _err(signed_in.get("/api/v1/schedules/999"), 404)["code"] == "schedules.not_found"
     assert _err(_put(signed_in, 999), 404)["code"] == "schedules.not_found"
@@ -130,6 +153,27 @@ def test_detail_and_404(signed_in):
 
 
 # ---- the merged save ----
+
+def test_detail_says_who_each_category_blocks_at_all_times(signed_in):
+    alex = make_user("kid1", "Alex")
+    tvs = make_group("TVs")
+    tablet = make_device(label="Tablet")
+    everyone = _exec("INSERT INTO categories (name, is_global, created_at) VALUES ('Games', 1, ?)", (db.now_iso(),))
+    some = _category("Social")
+    _exec("INSERT INTO category_devices (category_id, device_id) VALUES (?, ?)", (some, tablet))
+    _exec("INSERT INTO category_groups (category_id, group_id) VALUES (?, ?)", (some, tvs))
+    _exec("INSERT INTO category_users (category_id, user_id) VALUES (?, ?)", (some, alex))
+    off = _exec("INSERT INTO categories (name, is_global, service_id, service_enabled, created_at) "
+                "VALUES ('Reddit', 1, 'reddit', 0, ?)", (db.now_iso(),))
+    school = make_schedule("School", user_ids=[alex])
+
+    body = signed_in.get(f"/api/v1/schedules/{school}").get_json()
+
+    always = {c["id"]: c["always"] for c in body["all_categories"]}
+    assert always[everyone] == {"everyone": True, "names": []}
+    assert always[some] == {"everyone": False, "names": ["Alex", "TVs", "Tablet"]}
+    assert always[off] == {"everyone": False, "names": []}
+
 
 def test_update_saves_everything_at_once(signed_in):
     alex, tablet = make_user("kid1"), make_device("aa:bb:cc:dd:ee:01")
@@ -144,6 +188,53 @@ def test_update_saves_everything_at_once(signed_in):
     assert _q("SELECT user_id FROM schedule_users") == [(alex,)]
     assert _q("SELECT device_id FROM schedule_devices") == [(tablet,)]
     assert _q("SELECT category_id FROM schedule_categories") == [(social,)]
+
+
+def _choose(schedule_id, **target):
+    (column, target_id), = target.items()
+    until = (datetime.now(timezone.utc) + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    _exec(f"INSERT INTO schedule_overrides (schedule_id, {column}, expires_at, created_at) VALUES (?, ?, ?, ?)",
+          (schedule_id, target_id, until, db.now_iso()))
+
+
+def test_a_child_taken_off_a_schedule_gets_their_bedtime_back(signed_in):
+    """internal #823: the leftover choice held every other schedule back until it ran out."""
+    alex, sam = make_user("kid1"), make_user("kid2")
+    free = make_schedule("Free time", user_ids=[alex, sam])
+    always = (("mon,tue,wed,thu,fri,sat,sun", "00:00", "00:00"),)
+    bedtime = make_schedule("Bedtime", windows=always, lockout_all=1, is_global=1)
+    _choose(free, user_id=alex)
+    _choose(free, user_id=sam)
+
+    _put(signed_in, free, name="Free time", access={**NOBODY, "user_ids": [sam]})
+
+    assert _q("SELECT user_id FROM schedule_overrides") == [(sam,)]
+    active = signed_in.get(f"/api/v1/users/{alex}").get_json()["active_schedules"]
+    assert [s["id"] for s in active] == [bedtime]
+
+
+def test_changing_who_several_schedules_cover_ends_only_the_leftover_choices(signed_in):
+    alex, tvs, tablet = make_user("kid1"), make_group("TVs"), make_device("aa:bb:cc:dd:ee:01")
+    moved = make_schedule("Moved", is_global=1)
+    other = make_schedule("Other", user_ids=[alex])
+    _choose(moved, user_id=alex)
+    _choose(moved, group_id=tvs)
+    _choose(moved, device_id=tablet)
+    _choose(other, user_id=alex)
+
+    signed_in.post("/api/v1/schedules/bulk-access",
+                   json={"ids": [moved], "access": {**NOBODY, "group_ids": [tvs]}})
+
+    assert _q("SELECT schedule_id, user_id, group_id, device_id FROM schedule_overrides ORDER BY schedule_id") == [
+        (moved, None, tvs, None), (other, alex, None, None)]
+
+
+def test_a_schedule_made_everyones_keeps_its_choices(signed_in):
+    alex = make_user("kid1")
+    free = make_schedule("Free time", user_ids=[alex])
+    _choose(free, user_id=alex)
+    _put(signed_in, free, name="Free time", access=EVERYONE)
+    assert _q("SELECT user_id FROM schedule_overrides") == [(alex,)]
 
 
 def test_null_category_ids_keep_the_categories_and_an_empty_list_clears_them(signed_in):
@@ -185,7 +276,7 @@ def test_a_missing_name_leaves_it_unchanged(signed_in):
     assert _q("SELECT name FROM schedules") == [("School",)]
 
 
-# ---- a category too large for anyone but Everyone ----
+# ---- a category over the size limit (filter-list behaviour, any targets) ----
 
 def _huge(monkeypatch, name="Huge"):
     """A category over the size limit (lowered to 1 domain)."""
@@ -201,84 +292,27 @@ def _link(schedule_id, category_id):
     _exec("INSERT INTO schedule_categories (schedule_id, category_id) VALUES (?, ?)", (schedule_id, category_id))
 
 
-def test_detail_flags_each_category_too_large_for_a_schedule_not_for_everyone(signed_in, monkeypatch):
-    huge = _huge(monkeypatch)
-    social = _category("Social")
-    school = make_schedule("School")
-    body = signed_in.get(f"/api/v1/schedules/{school}").get_json()
-    assert body["all_categories"] == [{"id": huge, "name": "Huge", "over_threshold": True},
-                                      {"id": social, "name": "Social", "over_threshold": False}]
-    assert body["max_scoped"] == 1
-
-
-def test_saving_a_too_large_category_on_a_schedule_not_for_everyone_is_refused(signed_in, monkeypatch):
-    # internal #256 follow-up: AdGuard can switch a list that size on only for the
-    # whole house, so on this schedule it would be saved and never blocked.
+def test_a_schedule_for_some_people_keeps_a_category_of_any_size(signed_in, monkeypatch):
     huge = _huge(monkeypatch)
     social = _category("Social")
     alex = make_user("kid1")
     school = make_schedule("School")
-    error = _err(_put(signed_in, school, name="School days", access={**NOBODY, "user_ids": [alex]},
-                      category_ids=[huge, social]), 409)
-    assert error["code"] == "schedules.categories.too_large"
-    assert error["params"] == {"names": "Huge", "max": 1}
-    assert _q("SELECT name FROM schedules") == [("School",)]
-    assert _q("SELECT COUNT(*) FROM schedule_users") == [(0,)]
-    assert _q("SELECT COUNT(*) FROM schedule_categories") == [(0,)]
-    assert _put(signed_in, school, access=EVERYONE, category_ids=[huge, social]).status_code == 200
+    assert _put(signed_in, school, name="School days", access={**NOBODY, "user_ids": [alex]},
+                category_ids=[huge, social]).status_code == 200
     assert _q("SELECT category_id FROM schedule_categories ORDER BY category_id") == [(huge,), (social,)]
+    assert _q("SELECT user_id FROM schedule_users") == [(alex,)]
 
 
-def test_a_schedule_with_a_too_large_category_cannot_be_moved_off_everyone(signed_in, monkeypatch):
+def test_bulk_access_moves_schedules_with_a_large_category_off_everyone(signed_in, monkeypatch):
     huge = _huge(monkeypatch)
-    alex = make_user("kid1")
-    house = make_schedule("House", is_global=1)
-    _link(house, huge)
-    error = _err(_put(signed_in, house, name="House", access={**NOBODY, "user_ids": [alex]}), 409)
-    assert error["code"] == "schedules.categories.too_large"
-    assert _q("SELECT is_global FROM schedules") == [(1,)]
-    assert _q("SELECT COUNT(*) FROM schedule_users") == [(0,)]
-
-
-def test_a_full_lockout_keeping_a_too_large_category_is_refused_until_it_is_taken_off(signed_in, monkeypatch):
-    # The lockout form sends no categories, so the saved ones are what count;
-    # an unrelated save of a schedule a category grew too large on is refused
-    # too, naming it, rather than going on silently not blocking it.
-    huge = _huge(monkeypatch)
-    school = make_schedule("School", lockout_all=1)
-    _link(school, huge)
-    error = _err(_put(signed_in, school, lockout_all=True, category_ids=None), 409)
-    assert error["code"] == "schedules.categories.too_large" and error["params"]["names"] == "Huge"
-    assert _put(signed_in, school, lockout_all=False, category_ids=[]).status_code == 200
-    assert _put(signed_in, school, lockout_all=True, category_ids=None).status_code == 200
-    assert _q("SELECT COUNT(*) FROM schedule_categories") == [(0,)]
-
-
-def test_bulk_access_skips_and_names_schedules_with_a_too_large_category(signed_in, monkeypatch):
-    huge = _huge(monkeypatch)
-    social = _category("Social")
     tvs = make_group("TVs")
     house = make_schedule("House", is_global=1)
-    night = make_schedule("Night", is_global=1)
-    school = make_schedule("School", is_global=1)
     _link(house, huge)
-    _link(night, huge)
-    _link(school, social)
     notice = signed_in.post("/api/v1/schedules/bulk-access",
-                            json={"ids": [house, night, school], "access": {**NOBODY, "group_ids": [tvs]}}
-                            ).get_json()["notice"]
-    assert notice["code"] == "schedules.bulk_access.done" and notice["params"] == {"count": 1}
-    assert notice["level"] == "success"
-    assert notice["followup"]["code"] == "schedules.bulk_access.skipped_too_large"
-    assert notice["followup"]["params"] == {"names": "House, Night", "max": 1}
-    assert _q("SELECT schedule_id FROM schedule_groups") == [(school,)]
-    assert _q("SELECT id, is_global FROM schedules ORDER BY id") == [(house, 1), (night, 1), (school, 0)]
-    only_huge = signed_in.post("/api/v1/schedules/bulk-access",
-                               json={"ids": [house], "access": {**NOBODY, "group_ids": [tvs]}}).get_json()["notice"]
-    assert only_huge["level"] == "error" and only_huge["followup"]["level"] == "error"
-    everyone = signed_in.post("/api/v1/schedules/bulk-access",
-                              json={"ids": [house, school], "access": EVERYONE}).get_json()["notice"]
-    assert everyone["params"] == {"count": 2} and "followup" not in everyone
+                            json={"ids": [house], "access": {**NOBODY, "group_ids": [tvs]}}).get_json()["notice"]
+    assert (notice["code"], notice["params"], notice["level"]) == ("schedules.bulk_access.done", {"count": 1}, "success")
+    assert "followup" not in notice
+    assert _q("SELECT schedule_id FROM schedule_groups") == [(house,)]
 
 
 # ---- copy / delete / bulk / csv ----

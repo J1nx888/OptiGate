@@ -17,7 +17,9 @@ Where the state is stored:
   both, and creates or stashes the integration's domain rows.
 
 The entries are data and SQL only. This module imports no integration's
-own module, so each of those can import this one. Stdlib only: it is
+own module, so each of those can import this one. An integration in its
+own folder (common/integration_folders.py) brings its entry in its
+registry.py; those follow the built-in ones, by folder name. Stdlib only: it is
 copied into the proxy image, which has no pip.
 """
 from __future__ import annotations
@@ -27,9 +29,7 @@ from dataclasses import dataclass
 from urllib.parse import quote
 
 import db
-
-# Tile content types (the internal design notes, "Service tiles").
-CONTENT_TYPES = ("video", "streaming", "live", "chat", "games", "learning")
+import integration_folders
 
 # Where a person's tile leads: the Watch page on this install, or the
 # service's own site.
@@ -38,6 +38,83 @@ TILE_SITE = "site"
 
 YOUTUBE = "youtube"
 CRUNCHYROLL = "crunchyroll"
+
+
+@dataclass(frozen=True)
+class Embed:
+    """The network facts of an integration watched through its embedded
+    player on the Watch page. The proxy decrypts the player's host only,
+    and only while the integration is on and someone is switched on
+    (integration_switch.sync_embed_domain()); a switched-on person's
+    devices are denied the service's own sites at DNS."""
+    # The embedded player's host name, the only one of the service that
+    # OptiGate decrypts; authz_helper routes requests to it by this name.
+    host: str
+    # Its `domains` row: the escaped pattern and the note shown with it.
+    domain_pattern: str
+    domain_note: str
+    # Exact host names denied at DNS for a switched-on person's devices.
+    # Never a wildcard.
+    site_hosts: tuple[str, ...]
+    # The hosts whose block by the household's own rules (a category, an
+    # active schedule, the Domains page) means the service is blocked for
+    # a device right now, in the order that names the cause best
+    # (site_policy.SitePolicy.first_block()). The Watch page is blocked
+    # too, and the player's host is denied at DNS.
+    blocking_hosts: tuple[str, ...]
+    # The proxy must decrypt the player's host to check each request; a
+    # device it can't decrypt for is denied the player at DNS.
+    needs_bump: bool = True
+    # A device the Watch page may play on gets an address-lookup allow
+    # rule for the player's host, so the DNS server's safe search doesn't
+    # rewrite it (YouTube: Restricted Mode refuses approved videos).
+    safe_search_exempt: bool = False
+    # The service's own domains: a category entry for one of them, or for
+    # a name under one, is the service's portion of that category, which
+    # a parent can stop a broad category from blocking for switched-on
+    # people (common/integration_categories.py). Empty: no such choice.
+    owned_domains: tuple[str, ...] = ()
+    # What the Watch page's player needs resolved, each with the names
+    # under it, when an unticked category is a large one that yields to a
+    # bypass (dns_rules.CategoryScopeBypassRules): never one of `site_hosts`.
+    playback_hosts: tuple[str, ...] = ()
+    # The setting holding the unticked categories' ids (a JSON list).
+    category_skips_setting: str | None = None
+
+    def dns_deny_hosts(self, bump_ok: bool, blocked_now: bool = False) -> tuple[str, ...]:
+        """The host names DNS denies a device of a switched-on person:
+        the service's sites, always; the player's host too when the proxy
+        can't check it on this device or the service is blocked for it
+        right now. Every DNS engine asks here."""
+        if (self.needs_bump and not bump_ok) or blocked_now:
+            return self.site_hosts + (self.host,)
+        return self.site_hosts
+
+
+@dataclass(frozen=True)
+class Site:
+    """The network facts of an integration used on the service's own
+    website, whose host the proxy decrypts so the integration's check can
+    decide individual requests there. Like a player's host, it is
+    decrypted only while the integration is on and someone is switched on
+    (integration_switch.sync_embed_domain()), and the integration's own
+    check decides every request to it (authz_helper's _HOST_DECISIONS)."""
+    # The site's host name, the one OptiGate decrypts; authz_helper routes
+    # requests to it by this name.
+    host: str
+    # Its `domains` row: the escaped pattern and the note shown with it.
+    domain_pattern: str
+    domain_note: str
+    # Other hosts serving what the check decides (the service's sites for
+    # other countries, or where its app gets the same content unchecked):
+    # exact lower-case names denied at DNS on every device of a switched-on
+    # person. Never a host the site itself needs.
+    denied_hosts: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        for name in self.denied_hosts:
+            if name == self.host or name.endswith(f".{self.host}"):
+                raise ValueError(f"{self.host!r}: the site itself can't be a denied host: {name!r}")
 
 
 @dataclass(frozen=True)
@@ -67,8 +144,26 @@ class Integration:
     # dropped, and the Kids Dashboard's CSP allows exactly these.
     image_hosts: tuple[str, ...] = ()
     # What the Kids Dashboard lists as approved for a person, by kind
-    # (internal #226). Each needs a source in dashboard/services/approved_lists.py.
+    # (internal #226). Each needs a source in dashboard/services/approved_lists.py
+    # or the folder's approved_list.py.
     approved_kinds: tuple[str, ...] = ()
+    # Watched through an embedded player on the Watch page: its network
+    # facts. None for an integration used on the service's own site.
+    embed: Embed | None = None
+    # Used on the service's own site, whose host OptiGate decrypts and
+    # the integration's own check decides: its network facts. Never set
+    # together with `embed`.
+    site: Site | None = None
+
+    def __post_init__(self) -> None:
+        if self.embed is not None and self.site is not None:
+            raise ValueError(f"{self.key!r}: an integration has an embedded player or a site, not both")
+
+    @property
+    def decrypted(self) -> Embed | Site | None:
+        """The one host of the service OptiGate decrypts for it, with its
+        domains row: its player's or its site's. None when it has neither."""
+        return self.embed or self.site
 
     def item_url(self, kind: str, target_id: str) -> str | None:
         template = dict(self.item_links).get(kind)
@@ -76,7 +171,7 @@ class Integration:
         return template.format(id=quote(target_id, safe="")) if template else None
 
 
-_REGISTRY: tuple[Integration, ...] = (
+_BUILT_IN: tuple[Integration, ...] = (
     Integration(
         key=YOUTUBE,
         name="YouTube",
@@ -87,13 +182,41 @@ _REGISTRY: tuple[Integration, ...] = (
         tile_kind=TILE_WATCH_PAGE,
         site_url=None,
         admin_path="integrations/youtube",
-        item_links=(("channel", "/watch#channel={id}"), ("video", "/watch#video={id}")),
+        # "live": a channel's live streams turned on (internal #310).
+        item_links=(("channel", "/watch#channel={id}"), ("video", "/watch#video={id}"),
+                    ("live", "/watch#channel={id}")),
         admin_links=(
             ("channel", "https://www.youtube.com/channel/{id}"),
             ("video", "https://www.youtube.com/watch?v={id}"),
         ),
         image_hosts=("i.ytimg.com", "yt3.ggpht.com"),
         approved_kinds=("channel", "video"),
+        embed=Embed(
+            host="www.youtube-nocookie.com",
+            domain_pattern=r"www\.youtube-nocookie\.com",
+            domain_note=(
+                "YouTube's embedded player: the only YouTube host OptiGate decrypts, so the "
+                "Watch page can check each video (Integrations > YouTube)."
+            ),
+            # Never a YouTube Kids host: the YouTube Kids app uses
+            # s.youtube.com (design finding 17), and the integration must
+            # only ever affect YouTube itself. The last three play any
+            # video without the integration's check (internal #823).
+            site_hosts=("youtube.com", "www.youtube.com", "m.youtube.com",
+                        "music.youtube.com", "youtube.googleapis.com", "www.youtubeeducation.com"),
+            blocking_hosts=("www.youtube.com", "www.youtube-nocookie.com"),
+            safe_search_exempt=True,
+            # A category can carry YouTube (the YouTube blocked service, a
+            # broad Entertainment list); a parent can untick it on
+            # Integrations > YouTube. The Watch page's player needs the
+            # nocookie player, the video streams, thumbnails and avatars
+            # (design finding 8); youtube.com must be here too, or a category
+            # listing it would still count as blocking the Watch page
+            # (blocking_hosts). Never a YouTube Kids domain.
+            owned_domains=("youtube.com", "youtube-nocookie.com", "googlevideo.com", "ytimg.com", "ggpht.com"),
+            playback_hosts=("www.youtube-nocookie.com", "googlevideo.com", "ytimg.com", "ggpht.com"),
+            category_skips_setting="yt_category_skips",
+        ),
     ),
     Integration(
         key=CRUNCHYROLL,
@@ -110,6 +233,23 @@ _REGISTRY: tuple[Integration, ...] = (
         approved_kinds=("show",),
     ),
 )
+
+
+def _with_folders(built_in: tuple[Integration, ...]) -> tuple[Integration, ...]:
+    """The built-in entries, then each integration folder's. A folder's
+    entry must carry its folder's name as key, and no key may repeat."""
+    entries = list(built_in)
+    for name, module in integration_folders.FOLDERS.modules("registry"):
+        entry = module.INTEGRATION
+        if entry.key != name:
+            raise ValueError(f"integrations/{name}/registry.py: the key must be {name!r}, not {entry.key!r}")
+        if any(known.key == name for known in entries):
+            raise ValueError(f"integrations/{name}: an integration with key {name!r} already exists")
+        entries.append(entry)
+    return tuple(entries)
+
+
+_REGISTRY = _with_folders(_BUILT_IN)
 _BY_KEY = {entry.key: entry for entry in _REGISTRY}
 
 
@@ -121,6 +261,51 @@ def get(key: str) -> Integration:
     """The entry for `key`. An unknown key is a programming error: raises
     KeyError, never "off"."""
     return _BY_KEY[key]
+
+
+def embedded() -> tuple[Integration, ...]:
+    """The integrations watched through an embedded player, in registry
+    order."""
+    return tuple(entry for entry in _REGISTRY if entry.embed is not None)
+
+
+def with_site() -> tuple[Integration, ...]:
+    """The integrations used on the service's own website (Site), in
+    registry order."""
+    return tuple(entry for entry in _REGISTRY if entry.site is not None)
+
+
+def by_embed_host(host: str) -> Integration | None:
+    """The integration whose embedded player is served from `host`, or
+    None."""
+    host = host.lower().rstrip(".")
+    return next((entry for entry in embedded() if entry.embed.host == host), None)
+
+
+def decrypting() -> tuple[Integration, ...]:
+    """The integrations with a host OptiGate decrypts for them (a player's
+    or a site's), in registry order. Each has its own check in the proxy."""
+    return tuple(entry for entry in _REGISTRY if entry.decrypted is not None)
+
+
+def by_decrypted_host(host: str) -> Integration | None:
+    """The integration whose player or site is served from `host`, or
+    None. The proxy routes that host's requests to its check."""
+    host = host.lower().rstrip(".")
+    return next((entry for entry in decrypting() if entry.decrypted.host == host), None)
+
+
+def by_domain_pattern(pattern: str | None) -> Integration | None:
+    """The integration whose decrypted host's `domains` row has `pattern`,
+    or None. A row's pattern also matches the host's subdomains, so a
+    request is routed by the row it matched, not only by its exact host."""
+    return next((entry for entry in decrypting() if entry.decrypted.domain_pattern == pattern), None)
+
+
+def decrypted_patterns() -> frozenset[str]:
+    """The `domains` patterns of every integration's decrypted host: rows
+    the switch keeps in step, never an admin's own."""
+    return frozenset(entry.decrypted.domain_pattern for entry in decrypting())
 
 
 def enabled(conn: sqlite3.Connection, key: str) -> bool:

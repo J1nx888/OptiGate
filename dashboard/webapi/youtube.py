@@ -30,6 +30,11 @@ def register(bp) -> None:
     def youtube_view():
         return jsonify(youtube.view(context.conn()))
 
+    @bp.put("/integrations/youtube/categories")
+    def youtube_categories():
+        body = payload.json_body()
+        return responses.notice(youtube.set_categories(context.conn(), body.id_set("unticked")))
+
     @bp.get("/integrations/youtube/usage")
     def youtube_usage():
         return jsonify(youtube.usage(context.conn()))
@@ -82,11 +87,6 @@ def register(bp) -> None:
         body = payload.json_body()
         return responses.notice(youtube.set_channel_access(context.conn(), channel_id, body.access()))
 
-    @bp.put("/integrations/youtube/channels/<channel_id>/shorts")
-    def youtube_channel_shorts(channel_id: str):
-        body = payload.json_body()
-        return responses.notice(youtube.set_channel_shorts(context.conn(), channel_id, body.flag("include_shorts")))
-
     @bp.put("/integrations/youtube/channels/<channel_id>/content")
     def youtube_channel_content(channel_id: str):
         body = payload.json_body()
@@ -95,8 +95,14 @@ def register(bp) -> None:
 
     @bp.put("/integrations/youtube/channels/<channel_id>/live")
     def youtube_channel_live(channel_id: str):
+        # Who the live streams are on for (internal #310); nobody = off.
         body = payload.json_body()
-        return responses.notice(youtube.set_channel_live(context.conn(), channel_id, body.flag("include_live")))
+        return responses.notice(youtube.set_channel_live(context.conn(), channel_id, body.access()))
+
+    @bp.put("/integrations/youtube/people/<int:user_id>/live/<channel_id>")
+    def youtube_person_live(user_id: int, channel_id: str):
+        body = payload.json_body()
+        return responses.notice(youtube.set_person_live(context.conn(), user_id, channel_id, body.flag("on")))
 
     @bp.delete("/integrations/youtube/channels/<channel_id>")
     def youtube_remove_channel(channel_id: str):
@@ -147,7 +153,7 @@ def register(bp) -> None:
     @bp.post("/integrations/youtube/requests/<int:request_id>/decision")
     def youtube_decide(request_id: int):
         body = payload.json_body()
-        action = body.choice("action", ("approve_video", "approve_channel", "decline"))
+        action = body.choice("action", ("approve_video", "approve_channel", "approve_live", "decline"))
         access = body.access() if body.raw("access") is not None else None
         return responses.notice(youtube.decide_request(
             context.conn(), request_id, action, note=body.text("note", max_len=300), access=access,

@@ -10,6 +10,8 @@ const session = {
   csrf_token: 'csrf-123',
   expires_at: '2026-10-06T00:00:00Z',
   idle_timeout_seconds: 43200,
+  remote: false,
+  admin_phone: null,
 };
 
 /** Runs the request interceptors the auth store installed, without a network call. */

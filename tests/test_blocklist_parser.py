@@ -2,7 +2,15 @@
 hostlist formats it accepts (see that module's docstring for the formats)."""
 from __future__ import annotations
 
+import time
+
+import pytest
+
 import blocklist_parser
+
+LONG = 100_000
+# A regex over the spaces needed about 10 seconds for each of these lines, and hours at ten times the length.
+LONG_LINE_SECONDS = 2.0
 
 
 def test_adguard_format():
@@ -176,3 +184,29 @@ def test_v2fly_bare_at_token_with_no_host_is_skipped():
 def test_v2fly_attribute_strip_does_not_break_hosts_or_adguard_lines():
     text = "0.0.0.0 tracker.example.com @ads\n||beacon.example.org^ @ads\n"
     assert blocklist_parser.parse_hostlist(text) == ["tracker.example.com", "beacon.example.org"]
+
+
+def test_a_hosts_file_header_gives_no_domains():
+    """internal #463: addresses and this machine's own names are not sites."""
+    text = (
+        "127.0.0.1 localhost localhost.localdomain\n"
+        "0.0.0.0 0.0.0.0\n"
+        "||10.0.0.1^\n"
+        "192.168.1.200\n"
+        "0.0.0.0 ads.example.com\n"
+    )
+    assert blocklist_parser.parse_hostlist(text) == ["ads.example.com"]
+
+
+@pytest.mark.parametrize("line", [
+    "a.example" + " " * LONG + "b.example", "a.example" + " @tag" * LONG + " b", "a.example" + "\t" * LONG + "@",
+], ids=["spaces", "tags", "tabs"])
+def test_one_long_line_does_not_hold_up_the_list(line):
+    started = time.perf_counter()
+
+    assert blocklist_parser.parse_hostlist(f"{line}\nexample.com\n") == ["example.com"]
+    assert time.perf_counter() - started < LONG_LINE_SECONDS
+
+
+def test_spaces_before_an_attribute_tag_do_not_matter():
+    assert blocklist_parser.parse_hostlist("domain:example.com \t  @ads   @cn  \n") == ["example.com"]

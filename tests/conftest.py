@@ -53,7 +53,7 @@ import pytest  # noqa: E402
 @pytest.fixture(autouse=True)
 def _stored_secrets_key(monkeypatch, tmp_path_factory):
     """Each test gets its own key file for common/stored_secrets.py, so the
-    AdGuard password and YouTube key are stored encrypted as in production
+    stored secrets (the YouTube key, ...) are encrypted as in production
     (internal #176) and no test touches /secrets."""
     import stored_secrets
     monkeypatch.setenv("OG_SECRETS_KEY_PATH", str(tmp_path_factory.mktemp("secrets") / "stored-secrets.key"))
@@ -74,23 +74,12 @@ def _cheap_password_hashing(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def reset_adguard_credential_source():
-    """controller/main.py installs a process-wide credential source in
-    common/adguard_client (internal #81); never let one test's leak into another."""
-    yield
-    import sys
-    module = sys.modules.get("adguard_client")
-    if module is not None:
-        module.set_credential_source(None)
-
-
-@pytest.fixture(autouse=True)
 def block_network(monkeypatch):
     """No test in this suite may make a real network call. The network entry
     points in this codebase are cr_api._OPENER.open,
     category_fetch._OPENER.open, yt_api._OPENER.open /
-    yt_api._PROBE_OPENER.open, and services.youtube_assets._OPENER.open
-    (each module builds its own urllib opener;
+    yt_api._PROBE_OPENER.open, services.youtube_assets._OPENER.open and
+    technitium_client._OPENER.open (each module builds its own urllib opener;
     everything else goes through the shared SQLite file) -- patch those
     directly rather than the stdlib `socket` module: replacing socket.socket
     globally breaks `ssl.py`'s `class SSLSocket(socket):` the moment anything
@@ -103,9 +92,16 @@ def block_network(monkeypatch):
     category_catalog_sync must monkeypatch category_fetch._OPENER.open (or
     category_fetch._fetch) explicitly; anything exercising yt_api must
     monkeypatch yt_api._OPENER.open (and _PROBE_OPENER.open for the Shorts
-    probe) explicitly."""
+    probe) explicitly; anything exercising technitium_client must
+    monkeypatch technitium_client._OPENER.open explicitly. Every other
+    urllib opener (an integration folder's client, internal #152) is blocked
+    through OpenerDirector.open; its tests patch that module's
+    _OPENER.open."""
+    import urllib.request
+
     import cr_api
     import category_fetch
+    import technitium_client
     import yt_api
     from services import youtube_assets
 
@@ -114,8 +110,9 @@ def block_network(monkeypatch):
             "Network access attempted during a Tier-1 test. Mock the call "
             "instead (see cr_api._OPENER.open / SeriesResolver._get_json, "
             "category_fetch._OPENER.open / category_fetch._fetch, "
-            "yt_api._OPENER.open / yt_api._PROBE_OPENER.open, or "
-            "services.youtube_assets._OPENER.open)."
+            "yt_api._OPENER.open / yt_api._PROBE_OPENER.open, "
+            "services.youtube_assets._OPENER.open, or "
+            "technitium_client._OPENER.open)."
         )
 
     monkeypatch.setattr(cr_api._OPENER, "open", _blocked)
@@ -123,6 +120,37 @@ def block_network(monkeypatch):
     monkeypatch.setattr(yt_api._OPENER, "open", _blocked)
     monkeypatch.setattr(yt_api._PROBE_OPENER, "open", _blocked)
     monkeypatch.setattr(youtube_assets._OPENER, "open", _blocked)
+    monkeypatch.setattr(technitium_client._OPENER, "open", _blocked)
+    # Every other urllib opener, an integration folder's own among them
+    # (internal #152): a test patches its module's _OPENER.open, which wins over
+    # this.
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", _blocked)
+    # Without a token the dashboard never builds a Technitium client; a test
+    # that wants one calls technitium_fakes.use_token() and installs
+    # technitium_fakes.FakeTechnitiumApi. (The null device holds no token.)
+    monkeypatch.setenv("TECHNITIUM_API_TOKEN_FILE", os.devnull)
+    # The proxy's Restricted Mode addresses (internal #336) are looked up over
+    # UDP on a thread: here nothing answers, at once. A test that wants
+    # them replaces yt_restricted.ADDRESSES with its own resolver.
+    import yt_restricted
+    monkeypatch.setattr(yt_restricted, "ADDRESSES", yt_restricted.RestrictedModeAddresses(
+        resolve=lambda name: None, start=lambda work: work()))
+
+
+@pytest.fixture(autouse=True)
+def _keep_loaded_folders():
+    """A test's temporary integration folder replaces the real folders'
+    modules in sys.modules (IntegrationFolders._package); put the real
+    ones back after every test, so a later test patches the modules the
+    app's routes use, whatever order the tests run in."""
+    from integration_folders import IntegrationFolders
+    package = IntegrationFolders.PACKAGE
+    saved = {name: module for name, module in sys.modules.items()
+             if name == package or name.startswith(package + ".")}
+    yield
+    for name in [n for n in sys.modules if n == package or n.startswith(package + ".")]:
+        del sys.modules[name]
+    sys.modules.update(saved)
 
 
 @pytest.fixture(autouse=True)

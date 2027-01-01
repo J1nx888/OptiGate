@@ -1,0 +1,478 @@
+{
+  "youtube": {
+    "body": {
+      "api_key_set": false,
+      "blocked": [
+        {
+          "channel_id": null,
+          "channel_title": null,
+          "created_at": "<ts>",
+          "kind": "channel",
+          "target_id": "UCdddddddddddddddddddddd",
+          "title": "Blocked Channel"
+        }
+      ],
+      "categories": [
+        {
+          "blocks": true,
+          "id": 1,
+          "name": "Video"
+        }
+      ],
+      "channels": [
+        {
+          "access": {
+            "device_ids": [],
+            "group_ids": [],
+            "is_global": false,
+            "user_ids": [
+              1
+            ]
+          },
+          "channel_id": "UCaaaaaaaaaaaaaaaaaaaaaa",
+          "handle": "@AvaOnly",
+          "include_live": false,
+          "include_shorts": false,
+          "include_videos": true,
+          "last_synced_at": "<ts>",
+          "live_access": {
+            "device_ids": [],
+            "group_ids": [],
+            "is_global": false,
+            "user_ids": []
+          },
+          "older_videos": "loading",
+          "sync_error": null,
+          "thumbnail_url": null,
+          "title": "Ava Only",
+          "video_count": 1
+        },
+        {
+          "access": {
+            "device_ids": [],
+            "group_ids": [],
+            "is_global": true,
+            "user_ids": []
+          },
+          "channel_id": "UC_x5XG1OV2P6uZZ5FSM9Ttw",
+          "handle": "@Blender",
+          "include_live": false,
+          "include_shorts": true,
+          "include_videos": true,
+          "last_synced_at": "<ts>",
+          "live_access": {
+            "device_ids": [],
+            "group_ids": [],
+            "is_global": false,
+            "user_ids": []
+          },
+          "older_videos": "loading",
+          "sync_error": null,
+          "thumbnail_url": null,
+          "title": "Blender",
+          "video_count": 3
+        },
+        {
+          "access": {
+            "device_ids": [],
+            "group_ids": [],
+            "is_global": true,
+            "user_ids": []
+          },
+          "channel_id": "UCdddddddddddddddddddddd",
+          "handle": "@BlockedChannel",
+          "include_live": false,
+          "include_shorts": false,
+          "include_videos": true,
+          "last_synced_at": "<ts>",
+          "live_access": {
+            "device_ids": [],
+            "group_ids": [],
+            "is_global": false,
+            "user_ids": []
+          },
+          "older_videos": "loading",
+          "sync_error": null,
+          "thumbnail_url": null,
+          "title": "Blocked Channel",
+          "video_count": 1
+        },
+        {
+          "access": {
+            "device_ids": [],
+            "group_ids": [],
+            "is_global": true,
+            "user_ids": []
+          },
+          "channel_id": "UCcccccccccccccccccccccc",
+          "handle": "@LiveShow",
+          "include_live": true,
+          "include_shorts": false,
+          "include_videos": true,
+          "last_synced_at": "<ts>",
+          "live_access": {
+            "device_ids": [],
+            "group_ids": [],
+            "is_global": true,
+            "user_ids": []
+          },
+          "older_videos": "loading",
+          "sync_error": null,
+          "thumbnail_url": null,
+          "title": "Live Show",
+          "video_count": 2
+        },
+        {
+          "access": {
+            "device_ids": [],
+            "group_ids": [],
+            "is_global": true,
+            "user_ids": []
+          },
+          "channel_id": "UCbbbbbbbbbbbbbbbbbbbbbb",
+          "handle": "@ShortsOnly",
+          "include_live": false,
+          "include_shorts": true,
+          "include_videos": false,
+          "last_synced_at": "<ts>",
+          "live_access": {
+            "device_ids": [],
+            "group_ids": [],
+            "is_global": false,
+            "user_ids": []
+          },
+          "older_videos": "loading",
+          "sync_error": null,
+          "thumbnail_url": null,
+          "title": "Shorts Only",
+          "video_count": 1
+        }
+      ],
+      "enabled": true,
+      "key_check": null,
+      "people": [
+        {
+          "devices": [
+            {
+              "bump_eligible": true,
+              "id": 1,
+              "label": "Tablet"
+            }
+          ],
+          "display_name": "Ava",
+          "enabled": true,
+          "id": 1,
+          "include_shorts": true,
+          "search_bonus_today": 0,
+          "search_daily_limit": 10,
+          "search_enabled": true,
+          "searches_today": 0
+        },
+        {
+          "devices": [
+            {
+              "bump_eligible": false,
+              "id": 2,
+              "label": "Laptop"
+            }
+          ],
+          "display_name": "Ben",
+          "enabled": true,
+          "id": 2,
+          "include_shorts": false,
+          "search_bonus_today": 0,
+          "search_daily_limit": 10,
+          "search_enabled": false,
+          "searches_today": 0
+        },
+        {
+          "devices": [
+            {
+              "bump_eligible": true,
+              "id": 3,
+              "label": "Tablet"
+            }
+          ],
+          "display_name": "Cal",
+          "enabled": true,
+          "id": 3,
+          "include_shorts": false,
+          "search_bonus_today": 0,
+          "search_daily_limit": 10,
+          "search_enabled": false,
+          "searches_today": 0
+        },
+        {
+          "devices": [
+            {
+              "bump_eligible": true,
+              "id": 4,
+              "label": "Tablet"
+            }
+          ],
+          "display_name": "Dee",
+          "enabled": false,
+          "id": 4,
+          "include_shorts": false,
+          "search_bonus_today": 0,
+          "search_daily_limit": 10,
+          "search_enabled": false,
+          "searches_today": 0
+        }
+      ],
+      "requests": [
+        {
+          "channel_id": null,
+          "channel_title": null,
+          "created_at": "<ts>",
+          "decided_at": null,
+          "expired": false,
+          "id": 1,
+          "kind": "video",
+          "live_starts_at": null,
+          "live_state": null,
+          "parent_note": null,
+          "previous": null,
+          "requester": {
+            "device_id": 1,
+            "name": "Ava",
+            "user_id": 1
+          },
+          "status": "pending",
+          "target_id": "dQw4w9WgXcQ",
+          "thumbnail_url": null,
+          "title": "Never Gonna"
+        },
+        {
+          "channel_id": null,
+          "channel_title": null,
+          "created_at": "<ts>",
+          "decided_at": "<ts>",
+          "expired": false,
+          "id": 2,
+          "kind": "channel",
+          "live_starts_at": null,
+          "live_state": null,
+          "parent_note": "ok",
+          "previous": null,
+          "requester": {
+            "device_id": 1,
+            "name": "Ava",
+            "user_id": 1
+          },
+          "status": "declined",
+          "target_id": "UCffffffffffffffffffffff",
+          "thumbnail_url": null,
+          "title": "Some Channel"
+        },
+        {
+          "channel_id": null,
+          "channel_title": null,
+          "created_at": "<ts>",
+          "decided_at": "<ts>",
+          "expired": false,
+          "id": 3,
+          "kind": "video",
+          "live_starts_at": null,
+          "live_state": null,
+          "parent_note": "ok",
+          "previous": null,
+          "requester": {
+            "device_id": 1,
+            "name": "Ava",
+            "user_id": 1
+          },
+          "status": "approved",
+          "target_id": "directVID01",
+          "thumbnail_url": null,
+          "title": "Directly Approved"
+        }
+      ],
+      "required_domains": [
+        {
+          "id": 1,
+          "is_regex": false,
+          "mode": "bump",
+          "note": "YouTube's embedded player: the only YouTube host OptiGate decrypts, so the Watch page can check each video (Integrations > YouTube).",
+          "pattern": "www\\.youtube-nocookie\\.com",
+          "pattern_display": "www.youtube-nocookie.com"
+        }
+      ],
+      "setting_limits": {
+        "channel_video_limit": {
+          "max": 20000,
+          "min": 200
+        },
+        "quota_daily_limit": {
+          "max": 1000000,
+          "min": 100
+        },
+        "search_quota_daily": {
+          "max": 100000,
+          "min": 1
+        },
+        "search_retention_days": {
+          "max": 30,
+          "min": 1
+        },
+        "sync_interval_hours": {
+          "max": 24,
+          "min": 1
+        }
+      },
+      "settings": {
+        "channel_video_limit": 5000,
+        "quota_daily_limit": 10000,
+        "search_quota_daily": 100,
+        "search_retention_days": 5,
+        "sync_interval_hours": 3
+      },
+      "sync": {
+        "last_error": null,
+        "last_sync_at": null
+      },
+      "unwatched": [],
+      "videos": [
+        {
+          "access": {
+            "device_ids": [],
+            "group_ids": [],
+            "is_global": false,
+            "user_ids": [
+              1
+            ]
+          },
+          "channel_title": null,
+          "embeddable": true,
+          "is_short": 0,
+          "thumbnail_url": null,
+          "title": "Directly Approved",
+          "video_id": "directVID01"
+        }
+      ],
+      "watch_url": "https://optigate.home/watch"
+    },
+    "status": 200
+  },
+  "youtube_usage": {
+    "body": {
+      "by_purpose": {
+        "approval": 0,
+        "resolve": 0,
+        "search": 0,
+        "sync": 0
+      },
+      "daily_limit": 10000,
+      "exhausted": false,
+      "history": [
+        {
+          "approval": 0,
+          "day": "<ts>",
+          "resolve": 0,
+          "search": 0,
+          "sync": 0
+        },
+        {
+          "approval": 0,
+          "day": "<ts>",
+          "resolve": 0,
+          "search": 0,
+          "sync": 0
+        },
+        {
+          "approval": 0,
+          "day": "<ts>",
+          "resolve": 0,
+          "search": 0,
+          "sync": 0
+        },
+        {
+          "approval": 0,
+          "day": "<ts>",
+          "resolve": 0,
+          "search": 0,
+          "sync": 0
+        },
+        {
+          "approval": 0,
+          "day": "<ts>",
+          "resolve": 0,
+          "search": 0,
+          "sync": 0
+        },
+        {
+          "approval": 0,
+          "day": "<ts>",
+          "resolve": 0,
+          "search": 0,
+          "sync": 0
+        },
+        {
+          "approval": 0,
+          "day": "<ts>",
+          "resolve": 0,
+          "search": 0,
+          "sync": 0
+        },
+        {
+          "approval": 0,
+          "day": "<ts>",
+          "resolve": 0,
+          "search": 0,
+          "sync": 0
+        },
+        {
+          "approval": 0,
+          "day": "<ts>",
+          "resolve": 0,
+          "search": 0,
+          "sync": 0
+        },
+        {
+          "approval": 0,
+          "day": "<ts>",
+          "resolve": 0,
+          "search": 0,
+          "sync": 0
+        },
+        {
+          "approval": 0,
+          "day": "<ts>",
+          "resolve": 0,
+          "search": 0,
+          "sync": 0
+        },
+        {
+          "approval": 0,
+          "day": "<ts>",
+          "resolve": 0,
+          "search": 0,
+          "sync": 0
+        },
+        {
+          "approval": 0,
+          "day": "<ts>",
+          "resolve": 0,
+          "search": 0,
+          "sync": 0
+        },
+        {
+          "approval": 0,
+          "day": "<ts>",
+          "resolve": 0,
+          "search": 0,
+          "sync": 0
+        }
+      ],
+      "last_error": null,
+      "next_reset_at": "<ts>",
+      "percent": 0,
+      "quota_day": "<ts>",
+      "search_exhausted": false,
+      "search_limit": 100,
+      "searches_used": 0,
+      "units_used": 0
+    },
+    "status": 200
+  }
+}

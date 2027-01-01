@@ -1,4 +1,6 @@
 .env
+# What setup.sh was starting when it was cut short
+.setup-unfinished
 __pycache__/
 *.pyc
 .claude/

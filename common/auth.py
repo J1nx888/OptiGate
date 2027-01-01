@@ -10,6 +10,8 @@ import hmac
 import os
 
 ITERATIONS = 260_000
+# Far above any hash this code writes; a larger count in a stored hash would stall every sign-in.
+MAX_ITERATIONS = 10 * ITERATIONS
 ALGORITHM = "pbkdf2_sha256"
 
 
@@ -20,23 +22,27 @@ def hash_password(password: str) -> str:
 
 
 def verify_password(password: str, encoded: str) -> bool:
+    """False for a wrong password and for a hash that isn't one of ours: a
+    damaged or restored value must not raise or stall (internal #463)."""
     try:
-        algorithm, iterations_s, salt, expected_hex = encoded.split("$", 3)
+        algorithm, iterations_s, salt_hex, expected_hex = encoded.split("$", 3)
         iterations = int(iterations_s)
+        salt = bytes.fromhex(salt_hex)
     except (ValueError, AttributeError):
         return False
-    if algorithm != ALGORITHM:
+    if algorithm != ALGORITHM or not 1 <= iterations <= MAX_ITERATIONS:
         return False
-    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), bytes.fromhex(salt), iterations)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iterations)
     return hmac.compare_digest(digest.hex(), expected_hex)
 
 
 def verify_admin_credentials(
     username: str, password: str, expected_username: str | None, expected_hash: str | None
 ) -> bool:
-    """The admin-credential check for `dashboard/dashboard.py`'s
-    HTTP-Basic admin login. (The captive portal's admin action used to
-    share it; that action was removed in internal #43.) Kept in one place so
+    """The admin-credential check for the admin app's sign-in
+    (`dashboard/webapi/auth_routes.py`, `POST /api/v1/auth/login`). (The
+    captive portal's admin action used to share it; that action was
+    removed in internal #43.) Kept in one place so
     exactly one function decides what counts as valid admin credentials.
 
     Deliberately takes the expected username/hash as plain arguments
@@ -54,5 +60,11 @@ def verify_admin_credentials(
     # skipping the PBKDF2 hash for a wrong username made the response
     # measurably faster, revealing the admin username (internal #79).
     password_ok = verify_password(password, expected_hash)
-    username_ok = hmac.compare_digest(username.encode("utf-8"), expected_username.encode("utf-8"))
-    return username_ok and password_ok
+    return admin_username_matches(username, expected_username) and password_ok
+
+
+def admin_username_matches(username: str, expected_username: str | None) -> bool:
+    """Constant-time, so its timing never reveals the admin username (internal #79)."""
+    if not expected_username:
+        return False
+    return hmac.compare_digest(username.encode("utf-8"), expected_username.encode("utf-8"))

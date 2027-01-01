@@ -2,7 +2,12 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 
 import { api } from '../client';
 import type { NoticeResponse, Paginated } from '../types';
-import type { AssignedDomain, Blocking } from './users';
+import { del, post, put } from '../requests';
+import type { DeviceAway } from './awayFromHome';
+import type { DeviceAlert } from './kidsAlerts';
+import type { ChildNow } from './home';
+import type { Pause, SharedPause } from './pause';
+import type { Blocking } from './users';
 
 export interface DeviceAssignment {
   kind: 'ignored' | 'user' | 'group' | 'none';
@@ -19,6 +24,11 @@ export interface DeviceRow {
   current_ip: string | null;
   network_last_seen: string | null;
   binding_source: string | null;
+  /** Seen within minutes, by the network or by the app's check-in. */
+  online: boolean;
+  last_seen_at: string | null;
+  /** The OptiGate app manages it. */
+  has_app: boolean;
   created_at: string | null;
   assignment: DeviceAssignment;
   ignored: boolean;
@@ -27,8 +37,14 @@ export interface DeviceRow {
   bump_enabled: boolean;
   bypass_login: boolean;
   group_bypass_login: boolean;
-  paused_at: string | null;
+  /** DNS-pinned connections' blocking (internal #134 phase 2): the device's own
+   *  switch, and its person's, which covers it too. */
+  dns_pin_enforce: boolean;
+  user_dns_pin_enforce: boolean;
+  pause: Pause | null;
   pending: boolean;
+  /** It lost its child or group, and nobody has said whose it is since. */
+  needs_owner: boolean;
 }
 
 export type PendingDevice = DeviceRow & {
@@ -57,10 +73,19 @@ export interface GroupRow {
   bypass_login: boolean;
 }
 
+export interface ListedGroup extends GroupRow {
+  device_count: number;
+  /** Its own sites, not everyone's. */
+  site_count: number;
+  pause: SharedPause;
+}
+
 export interface DevicesResponse extends Paginated<DeviceRow> {
   pending: PendingDevice[];
+  /** They lost their child or group, and nobody has said whose they are since. */
+  without_owner: DeviceRow[];
   spoof_quarantine: SpoofRow[];
-  groups: GroupRow[];
+  groups: ListedGroup[];
   household_paused_at: string | null;
   any_devices_exist: boolean;
   assignment_options: AssignmentOption[];
@@ -68,32 +93,32 @@ export interface DevicesResponse extends Paginated<DeviceRow> {
 
 export interface DeviceDetail extends Blocking {
   device: DeviceRow;
+  /** What is in effect for it now, the one that says most first. */
+  on_now: ChildNow['schedules'];
   assignment: string;
   assignment_options: AssignmentOption[];
-}
-
-export interface GroupMember {
-  id: number;
-  mac_address: string;
-  label: string | null;
-  ignored: boolean;
-  bypass_login: boolean;
-  paused_at: string | null;
+  alerts: DeviceAlert[];
+  /** Protection away from home (internal #214). */
+  away: DeviceAway;
+  /** Whether DNS-pinned connection checking is on, so blocking applies. */
+  dns_pinning_checking: boolean;
 }
 
 export interface GroupDetail extends Blocking {
   group: GroupRow;
-  active_schedules: { id: number; name: string; lockout_all: boolean }[];
+  /** What is in effect for it now, the one that says most first. */
+  on_now: ChildNow['schedules'];
   active_override: { id: number; schedule_name: string; expires_at: string } | null;
   override_schedules: { id: number; name: string }[];
-  pause: { device_count: number; paused_count: number };
-  members: GroupMember[];
+  pause: SharedPause;
+  members: DeviceRow[];
   addable_devices: { id: number; label: string }[];
-  global_domains: (AssignedDomain & { note: string | null })[];
 }
 
 export interface DeviceListParams {
   q: string;
+  /** "user:<id>", "groups", "none", or "" for everyone's. */
+  owner: string;
   page: number;
   per_page: number | undefined;
 }
@@ -110,8 +135,6 @@ export const deviceKeys = {
   list: (params: DeviceListParams) => [...deviceKeys.all, 'list', params] as const,
   detail: (id: number) => [...deviceKeys.all, 'detail', id] as const,
   group: (id: number) => [...deviceKeys.all, 'group', id] as const,
-  groupDomains: (id: number, page: number, perPage: number | undefined) =>
-    [...deviceKeys.all, 'group-domains', id, page, perPage] as const,
 };
 
 export function useDevicesQuery(params: DeviceListParams) {
@@ -120,17 +143,22 @@ export function useDevicesQuery(params: DeviceListParams) {
     queryFn: async () =>
       (
         await api.get<DevicesResponse>('/devices', {
-          params: { q: params.q || undefined, page: params.page, per_page: params.per_page },
+          params: { ...params, q: params.q || undefined, owner: params.owner || undefined },
         })
       ).data,
     placeholderData: keepPreviousData,
   });
 }
 
-export function useDeviceQuery(id: number) {
+/** `watchMs` re-reads the device that often while something waits on it (a
+ *  phone being set up), and only then; every view of the device sees the
+ *  change. */
+export function useDeviceQuery(id: number, watchMs?: number | false) {
   return useQuery({
     queryKey: deviceKeys.detail(id),
     queryFn: async () => (await api.get<DeviceDetail>(`/devices/${String(id)}`)).data,
+    enabled: watchMs !== false,
+    refetchInterval: watchMs ?? false,
   });
 }
 
@@ -141,30 +169,17 @@ export function useGroupQuery(id: number) {
   });
 }
 
-export const fetchGroupDomains = async (id: number, page: number, perPage: number | undefined) =>
-  (
-    await api.get<Paginated<AssignedDomain>>(`/groups/${String(id)}/domains`, {
-      params: { page, per_page: perPage },
-    })
-  ).data;
-
-const post = async (url: string, body: unknown = {}) =>
-  (await api.post<NoticeResponse>(url, body)).data;
-const put = async (url: string, body: unknown) => (await api.put<NoticeResponse>(url, body)).data;
-const del = async (url: string) => (await api.delete<NoticeResponse>(url)).data;
 const one = (id: number, action: string) => post(`/devices/${String(id)}/${action}`);
 
 export const devicesApi = {
   create: (input: { mac_address: string; label: string; assignment: string }) =>
     post('/devices', input),
-  importCsv: async (file: File) => {
-    const form = new FormData();
-    form.append('csv_file', file);
-    return (await api.post<NoticeResponse>('/devices/import', form)).data;
-  },
-  update: async ({ id, ...body }: DeviceUpdate & { id: number }) =>
+  /** What is left out stays as it is. */
+  update: async ({ id, ...body }: Partial<DeviceUpdate> & { id: number }) =>
     (await api.patch<NoticeResponse>(`/devices/${String(id)}`, body)).data,
   remove: (id: number) => del(`/devices/${String(id)}`),
+  setDnsPinning: async ({ id, enforce }: { id: number; enforce: boolean }) =>
+    (await api.put<NoticeResponse>(`/devices/${String(id)}/dns-pinning`, { enforce })).data,
   bypassLogin: (id: number) => one(id, 'bypass-login'),
   dismissPending: (id: number) => one(id, 'dismiss-pending'),
   pause: (id: number) => one(id, 'pause'),

@@ -8,3 +8,18 @@ Dockerfile      text eol=lf
 */Dockerfile    text eol=lf
 docker-compose.yml text eol=lf
 .env.example    text eol=lf
+# The DNS contract fixture is generated with LF; keep every checkout identical.
+tests/dns_contract/*.json text eol=lf
+# Hashed set files are binary; no line-ending conversion may touch them.
+tests/dns_contract/sets/*.hset binary
+# Filter-list rules files are compared byte for byte by the drift test; keep them LF.
+tests/dns_contract/sets/*.rules text eol=lf
+# Read line by line by technitium-builder; keep it LF everywhere.
+technitium/versions.json text eol=lf
+
+# Test APKs (tests/fixtures/managed_app): byte-for-byte, never converted.
+*.apk           binary
+# Windows files the phone setup kit carries (dashboard/phone_setup/).
+*.cmd           text eol=crlf
+*.ps1           text eol=crlf
+dashboard/phone_setup/*.txt text eol=crlf

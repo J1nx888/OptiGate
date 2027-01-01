@@ -15,18 +15,25 @@ import ListItemText from '@mui/material/ListItemText';
 import Toolbar from '@mui/material/Toolbar';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
+import type { ReactElement } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useLocation } from 'react-router';
 
 import { useMetaQuery } from '@/api/endpoints/meta';
-import { NAV_ITEMS, type NavItem } from '@/navigation';
+import { NAV_ITEMS, type NavGroup, type NavPage } from '@/navigation';
 import { useUiStore } from '@/stores/uiStore';
 
 import { DRAWER_COLLAPSED_WIDTH, DRAWER_WIDTH } from './constants';
 import { NavLinkTarget } from './NavLinkTarget';
-import { useHealthAlert } from './useHealthAlert';
+import { type HealthAlert, useHealthAlert, useRequestAlerts } from './navAlerts';
+import { useNavLabel } from './useNavLabel';
+import { useRouteTitleKey } from './useRouteTitleKey';
 
 const ALERT_TEXT = { error: 'error.main', warning: 'warning.main' } as const;
+
+/** What a "!" means, under the name it is on. */
+const alertStyle = (alert: HealthAlert | null) => ({
+  secondary: { color: ALERT_TEXT[alert?.color ?? 'warning'], noWrap: true },
+});
 
 interface SideNavProps {
   variant: 'permanent' | 'temporary';
@@ -36,95 +43,106 @@ interface SideNavProps {
 
 export function SideNav({ variant, open, onClose }: SideNavProps) {
   const { t } = useTranslation('nav');
-  const { pathname } = useLocation();
   const meta = useMetaQuery();
   const collapsed = useUiStore((s) => s.sidebarCollapsed) && variant === 'permanent';
   const toggleSidebar = useUiStore((s) => s.toggleSidebar);
   const openGroups = useUiStore((s) => s.openNavGroups);
   const setGroupOpen = useUiStore((s) => s.setNavGroupOpen);
   const width = collapsed ? DRAWER_COLLAPSED_WIDTH : DRAWER_WIDTH;
-  // Red for anything Health → Overview says needs fixing, amber for what's
-  // worth a look, so the admin sees it from any page.
+  // Red for anything Health says needs fixing, amber for what's worth a
+  // look, so the admin sees it from any page.
   const healthAlert = useHealthAlert();
-  // Kids' YouTube requests waiting for a parent: the same "!" on
-  // Integrations and on its YouTube page.
-  const youtubeRequests = meta.data?.youtube_pending_requests ?? 0;
+  const requests = useRequestAlerts();
+  const current = useRouteTitleKey();
+  const labelFor = useNavLabel();
 
-  const badgeFor = (item: NavItem): number | string => {
-    if (item.badge === 'pending') return meta.data?.pending_approval_count ?? 0;
+  const badgeFor = (item: NavPage): number | string => {
+    if (item.badge === 'home') return meta.data?.needs_parent ?? 0;
     if (item.badge === 'health') return healthAlert ? '!' : 0;
-    if (item.badge === 'youtube') return youtubeRequests ? '!' : 0;
+    if (item.badge === 'youtube') return meta.data?.youtube_pending_requests ? '!' : 0;
+    if (item.badge === 'requests') return requests.byFolder[item.integration ?? ''] ? '!' : 0;
     return 0;
   };
-  const badgeColor = (item: NavItem) =>
-    item.badge === 'health' ? (healthAlert?.color ?? 'error') : 'warning';
-  // Under the group's label, in the alert's colour: what the "!" means.
-  const secondaryFor = (item: NavItem) => {
-    if (!item.children) return undefined;
-    if (item.badge === 'health' && healthAlert) return healthAlert.text;
-    if (item.badge === 'youtube' && youtubeRequests)
-      return t('youtube_alert', { count: youtubeRequests });
-    return undefined;
+  // What a group's "!" means, under its label in the same colour.
+  const alertFor = (group: NavGroup): HealthAlert | null => {
+    if (group.badge === 'requests' && requests.total) {
+      return { color: 'warning', text: requests.texts.join('; ') };
+    }
+    return null;
   };
-  const secondaryColor = (item: NavItem) =>
-    item.badge === 'health' ? ALERT_TEXT[healthAlert?.color ?? 'error'] : ALERT_TEXT.warning;
+  const badgeColor = (item: NavPage) =>
+    item.badge === 'health' ? (healthAlert?.color ?? 'error') : 'warning';
 
   // Unknown until the first answer arrives: say nothing, not "Off".
-  const integrationState = (item: NavItem) =>
+  const integrationState = (item: NavPage) =>
     item.integration ? meta.data?.integrations[item.integration] : undefined;
 
-  const renderItem = (item: NavItem, depth = 0) => {
-    const label = t(item.key);
+  /** Names a button that shows only its icon. */
+  const iconTip = (label: string, button: ReactElement) =>
+    collapsed ? (
+      <Tooltip title={label} placement="right">
+        {button}
+      </Tooltip>
+    ) : (
+      button
+    );
+
+  const renderGroup = (group: NavGroup) => {
+    const active = group.children.some((page) => page.key === current);
+    const isOpen = openGroups[group.group] ?? (active || Boolean(group.startsOpen));
+    const alert = alertFor(group);
+    const label = t(`groups.${group.group}`);
+    // Icons alone have no room for a group's pages, so opening one there
+    // widens the sidebar first.
+    const toggle = () => {
+      if (collapsed) toggleSidebar();
+      setGroupOpen(group.group, collapsed || !isOpen);
+    };
+    const button = (
+      <ListItemButton
+        selected={active}
+        aria-expanded={isOpen && !collapsed}
+        aria-label={collapsed ? label : undefined}
+        onClick={toggle}
+      >
+        <ListItemIcon sx={{ minWidth: 36 }}>
+          {/* A group keeps its badge when closed. */}
+          <Badge color={alert?.color} badgeContent={alert && '!'}>
+            <FontAwesomeIcon icon={group.icon} />
+          </Badge>
+        </ListItemIcon>
+        {!collapsed && (
+          <ListItemText primary={label} secondary={alert?.text} slotProps={alertStyle(alert)} />
+        )}
+        {!collapsed && <FontAwesomeIcon icon={isOpen ? faChevronDown : faChevronRight} size="xs" />}
+      </ListItemButton>
+    );
+    return (
+      <li key={group.group}>
+        {iconTip(label, button)}
+        <Collapse in={isOpen && !collapsed} unmountOnExit>
+          <List disablePadding>{group.children.map((page) => renderPage(page, true))}</List>
+        </Collapse>
+      </li>
+    );
+  };
+
+  const renderPage = (item: NavPage, nested = false) => {
+    const label = labelFor(item.key);
     const badge = badgeFor(item);
-    if (item.children) {
-      const active = pathname.startsWith(item.to);
-      const isOpen = openGroups[item.key] ?? active;
-      return (
-        <li key={item.key}>
-          <ListItemButton
-            selected={active}
-            aria-expanded={isOpen}
-            onClick={() => {
-              setGroupOpen(item.key, !isOpen);
-            }}
-          >
-            {item.icon && (
-              <ListItemIcon sx={{ minWidth: 36 }}>
-                {/* A group keeps its badge (the Health alarm) when closed. */}
-                <Badge color={badgeColor(item)} badgeContent={badge} invisible={!badge}>
-                  <FontAwesomeIcon icon={item.icon} />
-                </Badge>
-              </ListItemIcon>
-            )}
-            {!collapsed && (
-              <ListItemText
-                primary={label}
-                secondary={secondaryFor(item)}
-                slotProps={{
-                  secondary: { color: secondaryColor(item), noWrap: true },
-                }}
-              />
-            )}
-            {!collapsed && (
-              <FontAwesomeIcon icon={isOpen ? faChevronDown : faChevronRight} size="xs" />
-            )}
-          </ListItemButton>
-          <Collapse in={isOpen && !collapsed} unmountOnExit>
-            <List disablePadding>{item.children.map((child) => renderItem(child, depth + 1))}</List>
-          </Collapse>
-        </li>
-      );
-    }
+    const alert = item.badge === 'health' ? healthAlert : null;
     const button = (
       <ListItemButton
         component={NavLinkTarget}
         item={item}
+        selected={item.key === current}
         // With a `to`, ButtonBase treats this as a link (no role="button"),
         // so screen readers announce navigation links as links.
         to={item.to}
-        // NavLink adds the `active` class on the current page (legacy
-        // sidebar-item.active).
-        sx={{ pl: depth ? 7 : 2, '&.active': { bgcolor: 'action.selected', fontWeight: 600 } }}
+        sx={{
+          pl: nested ? 7 : 2,
+          '&.Mui-selected': { bgcolor: 'action.selected', fontWeight: 600 },
+        }}
         onClick={variant === 'temporary' ? onClose : undefined}
       >
         {item.icon && (
@@ -134,18 +152,17 @@ export function SideNav({ variant, open, onClose }: SideNavProps) {
             </Badge>
           </ListItemIcon>
         )}
-        {!collapsed && <ListItemText primary={label} />}
+        {!collapsed && (
+          <ListItemText primary={label} secondary={alert?.text} slotProps={alertStyle(alert)} />
+        )}
         {/* An integration says whether it is switched on. Weight, not a
             colour, tells On from Off: green on the selected row's
-            background fails the contrast check. */}
+            background fails the contrast check, and so does grey caption
+            text on a hovered row. */}
         {!collapsed && integrationState(item) !== undefined && (
           <Typography
             variant="caption"
-            sx={{
-              mr: 1,
-              color: integrationState(item) ? 'text.primary' : 'text.secondary',
-              fontWeight: integrationState(item) ? 700 : 400,
-            }}
+            sx={{ mr: 1, color: 'text.primary', fontWeight: integrationState(item) ? 700 : 400 }}
           >
             {t(integrationState(item) ? 'integration_on' : 'integration_off')}
           </Typography>
@@ -156,17 +173,7 @@ export function SideNav({ variant, open, onClose }: SideNavProps) {
         )}
       </ListItemButton>
     );
-    return (
-      <li key={item.key}>
-        {collapsed ? (
-          <Tooltip title={label} placement="right">
-            {button}
-          </Tooltip>
-        ) : (
-          button
-        )}
-      </li>
-    );
+    return <li key={item.key}>{iconTip(label, button)}</li>;
   };
 
   return (
@@ -182,7 +189,9 @@ export function SideNav({ variant, open, onClose }: SideNavProps) {
     >
       <Toolbar />
       <nav aria-label={t('main_navigation')}>
-        <List component="ul">{NAV_ITEMS.map((item) => renderItem(item))}</List>
+        <List component="ul">
+          {NAV_ITEMS.map((item) => ('children' in item ? renderGroup(item) : renderPage(item)))}
+        </List>
       </nav>
       {/* Loose controls, not a list: a <ul> may only contain <li> (axe `list`). */}
       <List component="div" sx={{ mt: 'auto' }}>

@@ -26,9 +26,12 @@ set -euo pipefail
 # runner updates itself inside the container; the pin fixes only the base.
 IMAGE="ghcr.io/actions/actions-runner@sha256:4ffadc0002b2581327e06101fc8c06cd189232baf79fe561fac9caeb76f5e807"
 LABEL="optigate-ci"
+# Each runner's memory cap: enough for pytest, Vitest and Gradle using every
+# CPU (docs/testing/overview.md, "Self-hosted runner").
+MEMORY="4g"
 
 repo_url="${1:?usage: start.sh <repo-url> [count]  (tokens on stdin)}"
-count="${2:-2}"
+count="${2:-3}"
 
 for i in $(seq 1 "$count"); do
   name="optigate-ci-runner-$i"
@@ -42,7 +45,7 @@ for i in $(seq 1 "$count"); do
   # /dev/shm is what Chromium needs. The container idles until it has been
   # registered, then runs the listener on every start.
   docker run -d --name "$name" --hostname "$name" \
-    --restart unless-stopped --init --shm-size=1g --memory=3g \
+    --restart unless-stopped --init --shm-size=1g --memory="$MEMORY" \
     "$IMAGE" bash -c 'until [ -f .runner ]; do sleep 2; done; exec ./run.sh' >/dev/null
 
   printf '%s\n' "$token" | docker exec -i "$name" bash -c '

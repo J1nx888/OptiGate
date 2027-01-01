@@ -1,8 +1,10 @@
 """common/optigate_rewrite.py's parse_block_page_ip: extracting a plain
-IPv4 host from a DASHBOARD_URL-shaped value for the $dnsrewrite target.
+IPv4 host from a DASHBOARD_URL-shaped value for policy.json's
+block_page_ip.
 
-Lives in common/ because both controller/adguard_sync.py's periodic
-cycle and dashboard.py's own direct push need it."""
+Lives in common/ because both the controller (the DNS policy) and the
+dashboard (the block page, local names, the troubleshooting status) need
+it."""
 from __future__ import annotations
 
 import pytest

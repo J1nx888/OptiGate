@@ -4,6 +4,8 @@ import type { DomainMode } from '@/components/badges';
 
 import { api } from '../client';
 import type { AccessSelection, NoticeResponse, Paginated } from '../types';
+import { post } from '../requests';
+import type { AllowlistMember, Scope } from './allowlist';
 import type { PatternJson } from './users';
 
 export interface DomainRow extends PatternJson {
@@ -13,6 +15,21 @@ export interface DomainRow extends PatternJson {
   note: string | null;
 }
 
+/** One row of Rules > Sites (services/sites.py): a site with a rule of its
+ *  own, a site that is always allowed, or a group of those. */
+export type SiteRow =
+  | (DomainRow & { type: 'site'; applies_to: Scope; page_count: number })
+  | (AllowlistMember & { type: 'always_allow'; applies_to: Scope })
+  | {
+      type: 'always_allow_group';
+      id: number;
+      name: string;
+      site_count: number;
+      applies_to: Scope;
+      /** The sites in it that the search found. */
+      found: string[];
+    };
+
 export interface TargetFilter {
   kind: 'user' | 'group' | 'device';
   id: number;
@@ -20,9 +37,11 @@ export interface TargetFilter {
   target: string;
 }
 
-export interface DomainsResponse extends Paginated<DomainRow> {
+export interface DomainsResponse extends Paginated<SiteRow> {
   filter: TargetFilter | null;
-  any_domains_exist: boolean;
+  any_exist: boolean;
+  /** Whether a site with a rule of its own is among them, on any page. */
+  any_rules: boolean;
 }
 
 export interface DomainListParams {
@@ -30,6 +49,8 @@ export interface DomainListParams {
   q: string;
   page: number;
   per_page: number | undefined;
+  /** Without the always-allowed sites: changing several is for rules. */
+  rulesOnly: boolean;
 }
 
 export interface DomainDetail {
@@ -45,6 +66,16 @@ export interface NewDomain {
   note: string;
   access: AccessSelection;
 }
+
+export interface ApprovedPage {
+  user_id: number;
+  url: string;
+  /** Sent once a parent agreed to what a site's first rule blocks. Without
+   *  it, a site with no rule is refused (NO_RULE_YET). */
+  new_rule: boolean;
+}
+
+export const NO_RULE_YET = 'domains.approve_page.no_rule';
 
 export const domainKeys = {
   all: ['domains'] as const,
@@ -63,6 +94,7 @@ export function useDomainsQuery(params: DomainListParams) {
             q: params.q || undefined,
             page: params.page,
             per_page: params.per_page,
+            only: params.rulesOnly ? 'rules' : undefined,
           },
         })
       ).data,
@@ -73,19 +105,18 @@ export function useDomainsQuery(params: DomainListParams) {
 export function useDomainQuery(id: number) {
   return useQuery({
     queryKey: domainKeys.detail(id),
-    queryFn: async () => (await api.get<DomainDetail>(`/domains/${id}`)).data,
+    queryFn: () => domainsApi.detail(id),
   });
 }
 
-const post = async (url: string, body: unknown) => (await api.post<NoticeResponse>(url, body)).data;
-
 export const domainsApi = {
+  detail: async (id: number) => (await api.get<DomainDetail>(`/domains/${id}`)).data,
   create: (domain: NewDomain) => post('/domains', domain),
   remove: async (id: number) => (await api.delete<NoticeResponse>(`/domains/${id}`)).data,
   bulkDelete: (ids: number[]) => post('/domains/bulk-delete', { ids }),
   bulkAccess: ({ ids, access }: { ids: number[]; access: AccessSelection }) =>
     post('/domains/bulk-access', { ids, access }),
-  approvePage: (input: { user_id: number; url: string }) => post('/domains/approve-page', input),
+  approvePage: (page: ApprovedPage) => post('/domains/approve-page', page),
   update: async ({ id, mode, note }: { id: number; mode: DomainMode; note: string }) =>
     (await api.patch<NoticeResponse>(`/domains/${id}`, { mode, note })).data,
   setAccess: async ({ id, access }: { id: number; access: AccessSelection }) =>

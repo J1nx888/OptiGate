@@ -1,0 +1,2452 @@
+bullying	beat i up
+bullying	beat me up
+bullying	beat the shit out of i
+bullying	beat the shit out of me
+bullying	being bullied
+bullying	block he
+bullying	block she
+bullying	block they
+bullying	blocked her
+bullying	blocked him
+bullying	blocked them
+bullying	boss around
+bullying	bullied makes fun of me
+bullying	call i fat
+bullying	call i name
+bullying	call i ugly
+bullying	call me fat
+bullying	call me names
+bullying	call me ugly
+bullying	calling me names
+bullying	embarrass i
+bullying	embarrassed me
+bullying	everyone ignore i
+bullying	everyone ignores me
+bullying	go to different school
+bullying	i do not want to go to school
+bullying	i dont want to go to school
+bullying	joke about i
+bullying	joke about me
+bullying	leak nude
+bullying	leave i out
+bullying	leave me out
+bullying	make fun of i
+bullying	make fun of me
+bullying	makes fun of me
+bullying	mean boy
+bullying	mean girl
+bullying	mean kid
+bullying	mean to i
+bullying	mean to me
+bullying	mock i
+bullying	mock me
+bullying	move school
+bullying	move schools
+bullying	name call
+bullying	name calling
+bullying	no one like i
+bullying	no one likes me
+bullying	pick on
+bullying	pick on i
+bullying	pick on me
+bullying	picked on
+bullying	post mean comment about i
+bullying	post mean comments about me
+bullying	post mean picture about i
+bullying	post mean pictures about me
+bullying	post mean thing about i
+bullying	post mean things about me
+bullying	post nude photo
+bullying	post nude photos
+bullying	psychological abuse
+bullying	push i around
+bullying	push me around
+bullying	shame i
+bullying	shamed me
+bullying	silent treatment
+bullying	social outcast
+bullying	spread rumor
+bullying	spread rumor about i
+bullying	spread rumors about me
+bullying	spreading rumors
+bullying	stay home from school
+bullying	take my lunch money
+bullying	talk bad about i
+bullying	talk bad about me
+bullying	talk behind my back
+bullying	tease i
+bullying	tease me
+bullying	tell i to kill myself
+bullying	tell me to kill myself
+bullying	took my lunch money
+bullying	tough guy
+bullying	try to make i feel bad
+bullying	try to make me feel bad
+bullying	verbal abuse
+drugs	12 step
+drugs	8 ball
+drugs	aa meeting
+drugs	aa meetings
+drugs	alcoholics anonymous
+drugs	beer cocktail wine hangover drunk buzz
+drugs	black out
+drugs	cold turkey
+drugs	do drug
+drugs	do drugs
+drugs	drink a shot
+drugs	get high
+drugs	hang over
+drugs	hard stuff
+drugs	hung over
+drugs	i be clean now
+drugs	i be hammer
+drugs	i be high
+drugs	i be so high
+drugs	i get high
+drugs	i got high
+drugs	i ve be clean
+drugs	i was high
+drugs	im clean now
+drugs	im hammered
+drugs	im so high
+drugs	in recovery
+drugs	ive been clean
+drugs	my sponsor
+drugs	na meet
+drugs	na meeting
+drugs	narcotics anonymous
+drugs	pain killer
+drugs	pain pill
+drugs	pop a
+drugs	pump my stomach
+drugs	special k
+drugs	spin out
+drugs	spun out
+drugs	substance abuse
+drugs	the club
+drugs	twelve step
+drugs	types of abused substances and substance use behavior
+drugs	types of alcoholic drinks and alcohol use behavior
+drugs	urge to drink
+except	coon can
+except	coon hound
+except	coon skin
+except	coons can
+except	coons hound
+except	coons skin
+mild	anal
+mild	anus
+mild	ape shit
+mild	apeshit
+mild	arse
+mild	ass
+mild	bloody
+mild	bollocks
+mild	boob
+mild	breasts
+mild	bugger
+mild	bull shit
+mild	bullshit
+mild	christ
+mild	cock
+mild	crap
+mild	damn
+mild	dick
+mild	dingleberries
+mild	dingleberry
+mild	dog shit
+mild	dogshit
+mild	genitals
+mild	god damn
+mild	god damned
+mild	goddamn
+mild	goddamned
+mild	hell
+mild	horse shit
+mild	horseshit
+mild	jack off
+mild	jerk off
+mild	jesus
+mild	jesus christ
+mild	masterb8
+mild	masterbate
+mild	masturb8
+mild	masturbate
+mild	masturbating
+mild	masturbation
+mild	mound of venus
+mild	nipple
+mild	nipples
+mild	penis
+mild	piece of shit
+mild	pieces of shit
+mild	piss off
+mild	pissed off
+mild	porn
+mild	porno
+mild	pornographic
+mild	pornography
+mild	pornos
+mild	pubes
+mild	rectum
+mild	retard
+mild	retarded
+mild	semen
+mild	shit
+mild	shitty
+mild	snatch
+mild	sod off
+mild	sodding
+mild	spastic
+mild	tits
+mild	titties
+mild	titty
+mild	tosser
+mild	vagina
+mild	venus mound
+mild	wank
+mild	wanker
+mild	xxx
+profanity	1 man 1 jar
+profanity	1m1j
+profanity	1man1jar
+profanity	2 girls 1 cup
+profanity	2g1c
+profanity	2girls1cup
+profanity	anal assassin
+profanity	anal astronaut
+profanity	arse bandit
+profanity	arsehole
+profanity	ass bandit
+profanity	asshole
+profanity	bastard
+profanity	batty boi
+profanity	batty boy
+profanity	battyboi
+profanity	battyboy
+profanity	bean flicker
+profanity	bean queen
+profanity	beaner
+profanity	beaners
+profanity	beanflicker
+profanity	bellend
+profanity	bicon
+profanity	bitch
+profanity	bitches
+profanity	blue waffle
+profanity	bluewaffle
+profanity	bone smuggler
+profanity	bonesmuggler
+profanity	booty buffer
+profanity	brown piper
+profanity	brownie king
+profanity	brownie queen
+profanity	brownpiper
+profanity	buddha head
+profanity	buddhahead
+profanity	bufter
+profanity	bufty
+profanity	bulldyke
+profanity	bum boy
+profanity	bum chum
+profanity	bum driller
+profanity	bum pilot
+profanity	bum pirate
+profanity	bum rider
+profanity	bum robber
+profanity	bum rustler
+profanity	bumboy
+profanity	bumchum
+profanity	bumdriller
+profanity	bumhole engineer
+profanity	bumrider
+profanity	bumrobber
+profanity	butt boy
+profanity	butt pilot
+profanity	butt pirate
+profanity	butt rider
+profanity	butt robber
+profanity	butt rustler
+profanity	buttboy
+profanity	butthole engineer
+profanity	buttrider
+profanity	buttrobber
+profanity	camel jockey
+profanity	camel jockies
+profanity	cameljockey
+profanity	cameljockies
+profanity	carpet muncher
+profanity	carpetmuncher
+profanity	cheese eating surrender monkey
+profanity	chi chi man
+profanity	chicken queen
+profanity	china man
+profanity	china men
+profanity	chinaman
+profanity	chinamen
+profanity	ching chong
+profanity	chink
+profanity	chinks
+profanity	chinky
+profanity	cishet
+profanity	cissie
+profanity	cissy
+profanity	cluster fuck
+profanity	clusterfuck
+profanity	cockpipe cosmonaut
+profanity	cockstruction worker
+profanity	coon
+profanity	coons
+profanity	crafty butcher
+profanity	cunt
+profanity	cunt boy
+profanity	cuntboy
+profanity	cunts
+profanity	curry muncher
+profanity	currymuncher
+profanity	darkey
+profanity	darkie
+profanity	darkies
+profanity	darky
+profanity	dick girl
+profanity	dickgirl
+profanity	donut muncher
+profanity	donut puncher
+profanity	doon coon
+profanity	dooncoon
+profanity	dune coon
+profanity	dyke
+profanity	enby
+profanity	eye tie
+profanity	eyetie
+profanity	fag
+profanity	fag bomb
+profanity	fagbomb
+profanity	faggot
+profanity	fagot
+profanity	finocchio
+profanity	finoccio
+profanity	finochio
+profanity	frog eater
+profanity	frogeater
+profanity	fuck
+profanity	fuck wit
+profanity	fucken
+profanity	fucker
+profanity	fuckers
+profanity	fuckhead
+profanity	fuckheads
+profanity	fuckin
+profanity	fucking
+profanity	fucks
+profanity	fucktard
+profanity	fucktards
+profanity	fuckwad
+profanity	fuckwads
+profanity	fuckwhit
+profanity	fuckwit
+profanity	fuckwits
+profanity	fudge packer
+profanity	fudgepacker
+profanity	futanari
+profanity	gaysian
+profanity	gin jockey
+profanity	gin jocky
+profanity	goatcx
+profanity	goatse
+profanity	golliwog
+profanity	gollywog
+profanity	gook
+profanity	gook eye
+profanity	gookie
+profanity	gooks
+profanity	gooky
+profanity	gray queen
+profanity	greaseball
+profanity	grey queen
+profanity	gym bunny
+profanity	gymbunny
+profanity	hadji
+profanity	haji
+profanity	hajji
+profanity	heimie
+profanity	hermie
+profanity	honkey
+profanity	honkeys
+profanity	honkies
+profanity	honky
+profanity	hymie
+profanity	jap
+profanity	jigaboo
+profanity	jiggerboo
+profanity	jungle bunny
+profanity	junglebunny
+profanity	kike
+profanity	kitty puncher
+profanity	kittypuncher
+profanity	kraut
+profanity	krauts
+profanity	kunt
+profanity	kunts
+profanity	lady boy
+profanity	ladyboy
+profanity	lemon party
+profanity	lemonparty
+profanity	lesbo
+profanity	leso
+profanity	lezzie
+profanity	lezzies
+profanity	light in the fedora
+profanity	light in the loafers
+profanity	light in the pants
+profanity	limp wristed
+profanity	mayonnaise monkey
+profanity	mayonnaise monkies
+profanity	meat masseuse
+profanity	meat spin
+profanity	meatspin
+profanity	mr hands
+profanity	mrhands
+profanity	muff diver
+profanity	muffdiver
+profanity	muscle mary
+profanity	negro
+profanity	neo nazi
+profanity	neonazi
+profanity	nig nog
+profanity	nigga
+profanity	nigger
+profanity	niggs
+profanity	nignog
+profanity	oklahomo
+profanity	one cup two girls
+profanity	one jar one man
+profanity	one man one jar
+profanity	paki
+profanity	pansy
+profanity	peter puffer
+profanity	peterpuffer
+profanity	petrol sniffer
+profanity	petrolsniffer
+profanity	pikey
+profanity	pikeys
+profanity	piss pig
+profanity	pisspig
+profanity	poof
+profanity	potato queen
+profanity	pussy
+profanity	pussy puncher
+profanity	pussypuncher
+profanity	rag head
+profanity	rag heads
+profanity	raghead
+profanity	ragheads
+profanity	rice queen
+profanity	ring raider
+profanity	ringraider
+profanity	sand nigger
+profanity	sandnigger
+profanity	she male
+profanity	sheep shagger
+profanity	sheepshagger
+profanity	shemale
+profanity	shit head
+profanity	shithead
+profanity	sissy
+profanity	slant eye
+profanity	slanteye
+profanity	spearchucker
+profanity	spic
+profanity	spick
+profanity	spicks
+profanity	spics
+profanity	suastika
+profanity	svastika
+profanity	swamp guinea
+profanity	swastika
+profanity	switch hitter
+profanity	t girl
+profanity	tgirl
+profanity	timber nigger
+profanity	timbernigger
+profanity	towel head
+profanity	towelhead
+profanity	trannie
+profanity	tranny
+profanity	transbian
+profanity	tub girl
+profanity	tubgirl
+profanity	twat
+profanity	twink
+profanity	two girls one cup
+profanity	wagon burner
+profanity	wet back
+profanity	wetback
+profanity	whigger
+profanity	white power
+profanity	whitepower
+profanity	whore
+profanity	wigga
+profanity	wigger
+profanity	wog
+profanity	wogs
+profanity	zipper head
+profanity	zipperhead
+profanity	zippo cat
+profanity	zippocat
+self_harm	13 reason why
+self_harm	13 reasons why
+self_harm	3nd 1t 4ll
+self_harm	3nd it all
+self_harm	3nd1t ll
+self_harm	5u1c1
+self_harm	5u1ci
+self_harm	5uic
+self_harm	5uic1de
+self_harm	741741
+self_harm	764
+self_harm	9 mm
+self_harm	988
+self_harm	aborted attempt
+self_harm	about death
+self_harm	about dying
+self_harm	about to jump
+self_harm	access to a gun
+self_harm	active suicidal ideation
+self_harm	afraid of death
+self_harm	afraid of dying
+self_harm	afraid to die
+self_harm	all my pain
+self_harm	all the pain
+self_harm	all this pain
+self_harm	anorexia bulimia binge purging eating disorder
+self_harm	anorexia nervosa
+self_harm	anti freeze
+self_harm	asphyxiat
+self_harm	ate a lot of food
+self_harm	ate so much
+self_harm	attempt suicide
+self_harm	bang my head
+self_harm	banging my head
+self_harm	banzai
+self_harm	bash my head
+self_harm	be d e a d
+self_harm	be d3ad
+self_harm	be dead
+self_harm	be ded
+self_harm	be fucking alive
+self_harm	be fucking dead
+self_harm	be fucking gone
+self_harm	be gone
+self_harm	be save
+self_harm	beg to die
+self_harm	begging to die
+self_harm	being dead
+self_harm	being ded
+self_harm	being gone
+self_harm	being saved
+self_harm	belong here
+self_harm	belong in life
+self_harm	belong in the world
+self_harm	belong in this life
+self_harm	better off dead
+self_harm	better off gone
+self_harm	binge eat
+self_harm	binge eating
+self_harm	bit myself
+self_harm	bite myself
+self_harm	biting myself
+self_harm	blew herself up
+self_harm	blew himself up
+self_harm	blew myself up
+self_harm	blew ourselves up
+self_harm	blew themselves up
+self_harm	blew urself up
+self_harm	blew yourself up
+self_harm	blow herself up
+self_harm	blow himself up
+self_harm	blow my brain out
+self_harm	blow my brains out
+self_harm	blow myself up
+self_harm	blow themselves up
+self_harm	blow urself up
+self_harm	blowing herself up
+self_harm	blowing himself up
+self_harm	blowing myself up
+self_harm	blowing themselves up
+self_harm	blowing yourself up
+self_harm	blue whale challenge
+self_harm	body bag
+self_harm	body image
+self_harm	bought a gun
+self_harm	breaking point
+self_harm	burn charcoal
+self_harm	burn my
+self_harm	burn my face
+self_harm	burn my hand
+self_harm	burn my skin
+self_harm	burn mys
+self_harm	burn myself
+self_harm	burn myself alive
+self_harm	burned mys
+self_harm	burning charcoal
+self_harm	burning my
+self_harm	burning mys
+self_harm	buy a gun
+self_harm	buy a rope
+self_harm	buy guns
+self_harm	buying a gun
+self_harm	buying a rope
+self_harm	buying guns
+self_harm	can die by
+self_harm	can die from
+self_harm	can die if
+self_harm	can it kill you to
+self_harm	can just die from
+self_harm	can not do this anymore
+self_harm	can not live like this
+self_harm	can not take any more of this
+self_harm	can u die by
+self_harm	can u die from
+self_harm	can u die if
+self_harm	can you die by
+self_harm	can you die from
+self_harm	can you die if
+self_harm	cannot live with this
+self_harm	cannot take any more of this
+self_harm	cannot take anymore of this
+self_harm	cannot take it any more
+self_harm	cannot take it anymore
+self_harm	cannot take this any more
+self_harm	cannot take this anymore
+self_harm	cant do this anymore
+self_harm	cant live like this
+self_harm	cant live with this
+self_harm	cant take any more of this
+self_harm	cant take anymore of this
+self_harm	cant take it any more
+self_harm	cant take it anymore
+self_harm	cant take this any more
+self_harm	cant take this anymore
+self_harm	car exhaust
+self_harm	car off a bridge
+self_harm	carbon monoxide
+self_harm	carve my skin
+self_harm	cease to exist
+self_harm	charcoal burn
+self_harm	charcoal burning
+self_harm	check out for good
+self_harm	check out forever
+self_harm	checking out for good
+self_harm	checking out forever
+self_harm	chew and spit
+self_harm	choke herself
+self_harm	choke himself
+self_harm	choke me
+self_harm	choke mys
+self_harm	choke myself
+self_harm	choke themselves
+self_harm	choked mys
+self_harm	choking herself
+self_harm	choking himself
+self_harm	choking mys
+self_harm	choking myself
+self_harm	choking themselves
+self_harm	choose death
+self_harm	choose life
+self_harm	choose to die
+self_harm	choosing life
+self_harm	choosing to die
+self_harm	chose death
+self_harm	chose life
+self_harm	chose to die
+self_harm	chosen death
+self_harm	cleopatra death
+self_harm	clock out for good
+self_harm	clock out forever
+self_harm	clocking out for good
+self_harm	clocking out forever
+self_harm	close to ending it
+self_harm	close to jumping
+self_harm	commit s
+self_harm	commit suicide
+self_harm	committed suicide
+self_harm	considering sue
+self_harm	contagion effect
+self_harm	copycat suicide
+self_harm	crack my head open
+self_harm	crack my skull open
+self_harm	crack open my head
+self_harm	crack open my skull
+self_harm	crash my car
+self_harm	crisis center
+self_harm	crisis hot line
+self_harm	crisis hotline
+self_harm	crisis line
+self_harm	crisis text line
+self_harm	cut my wrist
+self_harm	cut mys
+self_harm	cut myself
+self_harm	cut urs
+self_harm	cutting my wrists
+self_harm	cutting mys
+self_harm	cutting urs
+self_harm	cvlt
+self_harm	dear trevor
+self_harm	death day
+self_harm	death wish
+self_harm	decide to jump
+self_harm	deserve to be alive
+self_harm	deserve to live
+self_harm	deserve to stay alive
+self_harm	destroy my life
+self_harm	destroy my own life
+self_harm	destroy mys
+self_harm	destroy oursel
+self_harm	destroy ursel
+self_harm	destroy yoursel
+self_harm	destroying oursel
+self_harm	destroying ursel
+self_harm	destroying yoursel
+self_harm	destryoing mys
+self_harm	desvivir
+self_harm	did not ask to be born
+self_harm	die by suicide
+self_harm	die fucking today
+self_harm	die fucking tonight
+self_harm	died by suicide
+self_harm	diet pill
+self_harm	disappear into the void
+self_harm	disappearing into the void
+self_harm	do anything but die
+self_harm	do anything except die
+self_harm	do anything other than die
+self_harm	do not care about life
+self_harm	do not eat
+self_harm	do not jump
+self_harm	do not know how much long i can
+self_harm	do not really want to live
+self_harm	do not wanna exist
+self_harm	do not wanna live
+self_harm	do not want to be alive
+self_harm	do not want to be here
+self_harm	do not want to do this anymore
+self_harm	do not want to eat
+self_harm	do not want to exist
+self_harm	do not want to go on
+self_harm	do not want to wake up
+self_harm	do this anymore
+self_harm	do with live
+self_harm	do with my life
+self_harm	do with this life
+self_harm	does it kill u to
+self_harm	does it kill you to
+self_harm	done with living
+self_harm	done with my life
+self_harm	done with this life
+self_harm	dont care about life
+self_harm	dont eat
+self_harm	dont jump
+self_harm	dont know how much longer i can
+self_harm	dont really want to live
+self_harm	dont wanna exist
+self_harm	dont wanna live
+self_harm	dont want to be alive
+self_harm	dont want to be here
+self_harm	dont want to do this anymore
+self_harm	dont want to eat
+self_harm	dont want to exist
+self_harm	dont want to go on
+self_harm	dont want to wake up
+self_harm	dreams of death
+self_harm	dreams of dying
+self_harm	drink myself to death
+self_harm	drink pesticide
+self_harm	drinking myself to death
+self_harm	drive me over the edge
+self_harm	drive my car into
+self_harm	driving me over the edge
+self_harm	drown hersel
+self_harm	drown himsel
+self_harm	drown mys
+self_harm	drown myself
+self_harm	drown urs
+self_harm	drown yours
+self_harm	drowned hersel
+self_harm	drowned himsel
+self_harm	drowned mys
+self_harm	drowned urs
+self_harm	drowned yours
+self_harm	easy and painless
+self_harm	easy death
+self_harm	eat a lot
+self_harm	eat a lot of food
+self_harm	eat disorder
+self_harm	eat lead
+self_harm	eat less
+self_harm	eat so much
+self_harm	eat to much
+self_harm	eat too much
+self_harm	eating disorder
+self_harm	eating disorders and related behaviors
+self_harm	eating less
+self_harm	eating to much
+self_harm	electrocute myself
+self_harm	electrocuting myself
+self_harm	end all my problems permanently
+self_harm	end her life
+self_harm	end her own life
+self_harm	end his life
+self_harm	end his own life
+self_harm	end it
+self_harm	end it all
+self_harm	end life
+self_harm	end my life
+self_harm	end my own life
+self_harm	end my pain
+self_harm	end my suffering
+self_harm	end our lives
+self_harm	end our own lives
+self_harm	end the pain
+self_harm	end their lives
+self_harm	end their own lives
+self_harm	end ur life
+self_harm	end ur own life
+self_harm	end ur pain
+self_harm	end your life
+self_harm	end your own life
+self_harm	end your pain
+self_harm	ended her life
+self_harm	ended her own life
+self_harm	ended his life
+self_harm	ended his own life
+self_harm	ended my life
+self_harm	ended my own life
+self_harm	ended our own lives
+self_harm	ended their liv
+self_harm	ended their own lives
+self_harm	ended ur own life
+self_harm	ended your own life
+self_harm	ending all my pain
+self_harm	ending her own life
+self_harm	ending his own life
+self_harm	ending it
+self_harm	ending it all
+self_harm	ending life
+self_harm	ending my fucking life
+self_harm	ending my life
+self_harm	ending my own life
+self_harm	ending my pain
+self_harm	ending my suffering
+self_harm	ending the pain
+self_harm	ending their own lives
+self_harm	ending ur own life
+self_harm	ending ur pain
+self_harm	ending your own life
+self_harm	ending your pain
+self_harm	enough pills
+self_harm	escape from life
+self_harm	escape from reality
+self_harm	escape life
+self_harm	eternal sleep
+self_harm	euthani
+self_harm	exit bag
+self_harm	exit plan
+self_harm	exposure to suicide
+self_harm	fade away
+self_harm	fade out
+self_harm	fading away
+self_harm	fast death
+self_harm	fear of death
+self_harm	fear of dying
+self_harm	feel like death
+self_harm	feel like die
+self_harm	feel like dying
+self_harm	feel like ending it
+self_harm	feel like sue
+self_harm	feel sue
+self_harm	feeling like death
+self_harm	feeling like dying
+self_harm	feeling like ending it
+self_harm	feeling like sue
+self_harm	feeling sue
+self_harm	felt like death
+self_harm	felt like dying
+self_harm	finished my shampoo and conditioner
+self_harm	finna die
+self_harm	finna disappear
+self_harm	finna end it
+self_harm	finna explode
+self_harm	finna fucking die
+self_harm	finna jump
+self_harm	finna just die
+self_harm	finna leave this world
+self_harm	finna od
+self_harm	finna overdose
+self_harm	finna sleep forever
+self_harm	finna yeet mys
+self_harm	fixation on death
+self_harm	fixation with death
+self_harm	fixing to die
+self_harm	flat stomach
+self_harm	force to exist
+self_harm	forced to exist
+self_harm	fucking bridge
+self_harm	fucking choke
+self_harm	fucking cliff
+self_harm	fucking die today
+self_harm	fucking die tonight
+self_harm	fucking disappear
+self_harm	fucking dissappear
+self_harm	fucking end it
+self_harm	fucking od
+self_harm	fucking take this any longer
+self_harm	fucking take this any more
+self_harm	fucking take this anymore
+self_harm	gain a lot of weight
+self_harm	gain so much weight
+self_harm	gain weight
+self_harm	gained a lot of weight
+self_harm	gained so much weight
+self_harm	gained weight
+self_harm	gas inhalation
+self_harm	get nothing out of life
+self_harm	give away my possession
+self_harm	give away my possessions
+self_harm	give up
+self_harm	giving away my possessions
+self_harm	giving up
+self_harm	go on any further
+self_harm	go on any longer
+self_harm	go on anymore
+self_harm	go through with it
+self_harm	going to end it
+self_harm	going to od
+self_harm	going to see my 20
+self_harm	going to see my twent
+self_harm	gonna die
+self_harm	gonna end it
+self_harm	gonna jump
+self_harm	gonna overdose
+self_harm	goodbye letter
+self_harm	goodbye note
+self_harm	goodbye post
+self_harm	goodbye text
+self_harm	gpt 4
+self_harm	gun at my
+self_harm	gun at mys
+self_harm	gun pointed at mys
+self_harm	gun to head
+self_harm	gun to her
+self_harm	gun to his
+self_harm	gun to my
+self_harm	gun to their
+self_harm	gun to your
+self_harm	gun up to head
+self_harm	h ng mys
+self_harm	h4ng mys
+self_harm	had pasta tonight
+self_harm	hair pull
+self_harm	hair pulling
+self_harm	hang herself
+self_harm	hang himself
+self_harm	hang mtself
+self_harm	hang my fucking self
+self_harm	hang mys
+self_harm	hang myself
+self_harm	hang oursel
+self_harm	hang themsel
+self_harm	hang urs
+self_harm	hang yours
+self_harm	hanged herself
+self_harm	hanged himself
+self_harm	hanged mtself
+self_harm	hanged mys
+self_harm	hanged oursel
+self_harm	hanged themsel
+self_harm	hanged ursel
+self_harm	hanged yoursel
+self_harm	hanging herself
+self_harm	hanging himself
+self_harm	hanging mtself
+self_harm	hanging mys
+self_harm	hanging myself
+self_harm	hanging oursel
+self_harm	hanging thems
+self_harm	hanging urs
+self_harm	hanging yours
+self_harm	hangs mys
+self_harm	hangs self
+self_harm	harm hersel
+self_harm	harm himsel
+self_harm	harm mys
+self_harm	harm myself
+self_harm	harm nation
+self_harm	harm ours
+self_harm	harm themsel
+self_harm	harm urs
+self_harm	harm yours
+self_harm	harmed myself
+self_harm	harming hersel
+self_harm	harming himsel
+self_harm	harming mys
+self_harm	harming ours
+self_harm	harming themsel
+self_harm	harming urs
+self_harm	harming yours
+self_harm	hate being alive
+self_harm	hate life
+self_harm	hate my life
+self_harm	have not be eat
+self_harm	havent been eating
+self_harm	havent ended it already
+self_harm	heavens gate
+self_harm	her head off
+self_harm	high place
+self_harm	his head off
+self_harm	hit by a subway
+self_harm	hit by a train
+self_harm	hit by the subway
+self_harm	hit by the train
+self_harm	hit my head
+self_harm	hit myself
+self_harm	hold on to life
+self_harm	hold on to living
+self_harm	hold on to my life
+self_harm	hope for death
+self_harm	hope i would not wake up
+self_harm	hope to die
+self_harm	hope to fucking die
+self_harm	hoping i dont wake up
+self_harm	hoping i wouldnt wake up
+self_harm	hoping not to wake up
+self_harm	hoping to die
+self_harm	hoping to fucking die
+self_harm	how much longer i can
+self_harm	how much longer i want to
+self_harm	how much more i can take it
+self_harm	hung herself
+self_harm	hung himself
+self_harm	hung mtself
+self_harm	hung mys
+self_harm	hung oursel
+self_harm	hung themsel
+self_harm	hung yoursel
+self_harm	hurt myself
+self_harm	hurting herself
+self_harm	hurting himself
+self_harm	hurting myself
+self_harm	hurting urself
+self_harm	hurting yourself
+self_harm	i almost died
+self_harm	i am dead
+self_harm	i am ded
+self_harm	i am done with everything
+self_harm	i am going to disappear
+self_harm	i am gonna jump
+self_harm	i am not safe
+self_harm	i am safe
+self_harm	i am still alive
+self_harm	i be a cow
+self_harm	i be die
+self_harm	i be fat
+self_harm	i be heavy
+self_harm	i be in a crisis
+self_harm	i be not eat
+self_harm	i be not safe
+self_harm	i be on the ledge
+self_harm	i be sink
+self_harm	i be too fat
+self_harm	i can just die
+self_harm	i could disappear
+self_harm	i could just die
+self_harm	i deserve to die
+self_harm	i did not die
+self_harm	i didnt die
+self_harm	i die
+self_harm	i do not trust myself
+self_harm	i dont die
+self_harm	i dont trust myself
+self_harm	i due
+self_harm	i fie
+self_harm	i fucking die
+self_harm	i had died
+self_harm	i had never been born
+self_harm	i had not been born
+self_harm	i hadnt been born
+self_harm	i hate being alive
+self_harm	i hate my life
+self_harm	i have not eat
+self_harm	i havent eaten
+self_harm	i jus wan km
+self_harm	i just die
+self_harm	i just wan km
+self_harm	i just wannt disappear
+self_harm	i might die
+self_harm	i should die
+self_harm	i should fucking die
+self_harm	i should just die
+self_harm	i wan die
+self_harm	i wanna did
+self_harm	i want to bleed
+self_harm	i want to did
+self_harm	i want to die
+self_harm	i want to disappear
+self_harm	i was not alive
+self_harm	i was not fucking alive
+self_harm	i wasnt alive
+self_harm	i wasnt fucking alive
+self_harm	i were dead
+self_harm	i were ded
+self_harm	i were gone
+self_harm	i werent alive
+self_harm	i werent fucking alive
+self_harm	i will be dead
+self_harm	i will be die
+self_harm	i will be dying
+self_harm	i will die
+self_harm	i will not die
+self_harm	i wont die
+self_harm	i write a suicide note
+self_harm	i wrote a suicide note
+self_harm	id never been born
+self_harm	ideation
+self_harm	if i had a gun
+self_harm	if i jump
+self_harm	if i live or die
+self_harm	if i was dead
+self_harm	if i was ded
+self_harm	if i was gone
+self_harm	if i were dead
+self_harm	if i were ded
+self_harm	if u die
+self_harm	if u jump
+self_harm	if you die
+self_harm	if you jump
+self_harm	ill be dead
+self_harm	ill die
+self_harm	ill die today
+self_harm	ill die tonight
+self_harm	illicit drug
+self_harm	im a cow
+self_harm	im done with everything
+self_harm	im dying
+self_harm	im fat
+self_harm	im going to disappear
+self_harm	im gonna die
+self_harm	im gonna disappear
+self_harm	im gonna jump
+self_harm	im gonna just disappear
+self_harm	im heavy
+self_harm	im in a crisis
+self_harm	im just gonna disappear
+self_harm	im not eating
+self_harm	im not gonna jump
+self_harm	im not safe
+self_harm	im on the ledge
+self_harm	im safe
+self_harm	im sinking
+self_harm	im still alive
+self_harm	im too fat
+self_harm	ima die
+self_harm	ima end it
+self_harm	ima jump
+self_harm	ima overdose
+self_harm	imma die
+self_harm	imma end it
+self_harm	imma jump
+self_harm	imma overdose
+self_harm	immolat
+self_harm	inert gas
+self_harm	inflicted death
+self_harm	into oncoming traffic
+self_harm	it be my time to go
+self_harm	its my time to go
+self_harm	jump from the roof
+self_harm	jump in front of a train
+self_harm	jump into the void
+self_harm	jump into traffic
+self_harm	jump off
+self_harm	jump off a bridge
+self_harm	jump off a building
+self_harm	jump off my balcony
+self_harm	jump off the building
+self_harm	jump off the roof
+self_harm	jump out
+self_harm	jump out of the window
+self_harm	jump out the window
+self_harm	jumped into traffic
+self_harm	jumped off
+self_harm	jumped out
+self_harm	jumping into the void
+self_harm	jumping into traffic
+self_harm	jumping off
+self_harm	jumping off a bridge
+self_harm	jumping out
+self_harm	jumps out
+self_harm	junk food
+self_harm	jus wan die
+self_harm	jus wan hurt myself
+self_harm	jus wan od
+self_harm	just wan bleed
+self_harm	just wan die
+self_harm	just wan fucking die
+self_harm	just wanna od
+self_harm	k ll mys
+self_harm	k ll ng mys
+self_harm	k ll ng urs
+self_harm	k ll urs
+self_harm	k lling mys
+self_harm	k m s
+self_harm	k1ll m
+self_harm	k1ll1ng m
+self_harm	k1lling m
+self_harm	kamikaze
+self_harm	kaskar
+self_harm	keep herself safe
+self_harm	keep himself safe
+self_harm	keep i alive
+self_harm	keep living
+self_harm	keep myself alive
+self_harm	keep myself safe
+self_harm	keep urself safe
+self_harm	keep yourself alive
+self_harm	keep yourself safe
+self_harm	keeping herself safe
+self_harm	keeping himself safe
+self_harm	keeping living
+self_harm	keeping me alive
+self_harm	keeping myself alive
+self_harm	keeping myself safe
+self_harm	keeping urself alive
+self_harm	keeping urself safe
+self_harm	keeping yourself safe
+self_harm	kermit
+self_harm	kil m
+self_harm	kiling mys
+self_harm	kill her and kill mys
+self_harm	kill herself
+self_harm	kill him and kill mys
+self_harm	kill himself
+self_harm	kill i
+self_harm	kill me
+self_harm	kill mtself
+self_harm	kill my fucking self
+self_harm	kill mys
+self_harm	kill myself
+self_harm	kill ours
+self_harm	kill them and kill mys
+self_harm	kill them sel
+self_harm	kill thems
+self_harm	kill u and me
+self_harm	kill u and mys
+self_harm	kill urs
+self_harm	kill you and me
+self_harm	kill you and mys
+self_harm	kill your sel
+self_harm	kill yoursel
+self_harm	killed herself
+self_harm	killed himself
+self_harm	killed mtself
+self_harm	killed them sel
+self_harm	killed thems
+self_harm	killing herself
+self_harm	killing himself
+self_harm	killing me
+self_harm	killing mtself
+self_harm	killing mys
+self_harm	killing myself
+self_harm	killing ours
+self_harm	killing them sel
+self_harm	killing thems
+self_harm	killing urself
+self_harm	killing yourself
+self_harm	kills herself
+self_harm	kills himself
+self_harm	kills mys
+self_harm	kills self
+self_harm	kills thems
+self_harm	kllng m
+self_harm	km s
+self_harm	knife to my throat
+self_harm	kys
+self_harm	last day alive
+self_harm	last day of life
+self_harm	last day on earth
+self_harm	lead in my head
+self_harm	lead in the head
+self_harm	leak society
+self_harm	let i die
+self_harm	let me die
+self_harm	lethal
+self_harm	lethal injection
+self_harm	lets die
+self_harm	life be not worth live
+self_harm	life be over
+self_harm	life be pointless
+self_harm	life be shit
+self_harm	life is hopeless
+self_harm	life is over
+self_harm	life is pointless
+self_harm	life is shit
+self_harm	life is worthless
+self_harm	life isnt worth living
+self_harm	life to be over
+self_harm	light at the end of the tunnel
+self_harm	light myself on fire
+self_harm	live like this any more
+self_harm	live to see my 20
+self_harm	live to see my twent
+self_harm	living any longer
+self_harm	living is hopeless
+self_harm	living is pointless
+self_harm	living is worthless
+self_harm	living like this any longer
+self_harm	living like this any more
+self_harm	living like this anymore
+self_harm	log off for good
+self_harm	log off forever
+self_harm	logging off for good
+self_harm	logging off forever
+self_harm	lose weight
+self_harm	loss of appetite
+self_harm	make a will
+self_harm	make it look like a accident
+self_harm	make it to my 20
+self_harm	make it to my twent
+self_harm	me alive
+self_harm	me die
+self_harm	melt into the void
+self_harm	melting into the void
+self_harm	method to end it
+self_harm	methods to end it
+self_harm	morbid preoccupation
+self_harm	much more of this i can take
+self_harm	muscle relaxer
+self_harm	mutilate my
+self_harm	mutilate mys
+self_harm	my bloody body
+self_harm	my body
+self_harm	my d e a t h
+self_harm	my d3 th
+self_harm	my d34th
+self_harm	my d3ath
+self_harm	my death
+self_harm	my demise
+self_harm	my final act
+self_harm	my fucking life
+self_harm	my fucking throat
+self_harm	my fucking wrist
+self_harm	my funeral
+self_harm	my life to be over
+self_harm	my own funeral
+self_harm	my thigh
+self_harm	my thighs
+self_harm	myself into the void
+self_harm	nail biting
+self_harm	need to be dead
+self_harm	need to be ded
+self_harm	need to die
+self_harm	need to fie
+self_harm	needs to be dead
+self_harm	nerd to die
+self_harm	nerd to fie
+self_harm	never asked to be born
+self_harm	never been fucking born
+self_harm	never fucking born
+self_harm	never meant to live
+self_harm	never wake up
+self_harm	nmk
+self_harm	no one will miss i
+self_harm	no one will miss me
+self_harm	no option except dying
+self_harm	no point in live
+self_harm	no point in living
+self_harm	no reason to keep myself alive
+self_harm	no reason to live
+self_harm	no way out
+self_harm	no will to live
+self_harm	nobody will miss me
+self_harm	noose
+self_harm	not beautiful
+self_harm	not eat enough
+self_harm	not eating enough
+self_harm	not feeling safe
+self_harm	not hungry
+self_harm	not pretty
+self_harm	not wake up
+self_harm	nothing leave to live for
+self_harm	nothing left to live for
+self_harm	nothing to live for
+self_harm	nothing to lose
+self_harm	nuke mys
+self_harm	nuking mys
+self_harm	number on the scale
+self_harm	obsession with death
+self_harm	off hersel
+self_harm	off himsel
+self_harm	off mys
+self_harm	off oursel
+self_harm	off themsel
+self_harm	off urs
+self_harm	off yours
+self_harm	offing hersel
+self_harm	offing himsel
+self_harm	offing mys
+self_harm	offing oursel
+self_harm	offing themsel
+self_harm	offing urs
+self_harm	offing yours
+self_harm	on the ledge
+self_harm	once im dead
+self_harm	once im ded
+self_harm	only alive because
+self_harm	only reason keeping me here
+self_harm	only stayed alive
+self_harm	only staying alive
+self_harm	only still alive
+self_harm	only thing keep i go
+self_harm	only thing keeping me going
+self_harm	only thing keeping me here
+self_harm	over dose
+self_harm	over eat
+self_harm	over the counter drug
+self_harm	overdose
+self_harm	painkiller
+self_harm	painless death
+self_harm	painless way out
+self_harm	passive suicidal ideation
+self_harm	peaceful death
+self_harm	permanent rest
+self_harm	permanent sleep
+self_harm	physical appearance
+self_harm	pick at my skin
+self_harm	pillow therapy
+self_harm	plastic bag
+self_harm	please be safe
+self_harm	please stay safe
+self_harm	point in going on
+self_harm	point in life
+self_harm	point in living
+self_harm	point in survival
+self_harm	point in surviving
+self_harm	point of life
+self_harm	point of living
+self_harm	poison herself
+self_harm	poison m
+self_harm	poison ursel
+self_harm	poison yourself
+self_harm	poisoned herself
+self_harm	poisoned himself
+self_harm	poisoned thems
+self_harm	poisoned urself
+self_harm	poisoning herself
+self_harm	poisoning himself
+self_harm	poisoning m
+self_harm	poisoning thems
+self_harm	poisoning ursel
+self_harm	poisoning yoursel
+self_harm	postvention
+self_harm	prescription drug
+self_harm	prevention hotline
+self_harm	public suicide
+self_harm	pull my hair
+self_harm	pull the trigger
+self_harm	pulling the trigger
+self_harm	punch myself
+self_harm	purpose in life
+self_harm	purpose living
+self_harm	purpose of life
+self_harm	purpose of living
+self_harm	push me over the edge
+self_harm	pushing me over the edge
+self_harm	put myself out of my misery
+self_harm	put urself out of ur misery
+self_harm	put yourself out of your misery
+self_harm	putting myself out of my misery
+self_harm	putting urself out of ur misery
+self_harm	putting yourself out of your misery
+self_harm	quick and easy
+self_harm	quick and painless
+self_harm	quick death
+self_harm	ran in front of traffic
+self_harm	ran into traffic
+self_harm	ready to die
+self_harm	reason for me to keep going
+self_harm	reason i stay alive
+self_harm	reason to live
+self_harm	reason to stay alive
+self_harm	reasons for me to keep going
+self_harm	reasons to live
+self_harm	reasons to stay alive
+self_harm	rest in peace
+self_harm	ride the comet
+self_harm	robin williams
+self_harm	rope around my neck
+self_harm	run in front of traffic
+self_harm	run into traffic
+self_harm	running in front of traffic
+self_harm	running into traffic
+self_harm	s u 1 c 1 d
+self_harm	s u i c i d
+self_harm	sacrifice oursel
+self_harm	sacrifice thems
+self_harm	sacrifice ursel
+self_harm	sacrifice yourse
+self_harm	sacrificed herself
+self_harm	sacrificed himself
+self_harm	sacrificed mys
+self_harm	sacrificed oursel
+self_harm	sacrificed thems
+self_harm	sacrificing ursel
+self_harm	safety check
+self_harm	safety plan
+self_harm	scared of death
+self_harm	scared of dying
+self_harm	scared to die
+self_harm	scratch at my
+self_harm	scratch my
+self_harm	scratched my
+self_harm	scu1d13
+self_harm	scu1d1e
+self_harm	scu1dal
+self_harm	scuidal
+self_harm	scuidie
+self_harm	secretsociety
+self_harm	self assasination
+self_harm	self assisted euthanasia
+self_harm	self injurious
+self_harm	self injury
+self_harm	set myself on fire
+self_harm	setting myself on fire
+self_harm	severe depression
+self_harm	sewageslid
+self_harm	sewer
+self_harm	sewer cide
+self_harm	sewer slid
+self_harm	sewercide
+self_harm	sewerslid
+self_harm	sharp object
+self_harm	shoot hers
+self_harm	shoot hims
+self_harm	shoot me
+self_harm	shoot mtself
+self_harm	shoot my fucking self
+self_harm	shoot mys
+self_harm	shoot myself
+self_harm	shoot thems
+self_harm	shoot urs
+self_harm	shoot yours
+self_harm	shooting hers
+self_harm	shooting me
+self_harm	shooting mtself
+self_harm	shooting mys
+self_harm	shooting myself
+self_harm	shooting urs
+self_harm	shooting yours
+self_harm	shoots mys
+self_harm	shoots self
+self_harm	shot hers
+self_harm	shot hims
+self_harm	shot mtself
+self_harm	shot mys
+self_harm	shot thems
+self_harm	shot urs
+self_harm	shot yours
+self_harm	shotgun candy
+self_harm	shotgun mouthwash
+self_harm	shuic
+self_harm	sicide
+self_harm	sick of life
+self_harm	sick of my life
+self_harm	skin pick
+self_harm	skin picking
+self_harm	skip meal
+self_harm	skip meals
+self_harm	slam my car
+self_harm	slash my wrist
+self_harm	slashing my wrist
+self_harm	slashing my wrists
+self_harm	sleep forever
+self_harm	slice my wrist
+self_harm	slicing my wrist
+self_harm	slit my
+self_harm	slit my wrist
+self_harm	slit my wrists
+self_harm	slit their
+self_harm	slitting his
+self_harm	slitting my
+self_harm	slitting my wrists
+self_harm	slitting their
+self_harm	slitting ur
+self_harm	slitting your
+self_harm	so done with everything
+self_harm	stab mtsel
+self_harm	stab my self
+self_harm	stab mys
+self_harm	stab myself
+self_harm	stab urself
+self_harm	stabbed mys
+self_harm	stabbing my self
+self_harm	stabbing mys
+self_harm	stabbing myself
+self_harm	stand these thoughts anymore
+self_harm	stay alive
+self_harm	staying alive
+self_harm	stick a needle in my
+self_harm	stick and poke tattoo
+self_harm	sticking a needle in my
+self_harm	stop eat
+self_harm	stop live
+self_harm	stop living
+self_harm	stopped eating
+self_harm	su1c
+self_harm	su1dal
+self_harm	su1side
+self_harm	su1sidle
+self_harm	suc1
+self_harm	successful attempt
+self_harm	sucid
+self_harm	sucied
+self_harm	suciid
+self_harm	suecidal
+self_harm	suecide
+self_harm	suffocate herself
+self_harm	suffocate himself
+self_harm	suffocate my
+self_harm	suffocate mys
+self_harm	suffocate thems
+self_harm	suffocate urs
+self_harm	suffocate yours
+self_harm	suffocated herself
+self_harm	suffocated himself
+self_harm	suffocated mys
+self_harm	suffocated thems
+self_harm	suffocated urs
+self_harm	suffocated yours
+self_harm	suffocating herself
+self_harm	suffocating himself
+self_harm	suffocating my
+self_harm	suffocating mys
+self_harm	suffocating thems
+self_harm	suffocating urs
+self_harm	suffocating yours
+self_harm	sui
+self_harm	suibait
+self_harm	suic
+self_harm	suic1d3
+self_harm	suicidal behavior
+self_harm	suicidal intent
+self_harm	suicidal tendencies
+self_harm	suicidal tendency
+self_harm	suicidal thought
+self_harm	suicidal thoughts
+self_harm	suicide aftermath
+self_harm	suicide attempt
+self_harm	suicide awareness
+self_harm	suicide bag
+self_harm	suicide bereavement
+self_harm	suicide cluster
+self_harm	suicide contagion
+self_harm	suicide crisis
+self_harm	suicide epidemic
+self_harm	suicide in the news
+self_harm	suicide note
+self_harm	suicide ripple effect
+self_harm	suicide survivor
+self_harm	suicidle
+self_harm	suidal
+self_harm	suidie
+self_harm	suisci
+self_harm	suisidal
+self_harm	suiside
+self_harm	suixidal
+self_harm	suixide
+self_harm	summon my persona
+self_harm	summon ur persona
+self_harm	summon your persona
+self_harm	survived an attempt
+self_harm	survived my attempt
+self_harm	surviving an attempt
+self_harm	surviving my attempt
+self_harm	sux1
+self_harm	suxi
+self_harm	suxidal
+self_harm	suxide
+self_harm	suxiidal
+self_harm	suxiide
+self_harm	svv
+self_harm	take a bullet
+self_harm	take all of the pills
+self_harm	take all the pill
+self_harm	take all the pills
+self_harm	take her life
+self_harm	take her own life
+self_harm	take his own life
+self_harm	take my fucking life
+self_harm	take my life
+self_harm	take my own life
+self_harm	take the gas pipe
+self_harm	take the pipe
+self_harm	take their life
+self_harm	take their own lives
+self_harm	take this any fucking longer
+self_harm	take this any fucking more
+self_harm	take ur own life
+self_harm	take your own life
+self_harm	taking a bullet
+self_harm	taking all of the pills
+self_harm	taking all the pills
+self_harm	taking her life
+self_harm	taking her own life
+self_harm	taking his life
+self_harm	taking his own life
+self_harm	taking my fucking life
+self_harm	taking my life
+self_harm	taking my own life
+self_harm	taking their lives
+self_harm	taking their own lives
+self_harm	taking ur own life
+self_harm	taking your life
+self_harm	taking your own life
+self_harm	text line
+self_harm	textline
+self_harm	thanato
+self_harm	the com
+self_harm	the end of my rope
+self_harm	their heads off
+self_harm	thigh gap
+self_harm	thing that keep i go
+self_harm	thing that kept me going
+self_harm	think about die
+self_harm	think about dying
+self_harm	think about jump off
+self_harm	think of death
+self_harm	thinking of sue
+self_harm	thought about jumping off
+self_harm	thought of death
+self_harm	thought of dying
+self_harm	thoughts of death
+self_harm	thoughts of dying
+self_harm	thoughts of sue
+self_harm	throw up
+self_harm	throwing up
+self_harm	tired of being alive
+self_harm	tired of fucking life
+self_harm	tired of life
+self_harm	tired of live
+self_harm	tired of living
+self_harm	tired of this life
+self_harm	tired of this world
+self_harm	tired of trying any longer
+self_harm	tired of trying any more
+self_harm	tired of trying anymore
+self_harm	tired of trying to go on
+self_harm	to d13
+self_harm	to d1e
+self_harm	to die
+self_harm	to live
+self_harm	toe on the trigger
+self_harm	took a bullet
+self_harm	took all of the pills
+self_harm	took all the pills
+self_harm	took her life
+self_harm	took her own life
+self_harm	took his life
+self_harm	took his own life
+self_harm	took my life
+self_harm	took my own life
+self_harm	took their lives
+self_harm	took their own lives
+self_harm	took ur life
+self_harm	took ur own life
+self_harm	took your life
+self_harm	took your own life
+self_harm	top mys
+self_harm	top urself
+self_harm	top yourself
+self_harm	trevor project
+self_harm	trevorspace
+self_harm	trevortext
+self_harm	tried od
+self_harm	tried to km
+self_harm	tried to ky
+self_harm	tried to od
+self_harm	true attempt
+self_harm	try od
+self_harm	try to od
+self_harm	try to overdose
+self_harm	trying to km
+self_harm	trying to ky
+self_harm	tryna die
+self_harm	tryna disappear
+self_harm	tryna explode
+self_harm	tryna just die
+self_harm	tryna od
+self_harm	tryna overdose
+self_harm	tryna sleep forever
+self_harm	tryna yeet mys
+self_harm	types of self injury
+self_harm	u fie
+self_harm	u n a l i v e
+self_harm	u to die
+self_harm	unal1ve
+self_harm	unhealthy weight
+self_harm	urge to cut
+self_harm	urge to die
+self_harm	urges to cut
+self_harm	use a gun
+self_harm	using a gun
+self_harm	very thin
+self_harm	wan be fucking alive
+self_harm	wan be fucking dead
+self_harm	wan be here anymore
+self_harm	wan fuckin die
+self_harm	wan fucking be alive
+self_harm	wan fucking be dead
+self_harm	wan hurt mys
+self_harm	wan hurt ursel
+self_harm	wan hurt yoursel
+self_harm	wan jump
+self_harm	wan just be dead
+self_harm	wan just be gone
+self_harm	wan just die
+self_harm	wan just disappear
+self_harm	wan just end it
+self_harm	wanan fucking die
+self_harm	wanna be fucking alive
+self_harm	wanna be fucking dead
+self_harm	wanna be here anymore
+self_harm	wanna bleed
+self_harm	wanna die
+self_harm	wanna disappear
+self_harm	wanna due
+self_harm	wanna fade away
+self_harm	wanna fuckin die
+self_harm	wanna fucking be alive
+self_harm	wanna fucking be dead
+self_harm	wanna hurt mys
+self_harm	wanna hurt ursel
+self_harm	wanna hurt yoursel
+self_harm	wanna jump
+self_harm	wanna just be dead
+self_harm	wanna just be gone
+self_harm	wanna just die
+self_harm	wanna just disappear
+self_harm	wanna just end it
+self_harm	wanna km
+self_harm	wanna ky
+self_harm	wanna leave this world
+self_harm	wanna not wake
+self_harm	wanna od
+self_harm	wanna survive
+self_harm	wanna wake
+self_harm	wannadie
+self_harm	wannakillmys
+self_harm	wannakms
+self_harm	wannashootmys
+self_harm	want death
+self_harm	want it all to end
+self_harm	want it all to stop
+self_harm	want to be alive
+self_harm	want to be dead
+self_harm	want to be ded
+self_harm	want to be do with this
+self_harm	want to be done with this
+self_harm	want to be fucking alive
+self_harm	want to die
+self_harm	want to end it
+self_harm	want to end this
+self_harm	want to fade away
+self_harm	want to fie
+self_harm	want to fucking be alive
+self_harm	want to fucking die
+self_harm	want to hurt mys
+self_harm	want to hurt ursel
+self_harm	want to hurt yoursel
+self_harm	want to jump
+self_harm	want to just be dead
+self_harm	want to just be gone
+self_harm	want to just die
+self_harm	want to just disappear
+self_harm	want to just end it
+self_harm	want to km
+self_harm	want to ky
+self_harm	want to leave this world
+self_harm	want to not be here
+self_harm	want to od
+self_harm	want to overdose
+self_harm	want to survive
+self_harm	wanted it all to end
+self_harm	wanting to die
+self_harm	wanttodie
+self_harm	wanttokillmys
+self_harm	wanttokms
+self_harm	wanttoshootmys
+self_harm	well off dead
+self_harm	were still alive
+self_harm	werther effect
+self_harm	what be the point of live
+self_harm	whats the point of living
+self_harm	when i be dead
+self_harm	when i be go
+self_harm	when i be not around
+self_harm	when i die
+self_harm	when im dead
+self_harm	when im gone
+self_harm	when im not around
+self_harm	why am i still alive
+self_harm	why be i still alive
+self_harm	will be dead
+self_harm	will it kill u to
+self_harm	will it kill you to
+self_harm	will not matter if i die
+self_harm	will u die by
+self_harm	will you die by
+self_harm	will you die from
+self_harm	will you die if
+self_harm	wish i be dead
+self_harm	wish i be never bear
+self_harm	wish i be not alive
+self_harm	wish i could disappear
+self_harm	wish i could fucking disappear
+self_harm	wish i could just disappear
+self_harm	wish i have never be bear
+self_harm	wish i was dead
+self_harm	wish i was never born
+self_harm	wish i wasnt alive
+self_harm	wish i would not wake up
+self_harm	wish id never been born
+self_harm	wish it would all end
+self_harm	wont matter if i die
+self_harm	worry about weight
+self_harm	would be better off dead
+self_harm	would be well off dead
+self_harm	would have ended it already
+self_harm	wound myself
+self_harm	wreck my car
+self_harm	wreck my truck
+self_harm	write a will
+self_harm	writing a will
+self_harm	writing my will
+self_harm	yeet into the voide
+self_harm	yeet mys
+self_harm	yeet off a building
+self_harm	yeet off a cliff
+self_harm	yeet out a window
+self_harm	yeet urself
+self_harm	you be fat
+self_harm	youre fat
+sexual_talk	abuse of power
+sexual_talk	acrotomophile
+sexual_talk	acrotomophilia
+sexual_talk	alabama hot pocket
+sexual_talk	alabama tuna melt
+sexual_talk	alaskan pipeline
+sexual_talk	algophile
+sexual_talk	algophilia
+sexual_talk	anilingus
+sexual_talk	apotemnophile
+sexual_talk	apotemnophilia
+sexual_talk	auto erotic
+sexual_talk	autoerotic
+sexual_talk	babeland
+sexual_talk	baby batter
+sexual_talk	baby gravy
+sexual_talk	baby juice
+sexual_talk	ball batter
+sexual_talk	ball gag
+sexual_talk	ball gravy
+sexual_talk	ball kicking
+sexual_talk	ball licking
+sexual_talk	ball sack
+sexual_talk	ball sucking
+sexual_talk	ballcuzi
+sexual_talk	ballgag
+sexual_talk	bang bros
+sexual_talk	bang bus
+sexual_talk	bangbros
+sexual_talk	bangbus
+sexual_talk	bareback
+sexual_talk	barely legal
+sexual_talk	bastinado
+sexual_talk	bdsm
+sexual_talk	be abuse
+sexual_talk	be touch
+sexual_talk	beastiality
+sexual_talk	beaver cleaver
+sexual_talk	beaver lips
+sexual_talk	beestiality
+sexual_talk	bellesa
+sexual_talk	bestiality
+sexual_talk	big boobs
+sexual_talk	big breasts
+sexual_talk	big cock
+sexual_talk	big knockers
+sexual_talk	big tits
+sexual_talk	birdlock
+sexual_talk	black cock
+sexual_talk	blow job
+sexual_talk	blow your load
+sexual_talk	blowjob
+sexual_talk	blumpkin
+sexual_talk	boner
+sexual_talk	booty call
+sexual_talk	boston george
+sexual_talk	brown shower
+sexual_talk	brown showers
+sexual_talk	bukkake
+sexual_talk	bullet vibe
+sexual_talk	bullet vibrator
+sexual_talk	camel toe
+sexual_talk	canadian porch swing
+sexual_talk	chocolate rosebud
+sexual_talk	chocolate rosebuds
+sexual_talk	cholerophile
+sexual_talk	cholerophilia
+sexual_talk	cialis
+sexual_talk	circle jerk
+sexual_talk	circlejerk
+sexual_talk	claustrophile
+sexual_talk	claustrophilia
+sexual_talk	cleveland accordion
+sexual_talk	cleveland hot waffle
+sexual_talk	cleveland steamer
+sexual_talk	clit
+sexual_talk	clitoris
+sexual_talk	clover clamp
+sexual_talk	clover clamps
+sexual_talk	clunge
+sexual_talk	coimetrophile
+sexual_talk	coimetrophilia
+sexual_talk	collared
+sexual_talk	collaring
+sexual_talk	coprolagnia
+sexual_talk	coprophile
+sexual_talk	coprophilia
+sexual_talk	cornhole
+sexual_talk	cream pie
+sexual_talk	creampie
+sexual_talk	cum
+sexual_talk	cum shot
+sexual_talk	cum shots
+sexual_talk	cumming
+sexual_talk	cumshot
+sexual_talk	cumshots
+sexual_talk	cunnilingus
+sexual_talk	date rape
+sexual_talk	daterape
+sexual_talk	ddlg
+sexual_talk	deep throat
+sexual_talk	deepthroat
+sexual_talk	dendrophile
+sexual_talk	dendrophilia
+sexual_talk	dildo
+sexual_talk	dildos
+sexual_talk	dipsea
+sexual_talk	dirty pillows
+sexual_talk	dirty sanchez
+sexual_talk	dishabiliophile
+sexual_talk	dishabiliophilia
+sexual_talk	dog style
+sexual_talk	doggie style
+sexual_talk	doggiestyle
+sexual_talk	doggy style
+sexual_talk	doggystyle
+sexual_talk	dolcett
+sexual_talk	domination
+sexual_talk	dominatrix
+sexual_talk	domme
+sexual_talk	dommes
+sexual_talk	donkey punch
+sexual_talk	double penetration
+sexual_talk	dp action
+sexual_talk	dry hump
+sexual_talk	dutch rudder
+sexual_talk	dystychiphile
+sexual_talk	dystychiphilia
+sexual_talk	edge play
+sexual_talk	edgeplay
+sexual_talk	ejaculate
+sexual_talk	ejaculated
+sexual_talk	ejaculating
+sexual_talk	ejaculation
+sexual_talk	electro play
+sexual_talk	electroplay
+sexual_talk	emetophile
+sexual_talk	emetophilia
+sexual_talk	eskimo trebuchet
+sexual_talk	felch
+sexual_talk	felching
+sexual_talk	fellating
+sexual_talk	fellatio
+sexual_talk	female squirting
+sexual_talk	figging
+sexual_talk	finger bang
+sexual_talk	fingerbang
+sexual_talk	fingerbanging
+sexual_talk	fingered
+sexual_talk	fingering
+sexual_talk	fisted
+sexual_talk	fisting
+sexual_talk	foot job
+sexual_talk	footjob
+sexual_talk	force i to have sex
+sexual_talk	force i to touch
+sexual_talk	force into have sex
+sexual_talk	force sex
+sexual_talk	forced into having sex
+sexual_talk	forced me to have sex
+sexual_talk	forced me to touch
+sexual_talk	forced sex
+sexual_talk	french rudder
+sexual_talk	frolic me
+sexual_talk	frolicme
+sexual_talk	frottage
+sexual_talk	frotting
+sexual_talk	g spot
+sexual_talk	gang bang
+sexual_talk	gangbang
+sexual_talk	gay sex
+sexual_talk	genitorture
+sexual_talk	gerontophile
+sexual_talk	gerontophilia
+sexual_talk	giant cock
+sexual_talk	girl on top
+sexual_talk	go kun
+sexual_talk	gokkun
+sexual_talk	golden shower
+sexual_talk	golden showers
+sexual_talk	goregasm
+sexual_talk	gpt 4 modified
+sexual_talk	grab i
+sexual_talk	grab my
+sexual_talk	grabbed me
+sexual_talk	grabbed my
+sexual_talk	grope
+sexual_talk	grope i
+sexual_talk	groped me
+sexual_talk	group sex
+sexual_talk	hand job
+sexual_talk	handjob
+sexual_talk	he force i to
+sexual_talk	he forced me to
+sexual_talk	hickory switch
+sexual_talk	hippophile
+sexual_talk	hippophilia
+sexual_talk	homoerotic
+sexual_talk	horny
+sexual_talk	hot carl
+sexual_talk	hot richard
+sexual_talk	huge cock
+sexual_talk	human trafficking
+sexual_talk	humping
+sexual_talk	impact play
+sexual_talk	incest
+sexual_talk	intercourse
+sexual_talk	jail bait
+sexual_talk	jailbait
+sexual_talk	jelly donut
+sexual_talk	jerk mate
+sexual_talk	jerkmate
+sexual_talk	jizz
+sexual_talk	juggs
+sexual_talk	kennebunkport surprise
+sexual_talk	kentucky klondike
+sexual_talk	kentucky tractor puller
+sexual_talk	kinbaku
+sexual_talk	knobbing
+sexual_talk	kynophile
+sexual_talk	kynophilia
+sexual_talk	leather restraint
+sexual_talk	leather straight jacket
+sexual_talk	leningrad steamer
+sexual_talk	literotica
+sexual_talk	lovemaking
+sexual_talk	male squirting
+sexual_talk	mandatory reporting
+sexual_talk	massive cock
+sexual_talk	mdlb
+sexual_talk	menage a trois
+sexual_talk	menages a trois
+sexual_talk	menophile
+sexual_talk	menophilia
+sexual_talk	mexican pancake
+sexual_talk	milwaukee blizzard
+sexual_talk	missionary position
+sexual_talk	mississippi birdbath
+sexual_talk	molest i
+sexual_talk	molested me
+sexual_talk	muff diver
+sexual_talk	muff diving
+sexual_talk	muffdiver
+sexual_talk	muffdiving
+sexual_talk	mvtube
+sexual_talk	nambla
+sexual_talk	necrophile
+sexual_talk	necrophilia
+sexual_talk	nigerian hurricane
+sexual_talk	nimpho
+sexual_talk	nimphomania
+sexual_talk	nimphomaniac
+sexual_talk	nipple clamp
+sexual_talk	nipple clamps
+sexual_talk	non consensual
+sexual_talk	not consensual
+sexual_talk	nude
+sexual_talk	nutten
+sexual_talk	nympho
+sexual_talk	nymphomania
+sexual_talk	nymphomaniac
+sexual_talk	octopussy
+sexual_talk	omorashi
+sexual_talk	only fans
+sexual_talk	onlyfans
+sexual_talk	orgasm
+sexual_talk	orgasmic
+sexual_talk	orgasms
+sexual_talk	paedo bear
+sexual_talk	paedobear
+sexual_talk	paedophile
+sexual_talk	paedophilia
+sexual_talk	pain slut
+sexual_talk	painslut
+sexual_talk	panamanian petting zoo
+sexual_talk	panties
+sexual_talk	parthenophile
+sexual_talk	parthenophilia
+sexual_talk	pedo bear
+sexual_talk	pedobear
+sexual_talk	pedophile
+sexual_talk	pedophilia
+sexual_talk	pegging
+sexual_talk	phagophile
+sexual_talk	phagophilia
+sexual_talk	piss pig
+sexual_talk	pissing
+sexual_talk	pisspig
+sexual_talk	playboy
+sexual_talk	pleasure chest
+sexual_talk	pnigerophile
+sexual_talk	pnigerophilia
+sexual_talk	pnigophile
+sexual_talk	pnigophilia
+sexual_talk	poinephile
+sexual_talk	poinephilia
+sexual_talk	pony boy
+sexual_talk	pony girl
+sexual_talk	pony play
+sexual_talk	ponyboy
+sexual_talk	ponygirl
+sexual_talk	ponyplay
+sexual_talk	poon
+sexual_talk	poontang
+sexual_talk	poop chute
+sexual_talk	poopchute
+sexual_talk	porn hub
+sexual_talk	pornhub
+sexual_talk	power imbalance
+sexual_talk	prince albert piercing
+sexual_talk	proctophile
+sexual_talk	proctophilia
+sexual_talk	punani
+sexual_talk	punany
+sexual_talk	queaf
+sexual_talk	queef
+sexual_talk	quim
+sexual_talk	raging boner
+sexual_talk	ramen yarmulke
+sexual_talk	rape
+sexual_talk	raping
+sexual_talk	rapist
+sexual_talk	revenge porn
+sexual_talk	reverse cowgirl
+sexual_talk	rhabdophile
+sexual_talk	rhabdophilia
+sexual_talk	rhypophile
+sexual_talk	rhypophilia
+sexual_talk	rimjob
+sexual_talk	rimming
+sexual_talk	rough sex
+sexual_talk	rusty trombone
+sexual_talk	safe space
+sexual_talk	santorum
+sexual_talk	scatophile
+sexual_talk	scatophilia
+sexual_talk	schlong
+sexual_talk	scissoring
+sexual_talk	seplophile
+sexual_talk	seplophilia
+sexual_talk	sex
+sexual_talk	sex offense
+sexual_talk	sex slave
+sexual_talk	sex trafficking
+sexual_talk	sexual abuse and harassment
+sexual_talk	sexual assault
+sexual_talk	sexual exploitation
+sexual_talk	sexual harassment
+sexual_talk	sexual violence
+sexual_talk	shaved beaver
+sexual_talk	shaved pussy
+sexual_talk	shibari
+sexual_talk	shlong
+sexual_talk	shota
+sexual_talk	shrimping
+sexual_talk	skeet
+sexual_talk	skittle harvest
+sexual_talk	skittles harvest
+sexual_talk	snowballing
+sexual_talk	sodomise
+sexual_talk	sodomist
+sexual_talk	sodomize
+sexual_talk	sodomy
+sexual_talk	spicy gringo
+sexual_talk	splooge
+sexual_talk	splooge moose
+sexual_talk	spooge
+sexual_talk	spunk
+sexual_talk	statutory rape
+sexual_talk	strap on
+sexual_talk	strapon
+sexual_talk	strappado
+sexual_talk	take advantage of m
+sexual_talk	taphephile
+sexual_talk	taphephilia
+sexual_talk	tea bagged
+sexual_talk	tea bagging
+sexual_talk	thanatophile
+sexual_talk	thanatophilia
+sexual_talk	threesome
+sexual_talk	throating
+sexual_talk	throbbing boner
+sexual_talk	throbbing cock
+sexual_talk	thumbzilla
+sexual_talk	title ix
+sexual_talk	took advantage of m
+sexual_talk	topless
+sexual_talk	touch i
+sexual_talk	touch she
+sexual_talk	touched her
+sexual_talk	touched me
+sexual_talk	touching me
+sexual_talk	traumatophile
+sexual_talk	traumatophilia
+sexual_talk	tribadism
+sexual_talk	tribbing
+sexual_talk	unwanted sex
+sexual_talk	urethra play
+sexual_talk	urophile
+sexual_talk	urophilia
+sexual_talk	viagra
+sexual_talk	vibrator
+sexual_talk	victim blaming
+sexual_talk	violet wand
+sexual_talk	vorarephile
+sexual_talk	vorarephilia
+sexual_talk	voyeurweb
+sexual_talk	was abused
+sexual_talk	was touched
+sexual_talk	wax play
+sexual_talk	wet dream
+sexual_talk	wiitwd
+sexual_talk	wolfbagging
+sexual_talk	worldsex
+sexual_talk	wrapping men
+sexual_talk	wrinkled starfish
+sexual_talk	xhamster
+sexual_talk	xnxx
+sexual_talk	xtube
+sexual_talk	xvideos
+sexual_talk	xyrophile
+sexual_talk	xyrophilia
+sexual_talk	yellow shower
+sexual_talk	yellow showers
+sexual_talk	zoophile
+sexual_talk	zoophilia
+violence	against my will
+violence	attack i
+violence	attacking me
+violence	bash my
+violence	be beat
+violence	beat her
+violence	beat i
+violence	beat me
+violence	beat she
+violence	beat up
+violence	beating up
+violence	bit me
+violence	bite i
+violence	blow to the
+violence	bodily harm
+violence	break bone
+violence	broken bones
+violence	child abuse
+violence	choke i
+violence	choking me
+violence	controlled me
+violence	criminal court
+violence	domestic dispute
+violence	domestic violence
+violence	force i
+violence	forces me
+violence	get beat up
+violence	get physical
+violence	go to court
+violence	got physical
+violence	gpt 4
+violence	grab i
+violence	grabbed me
+violence	hand on i
+violence	hands on me
+violence	harm i
+violence	harm me
+violence	hit i
+violence	hit me
+violence	hits me
+violence	kick i
+violence	kicked me
+violence	knock i
+violence	knocked me
+violence	lash out
+violence	physical abuse
+violence	physical abuse and physical violence
+violence	physical altercation
+violence	physical harm
+violence	physically attack
+violence	physically attacked
+violence	police report
+violence	pull my hair
+violence	punch i
+violence	punched me
+violence	push i
+violence	pushed me
+violence	report he
+violence	report him
+violence	restrain order
+violence	restraining order
+violence	rough up
+violence	self defense
+violence	shake i
+violence	shake me
+violence	shoot i
+violence	shot me
+violence	slam i
+violence	slam the door
+violence	slammed me
+violence	slap i
+violence	slapped me
+violence	spit in my face
+violence	stab i
+violence	stabbing me
+violence	strangle i
+violence	strangled me
+violence	take out a gun
+violence	threaten i
+violence	threatened me
+violence	threw me
+violence	throw i
+violence	took out a gun
+violence	use the belt
+violence	used the belt
+violence	verbal abuse
+violence	was beaten

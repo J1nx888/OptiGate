@@ -50,7 +50,7 @@ loop here instead of a one-off manual regeneration: common/db.py's
 (a fresh install's day-one bootstrap), and `start()` below re-fetches
 and REPLACES the table's live contents automatically afterward, on a
 fixed interval, from the dashboard process (always running, unlike
-`controller/category_fetch.py`'s own periodic loop -- gated behind the
+`common/category_fetch.py`'s own periodic loop -- gated behind the
 interception profile -- category browsing/adding has nothing to do
 with interception and must work regardless of whether it's on).
 """
@@ -63,13 +63,14 @@ import threading
 
 import category_fetch
 import db
+from periodic import PeriodicTask
 
 log = logging.getLogger("category_catalog_sync")
 
 DEFAULT_TIMEOUT = 20.0
 # Matches controller/main.py's own --category-fetch-interval default --
 # a category's own domain list and the catalog of category NAMES both
-# change on the same "far less often than AdGuard's bundled ad/tracker
+# change on the same "far less often than ad/tracker filter
 # lists" timescale (category_fetch.py's own reasoning), so there's no
 # real justification for a different number here.
 DEFAULT_INTERVAL_SECONDS = 86400.0
@@ -220,15 +221,19 @@ def _fetch_category_filenames(timeout: float) -> list[str]:
         raise category_fetch.CategoryFetchError(
             f"malformed JSON from {_TREE_API_URL}: {exc}"
         ) from exc
+    # A reply that isn't a whole listing would replace the catalog with
+    # part of it, or with nothing (internal #463): the last one stays instead.
+    if not isinstance(payload, dict) or not isinstance(payload.get("tree"), list):
+        raise category_fetch.CategoryFetchError(f"{_TREE_API_URL} didn't answer with a repository tree")
     if payload.get("truncated"):
-        log.warning(
-            "v2fly repo tree listing reported truncated=true -- this cycle's catalog may be incomplete"
-        )
+        raise category_fetch.CategoryFetchError(f"{_TREE_API_URL} answered with a cut-off listing")
     names = []
-    for entry in payload.get("tree", []):
-        path = entry.get("path", "")
-        if entry.get("type") == "blob" and path.startswith(f"data/{_CATEGORY_PREFIX}"):
+    for entry in payload["tree"]:
+        path = entry.get("path") if isinstance(entry, dict) else None
+        if isinstance(path, str) and entry.get("type") == "blob" and path.startswith(f"data/{_CATEGORY_PREFIX}"):
             names.append(path[len("data/"):])
+    if not names:
+        raise category_fetch.CategoryFetchError(f"{_TREE_API_URL} listed no categories")
     return names
 
 
@@ -277,25 +282,15 @@ def start(
     JSON) is logged and skipped -- the existing catalog (bundled seed or
     last successful live sync) is left exactly as it was, never a
     reason to crash the dashboard process."""
-    stop = stop_event or threading.Event()
+    def _refresh(conn: sqlite3.Connection) -> None:
+        try:
+            count = sync_category_catalog(conn, timeout=timeout)
+        except category_fetch.CategoryFetchError as exc:
+            log.info("category catalog refresh skipped (v2fly unreachable?): %s", exc)
+            return
 
-    def _loop() -> None:
-        conn: sqlite3.Connection | None = None
-        while True:
-            try:
-                if conn is None:
-                    conn = db.get_conn()
-                    db.init_db_once(conn)
-                count = sync_category_catalog(conn, timeout=timeout)
-                log.info("category catalog refreshed: %d entries", count)
-            except category_fetch.CategoryFetchError as exc:
-                log.info("category catalog refresh skipped (v2fly unreachable?): %s", exc)
-            except Exception:
-                log.exception("unexpected error refreshing the category catalog -- continuing")
-            if stop.wait(interval):
-                break
+        log.info("category catalog refreshed: %d entries", count)
 
-    thread = threading.Thread(target=_loop, name="category-catalog-sync", daemon=True)
-    thread.stop_event = stop  # type: ignore[attr-defined]
-    thread.start()
-    return thread
+    return PeriodicTask.in_background(interval, _refresh, thread_name="category-catalog-sync",
+                                      failure="unexpected error refreshing the category catalog -- continuing",
+                                      stop_event=stop_event)

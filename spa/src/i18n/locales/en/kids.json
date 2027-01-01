@@ -20,6 +20,7 @@
     "heading": "Right now",
     "until": "until {{time}}",
     "shifted": "A parent changed this for now.",
+    "holiday": "It's {{name}}, so weekend rules apply.",
     "paused": {
       "title": "Paused by a parent",
       "body": "The internet is off on this device until a parent turns it back on."
@@ -53,7 +54,8 @@
       "live": "Live streams",
       "chat": "Chat",
       "games": "Games",
-      "learning": "Learning"
+      "learning": "Learning",
+      "books": "Books"
     },
     "blocked": {
       "schedule": "Blocked during {{name}}",
@@ -109,6 +111,19 @@
       "paused": "A parent paused this device, so everything is off.",
       "needs_certificate": "This site only opens on a device that has OptiGate's certificate. A parent can install it."
     },
+    "youtube": {
+      "title": "YouTube is on your Watch page",
+      "problem_title": "This video can't be asked for here",
+      "from": "From {{channel}}",
+      "ask_video": "Ask to watch",
+      "ask_video_for": "Ask to watch {{title}}",
+      "ask_channel": "Ask for the channel",
+      "ask_channel_for": "Ask for the channel {{channel}}",
+      "asked_video": "Video asked for",
+      "asked_channel": "Channel asked for",
+      "asked": "A parent will look at it. It's in My requests on the Watch page.",
+      "watch": "Watch it"
+    },
     "blocked_now": {
       "title": "{{host}} is blocked right now",
       "schedule": "{{category}} is blocked during {{name}}.",
@@ -142,7 +157,10 @@
     },
     "youtube_one": "You have {{count}} YouTube request waiting.",
     "youtube_other": "You have {{count}} YouTube requests waiting.",
-    "youtube_open": "See them on the Watch page"
+    "youtube_open": "See them on the Watch page",
+    "integration_one": "You have {{count}} {{name}} request waiting.",
+    "integration_other": "You have {{count}} {{name}} requests waiting.",
+    "integration_open": "See them on the Watch page"
   },
   "news": {
     "screen_title": "My Content",
@@ -156,6 +174,8 @@
       "channel": "A parent said yes to: {{title}}",
       "video": "A parent said yes to: {{title}}",
       "show": "{{title}} is now available",
+      "live": "Live streams from {{title}} are on for you",
+      "book": "{{title}} is ready to read",
       "other": "A parent said yes to: {{title}}"
     }
   },
@@ -169,6 +189,8 @@
       "video_other": "{{count}} videos",
       "show_one": "{{count}} show",
       "show_other": "{{count}} shows",
+      "book_one": "{{count}} book",
+      "book_other": "{{count}} books",
       "other_one": "{{count}} item",
       "other_other": "{{count}} items"
     },
@@ -176,6 +198,7 @@
       "channel": "Channels",
       "video": "Videos",
       "show": "Shows",
+      "book": "Books",
       "other": "Others"
     },
     "note": {
@@ -195,5 +218,18 @@
       "watch_page": "Want something else? Ask for it on the Watch page.",
       "site": "Want something else? When it's blocked, ask a parent from Requests."
     }
+  },
+  "alerts": {
+    "brand": "OptiGate Kids",
+    "bell_on": "Alerts on",
+    "bell_off": "Alerts off",
+    "title": "Alerts",
+    "offer": "Get a notification when a parent says yes. Only on this device.",
+    "on": "Alerts are on for this device.",
+    "blocked": "Notifications are blocked for this site. Allow them in the browser's site settings.",
+    "failed": "Alerts couldn't be turned on. Try again later.",
+    "turn_on": "Turn on alerts",
+    "turn_off": "Turn off",
+    "close": "Close"
   }
 }

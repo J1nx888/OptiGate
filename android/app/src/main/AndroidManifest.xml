@@ -1,0 +1,288 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Ending single-app mode with the phone's own PIN or fingerprint (internal #716). -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <!-- Android's prompt to take OptiGate off battery optimization (internal #445);
+         the Play policy lint warns about doesn't apply to a sideloaded app. -->
+    <uses-permission
+        android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"
+        tools:ignore="BatteryLife" />
+
+    <!-- Bedtime must start on time while the phone sleeps. Installed over
+         USB, never from Google Play, so Play's limit on USE_EXACT_ALARM
+         doesn't apply; Android 12 asks for SCHEDULE_EXACT_ALARM instead. -->
+    <uses-permission
+        android:name="android.permission.SCHEDULE_EXACT_ALARM"
+        android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+
+    <!-- Daily limits count the time apps are open. Granted over USB at
+         setup (android/README.md); a device owner can't grant it itself. -->
+    <uses-permission
+        android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions" />
+
+    <!-- Install approvals must see every app on the phone. Installed over
+         USB, never from Google Play, so Play's limit on this doesn't apply. -->
+    <uses-permission
+        android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
+
+    <!-- Location sharing (internal #532): granted by the app itself as device
+         owner, only while a parent has sharing on for this phone. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+
+    <!-- Safety scanning (internal #534, the internal design notes 4.1): the
+         media permissions are granted by the app itself as device owner,
+         only while a parent has scanning on, and locked so the child can't
+         narrow them. No "selected photos" permission: there is no partial
+         access to offer. All-files access reaches the hidden folders chat
+         apps keep pictures in; a device owner can't grant it, so it's set
+         over USB at setup (android/README.md) and checked at every report. -->
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION" />
+    <uses-permission
+        android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+        tools:ignore="ScopedStorage" />
+    <!-- Checking texts (internal #535, the internal design notes 11.1): the
+         SMS and contacts permissions are granted by the app itself as
+         device owner, only while a parent has scanning on, and locked.
+         Writing secure settings is granted over USB at setup
+         (android/README.md); with it the app puts back its Google Messages
+         screen reader if the child switches it off. -->
+    <uses-permission android:name="android.permission.READ_SMS" />
+    <uses-permission android:name="android.permission.RECEIVE_SMS" />
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <uses-permission
+        android:name="android.permission.WRITE_SECURE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
+    <!-- The held connection to the box (internal #532): no other foreground
+         service type fits; installed outside Google Play, so Play's review
+         of special use doesn't apply. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+
+    <uses-feature
+        android:name="android.hardware.camera"
+        android:required="false" />
+    <!-- Texts (internal #535) are checked where there are any; a phone or tablet
+         without telephony still runs the app. -->
+    <uses-feature
+        android:name="android.hardware.telephony"
+        android:required="false" />
+
+    <uses-feature
+        android:name="android.hardware.location"
+        android:required="false" />
+
+    <application
+        android:name=".OptiGateApp"
+        android:allowBackup="false"
+        android:fullBackupContent="false"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.OptiGate"
+        android:usesCleartextTraffic="false"
+        tools:ignore="DataExtractionRules">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Single-app mode (internal #716): its own task, out of recent apps. The
+             alias is the phone's home screen only while the mode is on
+             (LockTask enables it), so Back and Home land on this screen. -->
+        <activity
+            android:name=".SingleAppActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity="org.optigate.app.single_app" />
+
+        <activity-alias
+            android:name=".SingleAppHome"
+            android:enabled="false"
+            android:exported="true"
+            android:targetActivity=".SingleAppActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity-alias>
+
+        <receiver
+            android:name=".AdminReceiver"
+            android:directBootAware="true"
+            android:exported="true"
+            android:permission="android.permission.BIND_DEVICE_ADMIN">
+            <meta-data
+                android:name="android.app.device_admin"
+                android:resource="@xml/device_admin" />
+            <intent-filter>
+                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Direct Boot aware (internal #513): the boot receiver, the report and
+             screen time alarms and the VPN service run right after a
+             restart, before the first unlock; MainActivity waits for it. -->
+        <receiver
+            android:name=".BootReceiver"
+            android:directBootAware="true"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".InstallResultReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".UninstallResultReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".ScreenTimeReceiver"
+            android:directBootAware="true"
+            android:exported="false" />
+
+        <receiver
+            android:name=".ReportReceiver"
+            android:directBootAware="true"
+            android:exported="false" />
+
+        <receiver
+            android:name=".LimitReceiver"
+            android:exported="false" />
+
+        <!-- A parent's message notification was dismissed (internal #532). -->
+        <receiver
+            android:name=".MessageReceiver"
+            android:exported="false" />
+
+        <!-- Locks USB debugging when a parent's hour is up (internal #549), also
+             before the first unlock after a restart. -->
+        <receiver
+            android:name=".DebugReceiver"
+            android:directBootAware="true"
+            android:exported="false" />
+
+        <!-- The emergency bypass's end; Direct Boot aware so a phone that
+             restarted while it was on still ends it on time. -->
+        <receiver
+            android:name=".BypassReceiver"
+            android:directBootAware="true"
+            android:exported="false" />
+
+        <!-- Location sharing (internal #532); Direct Boot aware so a phone that
+             restarted overnight shares its location before the first unlock. -->
+        <service
+            android:name=".LocationService"
+            android:directBootAware="true"
+            android:exported="false"
+            android:foregroundServiceType="location" />
+
+        <!-- The held connection to the box (internal #532): Locate now reaches the
+             phone in seconds. Direct Boot aware, like the reports. -->
+        <service
+            android:name=".ChannelService"
+            android:directBootAware="true"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps a connection open to the family's own OptiGate box so a parent's request reaches the phone at once." />
+        </service>
+
+        <!-- Safety scanning (internal #534): woken when the photo or video index
+             changes, and every 15 minutes. Not Direct Boot aware: the media
+             and the ledger are locked until the first unlock. -->
+        <service
+            android:name=".SafetyTriggerJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <service
+            android:name=".SafetySweepJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <!-- The 60-day setup scan (slice 3e): started once the phone charges. -->
+        <service
+            android:name=".SafetySetupJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <!-- Checking texts (internal #535): an SMS arrived, and Google Messages'
+             screen and notifications, both through one accessibility
+             service limited to that app by its configuration.
+             Not Direct Boot aware: the text ledger is locked until the
+             first unlock. -->
+        <receiver
+            android:name=".TextReceiver"
+            android:exported="true"
+            android:permission="android.permission.BROADCAST_SMS">
+            <intent-filter>
+                <action android:name="android.provider.Telephony.SMS_RECEIVED" />
+            </intent-filter>
+        </receiver>
+
+        <service
+            android:name=".TextScreenService"
+            android:exported="false"
+            android:label="@string/text_screen_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/text_screen" />
+        </service>
+
+        <!-- The tunnel library's VPN service, declared here too so always-on
+             can name this package whatever the library's own manifest holds. -->
+        <service
+            android:name="com.wireguard.android.backend.GoBackend$VpnService"
+            android:directBootAware="true"
+            android:exported="false"
+            android:permission="android.permission.BIND_VPN_SERVICE"
+            tools:node="merge">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.net.VpnService.SUPPORTS_ALWAYS_ON"
+                android:value="true" />
+        </service>
+    </application>
+</manifest>

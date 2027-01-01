@@ -2,15 +2,18 @@ import { useQuery } from '@tanstack/react-query';
 
 import { api, LONG_TIMEOUT_MS } from '../client';
 import type { AccessSelection, NoticeResponse } from '../types';
+import type {
+  ApiCallProblem,
+  BlockingCategory,
+  CredentialCheck,
+  CuratedDevice,
+  PreviousDeclines,
+} from './curated';
 import type { PatternJson } from './users';
 
 /** One of a person's devices. Not bump-eligible means the Watch page
  *  can't play there, and YouTube is blocked on it for a switched-on person. */
-export interface YouTubeDevice {
-  id: number;
-  label: string;
-  bump_eligible: boolean;
-}
+export type YouTubeDevice = CuratedDevice;
 
 export interface YouTubePerson {
   id: number;
@@ -38,8 +41,10 @@ export interface YouTubeChannel {
   include_shorts: boolean;
   /** Regular videos from this channel may be shown (false = Shorts only). */
   include_videos: boolean;
-  /** Live streams from this channel may be shown: on air, upcoming and past ones (internal #171). */
+  /** Live streams from this channel are on for someone (internal #171). */
   include_live: boolean;
+  /** Who its live streams are on for; nobody = off (internal #310). */
+  live_access: AccessSelection;
   /** The channel's older videos: still loading, all loaded, or stopped at the limit. */
   older_videos: 'loading' | 'complete' | 'limit';
   access: AccessSelection;
@@ -59,7 +64,8 @@ export interface YouTubeVideo {
 
 export interface YouTubeRequest {
   id: number;
-  kind: 'video' | 'channel';
+  /** 'live': all live streams from the channel in target_id (internal #310). */
+  kind: 'video' | 'channel' | 'live';
   target_id: string;
   title: string;
   channel_id: string | null;
@@ -72,20 +78,12 @@ export interface YouTubeRequest {
   requester: { user_id: number | null; device_id: number | null; name: string };
   /** Declined in the last month: the thing asked for (`item`) and, for a
    *  video, its channel. null when there is nothing. */
-  previous?: { item: YouTubePreviousDecline[]; channel: YouTubePreviousDecline[] } | null;
-}
-
-/** One person's earlier declines of the same thing. */
-export interface YouTubePreviousDecline {
-  name: string;
-  /** The person asking now is the one it was declined for. */
-  same_requester: boolean;
-  count: number;
-  last_declined_at: string;
-  /** The parent's latest note, if one was written. */
-  note: string | null;
-  /** The latest decline came from blocking it, not from answering a request. */
-  automatic: boolean;
+  previous?: PreviousDeclines | null;
+  /** A stream asked for while on air or coming up, and when it starts. */
+  live_state: 'live' | 'upcoming' | null;
+  live_starts_at: string | null;
+  /** An upcoming stream's request nobody answered lapsed. */
+  expired: boolean;
 }
 
 /** An approval no switched-on person has on their Watch page any more. */
@@ -128,10 +126,14 @@ export interface YouTubeView {
   /** The household switch: off by default; nothing is enforced while off. */
   enabled: boolean;
   api_key_set: boolean;
+  key_check: CredentialCheck;
   watch_url: string;
   settings: YouTubeSettings;
   setting_limits: Record<YouTubeSettingName, { min: number; max: number }>;
   people: YouTubePerson[];
+  /** The categories that carry YouTube's domains; an unticked one doesn't block the Watch page for switched-on
+   *  people. */
+  categories: BlockingCategory[];
   channels: YouTubeChannel[];
   videos: YouTubeVideo[];
   requests: YouTubeRequest[];
@@ -156,13 +158,7 @@ export interface YouTubeUsage {
   next_reset_at: string;
   by_purpose: Record<YouTubePurpose, number>;
   history: ({ day: string } & Record<YouTubePurpose, number>)[];
-  last_error: {
-    ts: string;
-    method: string;
-    purpose: string;
-    outcome: string;
-    detail: string | null;
-  } | null;
+  last_error: ApiCallProblem | null;
 }
 
 export interface PersonInput {
@@ -196,6 +192,8 @@ const base = '/integrations/youtube';
 const enc = encodeURIComponent;
 
 export const youtubeApi = {
+  setCategories: async (unticked: number[]) =>
+    (await api.put<NoticeResponse>(`${base}/categories`, { unticked })).data,
   // These two reach YouTube server-side (one lookup each).
   setKey: async (apiKey: string) =>
     (
@@ -215,14 +213,15 @@ export const youtubeApi = {
   /** Give a person more live searches for today only (grants add up). */
   addSearchBonus: async ({ userId, extra }: { userId: number; extra: number }) =>
     (await api.post<NoticeResponse>(`${base}/people/${userId}/search-bonus`, { extra })).data,
-  setChannelShorts: async ({ id, include_shorts }: { id: string; include_shorts: boolean }) =>
-    (await api.put<NoticeResponse>(`${base}/channels/${enc(id)}/shorts`, { include_shorts })).data,
   /** What an approved channel covers: its videos, its Shorts, or both. */
   setChannelContent: async ({ id, content }: { id: string; content: ChannelContent }) =>
     (await api.put<NoticeResponse>(`${base}/channels/${enc(id)}/content`, { content })).data,
-  /** Turn a channel's live streams on or off. */
-  setChannelLive: async ({ id, include_live }: { id: string; include_live: boolean }) =>
-    (await api.put<NoticeResponse>(`${base}/channels/${enc(id)}/live`, { include_live })).data,
+  /** Who a channel's live streams are on for; nobody turns them off. */
+  setChannelLive: async ({ id, access }: { id: string; access: AccessSelection }) =>
+    (await api.put<NoticeResponse>(`${base}/channels/${enc(id)}/live`, { access })).data,
+  /** From a person's page: a channel's live streams on or off for them by name. */
+  setPersonLive: async ({ userId, id, on }: { userId: number; id: string; on: boolean }) =>
+    (await api.put<NoticeResponse>(`${base}/people/${userId}/live/${enc(id)}`, { on })).data,
   /** Keep an approval nobody has; it is listed again in 30 days. */
   keepUnwatched: async (input: { kind: 'video' | 'channel'; target_id: string }) =>
     (await api.post<NoticeResponse>(`${base}/unwatched/keep`, input)).data,
@@ -259,17 +258,25 @@ export const youtubeApi = {
     action,
     note,
     content,
+    access,
   }: {
     requestId: number;
-    action: 'approve_video' | 'approve_channel' | 'decline';
+    action: 'approve_video' | 'approve_channel' | 'approve_live' | 'decline';
     note?: string;
     /** For approve_channel: what the channel covers. */
     content?: ChannelContent;
+    /** Who the approval is for; left out, the person (or device) who asked. */
+    access?: AccessSelection;
   }) =>
     (
       await api.post<NoticeResponse>(
         `${base}/requests/${requestId}/decision`,
-        { action, note: note ?? '', ...(content ? { content } : {}) },
+        {
+          action,
+          note: note ?? '',
+          ...(content ? { content } : {}),
+          ...(access ? { access } : {}),
+        },
         { timeout: LONG_TIMEOUT_MS },
       )
     ).data,

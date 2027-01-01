@@ -8,13 +8,14 @@
   "fallback": "fallback",
   "fallback_title": "Applies only while none of their other schedules is active",
   "override": {
-    "title": "Active override",
-    "cancel": "Cancel override",
-    "body": "<strong>{{schedule}}</strong> is forced active until <strong>{{until}}</strong> -- every other schedule that would normally apply to {{name}} is suppressed until then."
+    "title": "On a different schedule for now",
+    "cancel": "Stop",
+    "body": "<strong>{{schedule}}</strong> is on for {{name}} until <strong>{{until}}</strong>. Their other schedules wait until it ends."
   },
   "shift": {
     "schedule": "Schedule",
     "minutes": "Minutes",
+    "quick_aria": "How long",
     "quick": {
       "30m": "30m",
       "1h": "1h",
@@ -23,11 +24,11 @@
       "rest_of_day": "rest of day"
     },
     "until": "Or until",
-    "until_title": "Ends at this time in the household time zone -- tomorrow if it has already passed today. Overrides the minutes.",
-    "submit": "Shift now",
-    "until_start": "Shift until it starts on its own",
-    "until_start_title": "Ends the moment the picked schedule's own next time window opens (within 24 hours), so it carries on by itself from there.",
-    "priority_hint": "An end time overrides the minutes; \"Shift until it starts on its own\" overrides both.",
+    "until_title": "Ends at this time, or tomorrow at this time if it has already passed today.",
+    "submit": "Use it now",
+    "until_start": "Use it until it next starts by itself",
+    "until_start_title": "Ends when the schedule's own next time begins, within 24 hours, and it carries on by itself from there.",
+    "priority_hint": "Pick how long, or set the end time. “Use it until it next starts by itself” uses neither.",
     "who_required": "Pick who this applies to."
   },
   "required": "Required",
@@ -35,28 +36,10 @@
   "list": {
     "title": "Schedules ({{count}})",
     "aria": "Schedules",
-    "hint": "A schedule blocks categories (or everything) for whoever it's assigned to, only while one of its time windows is open -- e.g. \"block Social Media on school days 08:00-15:00\" or \"no internet at all, every night 21:00-06:00.\" One schedule can have several windows, like Free Time Mon–Thu 15:00–20:30 and Sat 07:00–21:30.",
-    "download": "Download schedules",
-    "manage_access": "Manage access",
-    "selection_hint": "Check schedules below to act on several at once.",
-    "selected_one": "{{count}} schedule selected.",
-    "selected_other": "{{count}} schedules selected.",
-    "confirm_bulk_delete": "Delete every checked schedule? This cannot be undone.",
-    "confirm_delete": "Delete this schedule?",
-    "bulk_access_hint": "Pick who the checked schedules apply to, then apply -- replaces the ENTIRE target set for every schedule checked (same as editing each one's own Manage page, just all at once). Doesn't touch what any of them block (their days/window/categories/lockout stay whatever they already were) -- only who they apply to.",
-    "bulk_access_apply": "Apply to checked schedules",
+    "name": "Schedule",
     "filter": "Search schedules…",
-    "columns": {
-      "name": "Name",
-      "when": "When",
-      "effect": "Effect",
-      "applies_to": "Applies to"
-    },
-    "everyone": "Everyone",
-    "scoped": "Per-user/group/device",
-    "copy": "Copy",
     "copy_title": "Make a new schedule with the same windows, categories and people",
-    "empty": "No schedules configured."
+    "empty": "No schedules yet."
   },
   "add": {
     "title": "Add a schedule",
@@ -71,24 +54,30 @@
     "ends": "Ends",
     "remove": "Remove",
     "add": "+ Add another time window",
-    "overnight_hint": "An end time earlier than the start time means an overnight window (like the Bedtime example above) -- it starts on each checked day and runs past midnight into the next.",
-    "active_hint": "The schedule is active while any of its windows is open. An end time earlier than the start time starts on each checked day and runs past midnight into the next."
+    "overnight_hint": "An end time before the start time runs past midnight into the next day.",
+    "active_hint": "The schedule is on during any of these times. An end time before the start time runs past midnight into the next day."
   },
   "fields": {
     "time_zone": "Time zone",
-    "lockout": "Full lockout (no internet at all)",
-    "fallback": "Fallback (applies whenever none of their other schedules is)",
-    "fallback_title": "Applies only while none of the person's other schedules is active -- closes the gaps between them"
+    "lockout": "No internet at all",
+    "fallback": "Use only when no other schedule is on",
+    "fallback_title": "Fills the times between a child's other schedules"
   },
-  "fallback_hint_list": "A <strong>fallback</strong> schedule fills the gaps: it applies only while none of that person's other schedules is active (and its own windows are open -- usually leave it all day, every day). Without one, a moment with no schedule active leaves only the household-wide categories in force.",
-  "fallback_hint_detail": "As a <strong>fallback</strong> it applies only while none of the person's other schedules is active -- usually with an all-day, every-day window, so it covers every gap.",
+  "fallback_hint_list": "Without a schedule that is used only when no other is on, only the categories blocked for everyone apply between a child's schedules.",
+  "fallback_hint_detail": "A schedule used only when no other is on fills the times between a child's other schedules. Give it every day, all day.",
   "gaps": {
-    "title": "Gaps in schedule coverage",
-    "hint": "At these times in a typical week nothing below is active for them, so only the household-wide categories apply -- everything their schedules normally block is open. Close a gap by adjusting a window, or add a <strong>fallback</strong> schedule, which applies whenever none of their other schedules is active."
+    "title": "Times no schedule covers",
+    "summary_one": "{{count}} to look at",
+    "summary_other": "{{count}} to look at",
+    "hint": "At these times in a usual week, only the categories blocked for everyone apply. To cover them, change a schedule's times or add one that is used only when no other schedule is on."
   },
   "shift_card": {
-    "title": "Shift mode now",
-    "hint": "Force a schedule active for someone right now, for a set amount of time or until a set time of day -- e.g. school let out early, so give Free Time now instead of waiting for School's window to end. Every other schedule normally targeting the same kid/group/device is suppressed for the duration.",
+    "title": "Use a different schedule for now",
+    "on_one": "{{count}} in use now",
+    "on_other": "{{count}} in use now",
+    "off": "Nobody is on a different schedule",
+    "hint_for": "Put {{name}} on another schedule for a while, such as Free Time when school lets out early. Their other schedules wait until it ends.",
+    "hint": "Put someone on another schedule for a while, such as Free Time when school lets out early. Their other schedules wait until it ends.",
     "who": "Who",
     "who_placeholder": "Search kids, groups, devices…",
     "who_empty": "No kids, groups, or devices yet.",
@@ -100,12 +89,12 @@
     "option": "{{label}} ({{kind}})"
   },
   "overrides": {
-    "title": "Active overrides ({{count}})",
-    "aria": "Active overrides",
-    "forcing": "Forcing",
+    "title": "On a different schedule for now ({{count}})",
+    "aria": "On a different schedule for now",
+    "forcing": "Schedule",
     "for": "For",
     "until": "Until",
-    "cancel": "Cancel"
+    "cancel": "Stop"
   },
   "detail": {
     "copy": "Copy this schedule",
@@ -114,15 +103,26 @@
     "when_title": "When",
     "blocked_title": "Blocked for",
     "categories_title": "Categories blocked during this window",
-    "categories_lockout_hint": "Ignored while \"Full lockout\" is checked above -- a full lockout blocks everything, categories included.",
-    "categories_hint": "Every category is listed below -- check the ones to block while this schedule is active, uncheck the rest.",
-    "categories_lockout": "A full lockout blocks everything, so there are no categories to pick while \"Full lockout\" is ticked. They are kept, and come back if you untick it.",
-    "categories_everyone_only": "too large: Everyone only",
-    "categories_not_enforced": "not enforced",
-    "categories_too_large_title": "Over {{max}} domains, this category can only be blocked by a schedule set for Everyone.",
-    "categories_too_large": "Too large to block on a schedule that isn't for Everyone, so they would not be blocked: {{names}}. Untick them, or set this schedule for Everyone, to save.",
-    "categories_too_large_lockout": "This schedule keeps categories too large to block on a schedule that isn't for Everyone, so it can't be saved until they are taken off it on their own pages, or it is set for Everyone:",
-    "no_categories": "No categories yet -- add one from the <a>Categories</a> page first.",
+    "phone_apps_title": "Apps on managed phones",
+    "phone_apps_mode": "What the apps ticked here do",
+    "phone_apps_mode_pause": "Pause these apps",
+    "phone_apps_mode_only": "Only these apps work",
+    "phone_apps_paused_label": "Apps paused on managed phones",
+    "phone_apps_only_label": "Apps that work on managed phones",
+    "phone_apps_hint": "While this schedule is on, these apps are paused on the managed phones it reaches, as well as its categories being blocked. Saved on its own.",
+    "phone_apps_hint_only": "While this schedule is on, only the apps ticked here and calls work on the managed phones it reaches; every other app is paused, apps installed later and texting too. With none ticked, only calls work. Its categories are still blocked. Saved on its own.",
+    "phone_apps_lockout": "A schedule with no internet at all pauses every app on the managed phones it reaches, except calls, texts, the clock and each child's bedtime apps (on the device page).",
+    "categories_lockout_hint": "Not used while \"No internet at all\" is ticked above: that blocks everything, categories included.",
+    "categories_hint": "Check the ones to block while this schedule is active, uncheck the rest.",
+    "categories_always_title": "Blocked all the time",
+    "categories_always_hint": "These block everyone at all times, whether or not this schedule is on. Change who they block on the category's page.",
+    "categories_always_everyone": "Everyone",
+    "categories_always_show_all": "Show all {{total}}",
+    "categories_always_show_fewer": "Show fewer",
+    "categories_also_title": "Also block while this schedule is on",
+    "categories_always_for": "always blocked for {{names}}",
+    "categories_lockout": "\"No internet at all\" blocks everything, so there are no categories to pick while it is ticked. They are kept, and come back if you untick it.",
+    "no_categories": "No categories yet. Add one in <a>Rules > Categories</a> first.",
     "save": "Save schedule"
   },
   "row": {
@@ -138,10 +138,9 @@
     "device": "{{name}} (device)",
     "active_now": "Active now",
     "until": "until <time/>",
-    "shifted": "Shifted on by \"Shift mode now\"",
-    "shifted_title": "A \"Shift mode now\" override is holding this schedule on, whatever its windows say.",
-    "lockout_title": "Blocks all internet while it is on, so categories are not used.",
-    "everything": "Everything"
+    "shifted": "On for now, instead of the usual schedule",
+    "shifted_title": "Someone chose a different schedule for now, so this one is on whatever its times say.",
+    "lockout_title": "Blocks all internet while it is on, so categories are not used."
   },
   "via": {
     "everyone": "Everyone",
@@ -155,28 +154,112 @@
   "blocked": {
     "notes": {
       "empty": "empty",
-      "empty_title": "This category has no domains yet, so it blocks nothing.",
-      "too_large": "not enforced",
-      "too_large_title": "Too large to block for anyone but Everyone, so it is not blocked here. Block it for Everyone, or on a schedule set for Everyone."
+      "empty_title": "This category has no domains yet, so it blocks nothing."
     },
-    "note_paren": "({{note}})",
-    "ignored": "{{name}} is ignored (not filtered), so none of this is enforced for it until Ignore mode is turned off."
+    "note_paren": "({{note}})"
   },
   "reach": {
-    "title_one": "Schedules ({{count}})",
-    "title_other": "Schedules ({{count}})",
     "aria": "Schedules",
-    "columns": {
-      "blocks": "Blocks",
-      "through": "Applies through"
-    },
+    "on_now": "On now.",
+    "on_now_until": "On now, until {{until}}.",
+    "on_now_devices": "On now on {{devices}} only.",
+    "on_now_devices_until": "On now on {{devices}} only, until {{until}}.",
+    "for_now": "It was chosen for now, instead of the usual schedule.",
+    "for": "For {{who}}.",
+    "for_everyone": "For everyone.",
+    "only_on": "Here only on {{devices}}.",
+    "change": "Change",
+    "change_aria": "Change {{name}}",
     "always_label": "Blocked at all times:",
     "always_none": "No category is blocked for {{name}} at all times.",
-    "via_paren": "({{via}})",
-    "blocks_none": "No categories",
-    "hint_person": "Every schedule that reaches {{name}}: set for Everyone, assigned to them, or assigned to one of their devices. \"Active now\" means it's in effect for at least one of their devices right now, including any \"Shift mode now\" override, and says until when.",
-    "hint_group": "Every schedule that reaches {{name}}: set for Everyone, assigned to the group, or assigned to one of its devices. \"Active now\" means it's in effect for at least one of its devices right now, including any \"Shift mode now\" override, and says until when.",
-    "hint_device": "Every schedule that reaches {{name}}: set for Everyone, assigned to its person or group, or assigned to this device. \"Active now\" includes any \"Shift mode now\" override, and says until when.",
-    "none": "No schedules apply to {{name}}. Assign one from its page under <a>Schedules</a>."
+    "via_paren": "({{via}})"
+  },
+  "holidays": {
+    "title": "Holidays",
+    "summary_now": "On today: {{name}}",
+    "summary_next": "Next: {{name}}, {{range}}",
+    "hint": "On a holiday's dates every schedule, bedtime included, uses its Saturday or Sunday hours, then goes back to normal by itself. Set a holiday up once and add its dates whenever you know them.",
+    "aria": "Holidays",
+    "empty": "No holidays yet.",
+    "add": "Add holiday",
+    "add_title": "Add a holiday",
+    "add_submit": "Add",
+    "name": "Name",
+    "name_placeholder": "e.g. Snow Day",
+    "columns": {
+      "name": "Holiday",
+      "behaves": "Behaves like",
+      "for": "For",
+      "dates": "Dates"
+    },
+    "like": {
+      "sat": "like Saturday",
+      "sun": "like Sunday"
+    },
+    "day_type": {
+      "label": "Behaves like",
+      "sun": "Sunday (school the next day)",
+      "sat": "Saturday"
+    },
+    "everyone": "Everyone",
+    "status": {
+      "current": "On today",
+      "upcoming": "Upcoming",
+      "past": "Past"
+    },
+    "dates_none": "No dates yet",
+    "dates_today": "Today",
+    "dates_until": "Until {{end}}",
+    "dates_next": "Next: {{range}}",
+    "add_dates": "Add dates",
+    "range": "{{start}} to {{end}}",
+    "every_year": "every year"
+  },
+  "holiday": {
+    "back_all": "All schedules",
+    "settings_title": "Holiday",
+    "for_title": "For",
+    "save": "Save",
+    "delete": "Delete holiday",
+    "confirm_delete": "Delete {{name}} and all its dates? Schedules go back to their normal days.",
+    "dates_title": "Dates",
+    "dates_hint": "On these dates every schedule, bedtime included, uses its {{day}} hours.",
+    "today_only": "Today only",
+    "start_now": "Start now, until…",
+    "until": "Until",
+    "start": "Start",
+    "dates_aria": "Dates",
+    "dates_empty": "No dates yet. Add them when you know them.",
+    "copy_next_year": "Copy to next year",
+    "remove": "Remove",
+    "confirm_remove": "Remove {{range}}?",
+    "from": "From",
+    "to": "To",
+    "every_year": "Every year",
+    "add_dates": "Add dates",
+    "max_days": "A range can cover up to {{max}} days, and less than a year when it repeats every year.",
+    "preview_label": "Preview a date",
+    "preview_covered": "One of its dates: schedules use their {{day}} hours.",
+    "preview_normal": "Not one of its dates: a normal {{day}}.",
+    "preview_none": "No schedule starts that day.",
+    "preview_window": "{{start}} to {{end}}",
+    "preview_hint": "Lists the schedules that could reach its people, with the windows that start that day."
+  },
+  "holiday_note": {
+    "chip": "{{name}}: behaving like {{day}}",
+    "hint": "Every schedule uses its {{day}} hours today."
+  },
+  "words": {
+    "through": " to ",
+    "window": "{{days}}, {{start}} to {{end}}",
+    "all_day": "{{days}}, all day",
+    "when": "{{windows}}.",
+    "zone": "Times are in {{zone}}.",
+    "no_internet": "No internet.",
+    "blocks_zero": "Blocks no categories.",
+    "blocks_one": "Blocks {{count}} category.",
+    "blocks_other": "Blocks {{count}} categories.",
+    "blocks_names": "Blocks {{names}}.",
+    "fallback": "Used only when no other schedule is on."
   }
 }

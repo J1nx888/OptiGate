@@ -17,7 +17,8 @@
   "request": {
     "json_required": "Send this request as JSON.",
     "bad_json": "The request body isn't a JSON object.",
-    "too_large": "That upload is too large."
+    "too_large": "That upload is too large.",
+    "upload_busy": "Another large upload is going on. Try again in a minute."
   },
   "validation": {
     "required": "{{field}} is required.",
@@ -30,13 +31,18 @@
     "required": "Sign in to continue.",
     "invalid_credentials": "That username or password isn't right.",
     "rate_limited": "Too many failed login attempts. Wait a minute and try again.",
+    "account_rate_limited": "Too many wrong admin passwords. Wait 15 minutes, or sign in on a browser you've signed in on before.",
     "csrf": "This request is missing its security token. Reload the page and try again.",
     "logout": {
       "done": "Signed out."
     }
   },
+  "pauses": {
+    "house_holds": "The whole house is still paused.",
+    "child_holds": "Their child is still paused, so they stay offline."
+  },
   "common": {
-    "stale_selection": "Something you selected was removed in the meantime (e.g. a device or category). Nothing was saved -- reload the page and try again.",
+    "stale_selection": "Something you selected was removed in the meantime, for example a device or a category. Nothing was saved. Reload the page and try again.",
     "no_selection": "Nothing selected."
   },
   "settings": {
@@ -44,24 +50,21 @@
       "saved": "Saved.",
       "username_required": "Admin username can't be empty.",
       "username_invalid": "The admin username can't contain a colon or control characters.",
-      "save_password_again": "To use the new username on sni-router's stats page too, save your password again."
-    },
-    "sni": {
-      "applied": "sni-router's stats-page login was updated too.",
-      "pending": "sni-router's stats-page login should switch over within a few seconds; if it doesn't, the SNI routing card on the Health page says why.",
-      "rejected": "sni-router couldn't use the new stats-page login (HAProxy rejected the file), so that page keeps its previous login — see 'docker logs optigate-sni-router'. Nothing else is affected.",
-      "failed": "Could not update sni-router's own stats-page login automatically ({{detail}}) — that page (an optional escape hatch, not required for normal use) may keep accepting the previous credential until this is resolved."
+      "wrong_password": "That isn't the admin password."
     },
     "ca": {
+      "wrong_password": "That isn't the admin password.",
       "pick_both": "Pick both a certificate file and a private key file.",
       "too_large": "That file is too large to be a certificate or key.",
       "not_x509": "That doesn't look like a valid X.509 certificate.",
       "not_ca": "This isn't a CA certificate (missing \"basicConstraints CA:TRUE\") — Squid can't mint per-site certificates from it.",
       "no_cert_sign": "This certificate's key usage doesn't allow certificate signing (\"keyCertSign\") — Squid can't mint per-site certificates from it.",
       "bad_key": "That doesn't look like a valid private key (or it's encrypted/password-protected — Squid needs an unencrypted key).",
+      "key_not_pem": "That private key is in the binary DER format, which Squid can't read. Convert it to PEM (text that starts with \"-----BEGIN\") and pick that file.",
       "mismatch": "The certificate and private key don't match each other.",
+      "key_left_out": "The certificate file also held a private key. Only the certificate was kept from it, because devices download that file.",
       "fields_required": "Org and Common Name can't be empty.",
-      "no_slash": "Org and Common Name can't contain \"/\".",
+      "no_slash": "Org and Common Name can't contain \"/\", \"+\" or \"\\\".",
       "generate_failed": "Certificate generation failed — see the dashboard container logs.",
       "replaced": "CA certificate replaced. Restart the proxy container (docker compose restart proxy) for Squid to actually use it — unlike everything else in this dashboard, cert=/key= is only read at Squid startup, not live. Every device also needs the new certificate re-trusted; the old one no longer matches.",
       "regenerated": "New CA certificate generated. Restart the proxy container (docker compose restart proxy) for Squid to actually use it — unlike everything else in this dashboard, cert=/key= is only read at Squid startup, not live. Every device also needs the new certificate re-trusted; the old one no longer matches."
@@ -89,22 +92,17 @@
       "wrong_passphrase": "That passphrase doesn't open this backup (or the file was changed). Nothing was restored.",
       "secrets_unreadable": "This backup's encrypted secrets can't be read ({{detail}}). Nothing was restored.",
       "unprotected": "This backup held its passwords and the certificate's private key in plain text. Make a new backup now, then delete this file everywhere it was saved.",
-      "no_secrets": "This was a configuration-only backup: this install's certificate, AdGuard account and YouTube API key were left as they are.",
-      "youtube_key_missing": "YouTube is switched on but this install has no API key: enter it under Integrations > YouTube."
-    },
-    "adguard": {
-      "not_configured": "Set AdGuard's connection details below first.",
-      "unreachable": "Couldn't reach AdGuard: {{detail}}",
-      "refreshed": "Checked now — {{count}} list(s) had new content.",
-      "up_to_date": "Checked now — everything was already up to date.",
-      "rewrite_problem": "(optigate.home not active: {{problem}})",
-      "sync_failed": "Could not update AdGuard's own login automatically ({{detail}}) — AdGuard-dependent features (filter updates, SafeSearch, category blocking) may stop working until this is resolved.",
-      "sync_pending": "AdGuard will switch to its restored login by itself within about 10 seconds (it restarts briefly to apply it, so DNS pauses for a moment).",
-      "switched": "AdGuard's API now uses its own generated account ({{username}}); your admin password is no longer stored in plain text."
+      "no_secrets": "This was a configuration-only backup: this install's certificate, YouTube API key and other keys were left as they are.",
+      "youtube_key_missing": "YouTube is switched on but this install has no API key: enter it under Integrations > YouTube.",
+      "skipped": "Not restored: the settings for {{names}}, which this install doesn't have.",
+      "categories_downloading_one": "The {{count}} downloaded category list is downloading again, usually within a few minutes: until then, sites on it aren't blocked. Health shows when it's done.",
+      "categories_downloading_other": "The {{count}} downloaded category lists are downloading again, usually within a few minutes: until then, sites on them aren't blocked. Health shows when it's done."
     },
     "filtering": {
       "saved": "Saved. Blocked-site experience takes effect on the next new connection, no restart needed.",
-      "bad_mode": "Invalid blocked-site experience option."
+      "saved_safesearch": "Saved.",
+      "bad_mode": "Invalid blocked-site experience option.",
+      "unknown_engine": "{{engine}} isn't a search engine OptiGate knows."
     },
     "catalog": {
       "saved": "Saved.",
@@ -114,8 +112,10 @@
     "network": {
       "bad_network": "'{{token}}' isn't a network address like 192.168.1.0/24. Nothing was saved.",
       "ipv6": "'{{token}}' is IPv6; only IPv4 networks are supported here. Nothing was saved.",
-      "bad_interval": "Interval must be a whole number of minutes, 1 or more.",
+      "overlaps_tunnel": "That overlaps the away-from-home tunnel range {{range}}. Nothing was saved.",
+      "bad_interval": "Interval must be a whole number of minutes, 1 to 43200.",
       "saved": "Saved. Sweeping every {{count}} minute(s).",
+      "saved_only": "Saved.",
       "saved_no_lan": "Saved. LAN restriction disabled — access is now controlled only by each device's own rules.",
       "saved_sweep_off": "Saved. Network discovery sweep is now off."
     },
@@ -126,45 +126,70 @@
     "household": {
       "bad_zone": "That doesn't look like a real time zone.",
       "bad_prefix": "Invalid address — letters, numbers, and hyphens only (no dots; the .home suffix is fixed and can't be changed).",
-      "saved_live": "Saved and pushed to AdGuard — {{host}} is live now.",
-      "saved_renamed": "Saved and pushed to AdGuard — {{host}} is live now. Restart the proxy container so its block page uses the new address.",
+      "saved_zone": "Saved.",
+      "saved_live": "Saved — {{host}} follows with the next DNS policy.",
+      "saved_renamed": "Saved — {{host}} follows with the next DNS policy. Restart the proxy container so its block page uses the new address.",
       "saved_pending": "Saved — {{host}} will take effect once you fix this: {{problem}}."
     },
     "stale": {
       "saved": "Saved.",
       "off": "Saved. Outdated-device cleanup is now off.",
-      "invalid": "Enter a whole number of days (1 or more).",
+      "invalid": "Enter a whole number of days (1 to 3650).",
       "no_threshold": "Set a threshold first.",
       "nothing": "Nothing to clean up.",
       "cleaned_one": "Removed {{count}} device.",
       "cleaned_other": "Removed {{count}} devices."
+    },
+    "resolver": {
+      "unknown_mode": "Choose forwarding or recursive resolution.",
+      "no_forwarder": "Add at least one DNS server to forward to.",
+      "bad_forwarder": "{{value}} isn't a DNS server address OptiGate accepts for this protocol.",
+      "bad_protocol": "Choose DNS-over-HTTPS, DNS-over-TLS, DNS-over-QUIC, UDP or TCP.",
+      "bad_backup": "Choose backup DNS servers from the list, or none.",
+      "saved": "Saved."
+    },
+    "protections": {
+      "bad_suffix": "{{value}} isn't a domain name. Enter names like plex.direct, one per line, without * or http://.",
+      "too_many_names": "At most {{max}} exceptions. Remove some, or list a shorter name that covers several.",
+      "saved": "Saved."
     }
   },
   "health": {
+    "unknown_page": "Unknown Health page.",
     "dns_pinning": {
       "unknown_mode": "Unknown mode.",
-      "on": "Report-only checking is on -- nothing is blocked. Findings appear on this page within about a minute.",
+      "on": "Checking is on. It only reports, and blocks nothing. What it finds appears on this page within about a minute.",
       "off": "DNS-pinned connection checking is off."
     },
     "nic": {
-      "unavailable": "Can't reset -- no NIC currently detected to baseline.",
+      "unavailable": "The counters can't be reset: OptiGate finds no network card right now.",
       "reset": "NIC counters reset for {{interface}}."
+    },
+    "nic_live": {
+      "on": "Live monitoring is on. The first seconds appear within a few seconds; it turns itself off in an hour.",
+      "off": "Live monitoring is off. Its samples stay for 24 hours.",
+      "no_collector": "Live monitoring reads the diagnostics collector's samples, and it isn't running."
+    },
+    "interception": {
+      "off_15m": "Filtering is off for 15 minutes. Devices go back to using the router directly within a few seconds.",
+      "off_1h": "Filtering is off for an hour. Devices go back to using the router directly within a few seconds.",
+      "off_until_on": "Filtering is off until you turn it back on. Devices go back to using the router directly within a few seconds.",
+      "on": "Filtering is back on. Devices are filtered again within a few seconds.",
+      "already_on": "Filtering is already on.",
+      "unknown_duration": "Pick how long to turn filtering off for.",
+      "wrong_password": "That isn't the admin password."
     }
   },
   "users": {
-    "not_found": "That user no longer exists.",
+    "not_found": "That child no longer exists.",
     "add": {
-      "done": "Added user {{username}}.",
-      "duplicate": "Username {{username}} already exists.",
-      "invalid_username": "Username can only contain letters, numbers, _ . -",
-      "required": "Username and password are required."
+      "done": "Added {{name}}.",
+      "duplicate": "The sign-in name {{username}} is already taken. Choose another one.",
+      "invalid_username": "A sign-in name can only have letters, numbers and _ . -",
+      "required": "Type a sign-in name and a password."
     },
     "delete": {
-      "done": "User deleted."
-    },
-    "bulk_delete": {
-      "done_one": "Deleted {{count}} user.",
-      "done_other": "Deleted {{count}} users."
+      "done": "The child is deleted."
     },
     "bulk_pause": {
       "done_one": "Paused {{count}} device.",
@@ -186,8 +211,9 @@
       "required": "Password is required.",
       "done": "Password updated."
     },
-    "cert_banner": {
-      "dismissed": "Dismissed -- find the CA certificate under Settings from now on."
+    "safesearch": {
+      "saved": "SafeSearch setting saved.",
+      "bad_value": "Choose Inherit, Always on or Always off."
     }
   },
   "shows": {
@@ -231,29 +257,65 @@
     },
     "bulk_access": {
       "done_one": "Access updated for {{count}} schedule.",
-      "done_other": "Access updated for {{count}} schedules.",
-      "skipped_too_large": " Skipped (they block a category too large for anyone but Everyone): {{names}}."
+      "done_other": "Access updated for {{count}} schedules."
     },
-    "categories": {
-      "too_large": "Too large to block on a schedule that isn't for Everyone, so they would not be blocked: {{names}}. Take them off this schedule, or set it for Everyone."
-    },
+    "categories": {},
     "update": {
       "done": "Saved."
     }
   },
+  "holidays": {
+    "not_found": "That holiday no longer exists.",
+    "name": {
+      "required": "Name is required.",
+      "taken": "Another holiday is already called '{{name}}'."
+    },
+    "day_type": {
+      "invalid": "Pick Saturday or Sunday."
+    },
+    "access": {
+      "none": "Pick who this holiday is for."
+    },
+    "add": {
+      "done": "Added {{name}}. Add its dates when you know them."
+    },
+    "update": {
+      "done": "Saved."
+    },
+    "delete": {
+      "done": "Deleted {{name}}."
+    },
+    "dates": {
+      "not_found": "Those dates no longer exist.",
+      "invalid": "Pick a start and an end date.",
+      "backwards": "The end date is before the start date.",
+      "too_long": "Dates can cover at most {{max}} days, and less than a year when they repeat every year.",
+      "clash": "{{name}} ({{start}} to {{end}}) already covers some of these dates for the same people. Change one of them, or make one of them for fewer people.",
+      "already_yearly": "These dates already repeat every year.",
+      "add": {
+        "done": "{{name}}: {{start}} to {{end}} added."
+      },
+      "delete": {
+        "done": "Dates removed."
+      }
+    },
+    "preview": {
+      "invalid": "Pick a date to preview."
+    }
+  },
   "overrides": {
     "add": {
-      "done": "\"{{name}}\" forced active until {{expires_at}}."
+      "done": "{{name}} is on until {{expires_at}}."
     },
     "cancel": {
-      "done": "Override cancelled -- normal schedule resumed."
+      "done": "Stopped. The usual schedules are back."
     },
-    "already_running": "\"{{name}}\" is already running on its own right now -- pick a duration or an end time instead.",
-    "no_start_within_day": "\"{{name}}\" doesn't start on its own in the next 24 hours -- pick a duration or an end time instead.",
+    "already_running": "{{name}} is already on by itself right now. Choose minutes or an end time instead.",
+    "no_start_within_day": "{{name}} doesn't start by itself in the next 24 hours. Choose minutes or an end time instead.",
     "bad_until_time": "Pick a valid end time.",
     "bad_duration": "Pick a duration between 1 minute and 24 hours.",
     "no_target": "Pick who this applies to.",
-    "not_assigned": "\"{{name}}\" isn't assigned to that kid/group/device yet -- assign it from the schedule's Manage page first."
+    "not_assigned": "{{name}} isn't for that child, group or device yet. Choose them on the schedule's own page first."
   },
   "integrations": {
     "crunchyroll": {
@@ -282,18 +344,12 @@
       "off": "{{name}} integration is off for {{who}}. It no longer restricts them."
     }
   },
-  "adguard": {
-    "apply": {
-      "soon": "Usually takes effect within about a minute.",
-      "not_running": "Won't take effect until interception is started (docker compose --profile interception up -d)."
-    }
-  },
   "patterns": {
     "required": "Pattern is required.",
     "too_long": "Pattern too long (200 characters max).",
-    "looks_like_url": "That looks like a URL, not a domain -- paste just the hostname (e.g. example.com), no scheme or path.",
+    "looks_like_url": "That looks like a web address. Type only the site's name, for example example.com, without https:// or a page.",
     "bad_regex": "Not a valid regex: {{detail}}",
-    "regex_unsupported": "That regex uses a feature AdGuard's regex engine doesn't support (lookahead/lookbehind or a backreference).",
+    "regex_unsupported": "OptiGate can't use that regex. It may hold letters, digits, - _ and . , \\. \\- \\d \\w, sets like [a-z0-9], groups ( ) with |, and * + ? or a count like {2,3} after a character or a set. After a group only ? works.",
     "bad_wildcard": "{{detail}}"
   },
   "groups": {
@@ -314,17 +370,17 @@
       "not_member": "That device isn't in this group anymore."
     },
     "bypass": {
-      "on": "Skip login turned on: devices in this group go online without logging in, and are still filtered.",
-      "off": "Skip login turned off: devices in this group need to log in again."
+      "on": "Devices in this group go online without signing in. They are still filtered.",
+      "off": "Each device in this group signs in by its own setting again."
     },
     "ignored": {
-      "on": "Ignore mode enabled for this group.",
-      "off": "Ignore mode disabled for this group."
+      "on": "OptiGate no longer filters the devices in this group.",
+      "off": "OptiGate filters the devices in this group again."
     },
     "pause": {
       "done_one": "Paused the internet for {{count}} device.",
       "done_other": "Paused the internet for {{count}} devices.",
-      "ignored": "This group is in Ignore mode -- pausing it would have no effect."
+      "ignored": "This group isn't filtered, so pausing it would have no effect."
     },
     "resume": {
       "done_one": "Resumed {{count}} device.",
@@ -337,6 +393,10 @@
   },
   "devices": {
     "not_found": "That device no longer exists.",
+    "left": {
+      "no_owner": " No owner now: {{names}}.",
+      "still_paused": " Still paused: {{names}}."
+    },
     "mac": {
       "invalid": "Enter a valid MAC address, e.g. aa:bb:cc:dd:ee:ff."
     },
@@ -348,21 +408,21 @@
       "done_one": "Imported {{count}} device.",
       "done_other": "Imported {{count}} devices.",
       "no_file": "Choose a CSV file first.",
-      "not_text": "Couldn't read that file as text -- is it really a CSV?",
+      "not_text": "That file couldn't be read as text. Is it a CSV file?",
       "empty": "That CSV had no rows.",
       "too_large": "That CSV is too large (1 MB max).",
       "duplicates": "Already known ({{names}}).",
       "invalid": "No valid MAC address ({{names}})."
     },
     "bypass": {
-      "done": "Device will no longer be asked to log in."
+      "done": "This device goes online without signing in."
     },
     "dismiss": {
-      "done": "Dismissed -- it'll reappear here on its own if it's active again."
+      "done": "Dismissed. It comes back here by itself if it is active again."
     },
     "pause": {
       "done": "Paused.",
-      "ignored": "This device is ignored (or in an Ignore-mode group), so pausing it would have no effect."
+      "ignored": "This device isn't filtered, so pausing it would have no effect."
     },
     "resume": {
       "done": "Resumed."
@@ -383,8 +443,12 @@
     "update": {
       "done": "Saved."
     },
+    "unfiltered": {
+      "tunnel": "Nothing was changed: {{names}} would have no internet. A device protected away from home is always filtered. On its page, remove management or turn off protection away from home first."
+    },
     "delete": {
-      "done": "Device removed."
+      "done": "Device removed.",
+      "managed": "The OptiGate app manages {{names}}, so nothing was deleted: a managed phone would have no internet. Remove management on its page first, or choose Forget this phone there if it is lost or wiped."
     },
     "bulk_group": {
       "done_one": "Added {{count}} device to {{group}}.",
@@ -392,10 +456,10 @@
       "no_group": "Pick a group first."
     },
     "bulk_ignore": {
-      "on_one": "Set {{count}} device to Ignore.",
-      "on_other": "Set {{count}} devices to Ignore.",
-      "off_one": "Removed Ignore from {{count}} device.",
-      "off_other": "Removed Ignore from {{count}} devices."
+      "on_one": "OptiGate no longer filters {{count}} device.",
+      "on_other": "OptiGate no longer filters {{count}} devices.",
+      "off_one": "OptiGate filters {{count}} device again.",
+      "off_other": "OptiGate filters {{count}} devices again."
     },
     "bulk_pause": {
       "done_one": "Paused {{count}} device.",
@@ -407,21 +471,23 @@
     },
     "bulk_delete": {
       "done_one": "Deleted {{count}} device.",
-      "done_other": "Deleted {{count}} devices."
+      "done_other": "Deleted {{count}} devices.",
+      "managed": "The OptiGate app manages {{names}}, so nothing was deleted: a managed phone would have no internet. Remove management on its page first, or choose Forget this phone there if it is lost or wiped."
     }
   },
   "domains": {
     "not_found": "That domain no longer exists.",
     "invalid_mode": "Invalid mode.",
+    "lent": "An integration is using this site. Your own rule still applies to everyone the integration isn't on for. To change your rule, turn the integration off first.",
     "add": {
       "done": "Added {{pattern}}.",
-      "duplicate": "'{{existing}}' already covers this domain -- no need to add it again.",
+      "duplicate": "'{{existing}}' already covers this site, so there is no need to add it.",
       "already_configured": "'{{pattern}}' is already configured."
     },
     "delete": {
       "done": "Domain removed.",
       "crunchyroll_builtin": "The Crunchyroll domain is built into the show-approval feature and can't be deleted (edit its mode/paths from Manage instead).",
-      "protected": "This domain is required for Crunchyroll to work and can't be deleted -- see the Crunchyroll integration page."
+      "protected": "Crunchyroll needs this site, so it can't be deleted. The Crunchyroll page under Integrations lists the sites it needs."
     },
     "bulk_delete": {
       "done_one": "Deleted {{count}} domain.",
@@ -432,15 +498,22 @@
     "access": {
       "done": "Access updated."
     },
+    "take_off": {
+      "done": "Removed {{name}} from the site.",
+      "still_open": "{{name}} could still open this site, so nothing was changed. Change who it is for on the site's own page.",
+      "not_named": "{{name}} is no longer on this site's list."
+    },
     "bulk_access": {
       "done_one": "Access updated for {{count}} domain.",
       "done_other": "Access updated for {{count}} domains."
     },
     "approve_page": {
       "done": "Approved {{host}}{{page}} for this user. Page rules belong to the site, so anyone else already allowed on {{host}} can open this page too.",
-      "no_user": "This shortcut approves a page for a specific person -- use it from that person's filtered Domains view (via the Users page's \"N assigned\" link).",
+      "no_user": "One page is allowed for one child. In Rules > Sites, choose the child first.",
       "bad_url": "That doesn't look like a valid URL.",
-      "wrong_mode": "{{host}} is already configured, but in {{mode}} mode -- a page-level rule needs bump mode. Switch it from Manage first, then try again."
+      "no_rule": "{{host}} has no rule yet. A new one blocks the whole site for everyone but {{name}}, so nothing was changed.",
+      "has_rule": "{{host}} got a rule of its own in the meantime, so nothing was changed. Try again to add the page to it.",
+      "wrong_mode": "{{host}} is already in Rules > Sites, but not with \"Only some pages (checked by page)\". Open it there, change what is allowed, then try again."
     },
     "update": {
       "done": "Saved."
@@ -454,30 +527,30 @@
       },
       "required": "A path or URL is required.",
       "too_long": "That's too long (500 characters max).",
-      "not_bump": "Page rules only apply to bump-mode domains -- switch the mode first.",
+      "not_bump": "Pages can only be allowed on a site set to \"Only some pages (checked by page)\". Change what is allowed first.",
       "not_found": "That path no longer exists."
     }
   },
   "allowlist": {
     "not_found": "That entry no longer exists.",
     "add": {
-      "done": "Added {{pattern}} to Global Always Allow.",
-      "done_in_group": "Added {{pattern}} to Global Always Allow (group “{{group}}”).",
-      "duplicate": "'{{existing}}' already covers this domain -- no need to add it again.",
+      "done": "{{pattern}} is now always allowed.",
+      "done_in_group": "{{pattern}} is now always allowed (group “{{group}}”).",
+      "duplicate": "'{{existing}}' already covers this site, so there is no need to add it.",
       "has_domain_row": "'{{existing}}' has its own entry on this page. Give people access there (its Applies to), not in Always Allow.",
-      "already_present": "'{{pattern}}' is already in Global Always Allow."
+      "already_present": "'{{pattern}}' is already always allowed."
     },
     "delete": {
-      "done": "Removed {{pattern}} from Global Always Allow."
+      "done": "{{pattern}} is no longer always allowed."
     },
     "update": {
       "done": "Saved.",
       "duplicate": "'{{existing}}' already covers this domain.",
-      "already_present": "'{{pattern}}' is already in Global Always Allow."
+      "already_present": "'{{pattern}}' is already always allowed."
     },
     "access": {
       "done": "Access updated.",
-      "in_group": "This domain is in a group -- change who it applies to on the group's page."
+      "in_group": "This site is in a group. Change who it is for on the group's page."
     },
     "group": {
       "joined": "Now in {{name}}.",
@@ -493,27 +566,27 @@
       "taken": "There's already a group called {{name}}."
     },
     "access": {
-      "done_one": "Updated who this applies to, for all {{count}} domain.",
-      "done_other": "Updated who this applies to, for all {{count}} domains."
+      "done_one": "Updated who this applies to, for all {{count}} site.",
+      "done_other": "Updated who this applies to, for all {{count}} sites."
     },
     "delete": {
-      "done_one": "Removed the group {{name}} and its {{count}} domain from Global Always Allow.",
-      "done_other": "Removed the group {{name}} and its {{count}} domains from Global Always Allow."
+      "done_one": "Removed the group {{name}} and its {{count}} site.",
+      "done_other": "Removed the group {{name}} and its {{count}} sites."
     }
   },
   "categories": {
     "not_found": "That category no longer exists.",
     "url": {
       "invalid": "That doesn't look like a valid URL.",
-      "private": "That URL points at a private/internal address, which isn't allowed for a subscription URL -- it gets fetched automatically by a background job with no further checks."
+      "private": "That address points inside a private network. A list has to come from the internet, because OptiGate downloads it by itself."
     },
     "add": {
       "required": "Name is required.",
       "duplicate": "'{{name}}' already exists.",
       "done": "Added {{name}}.",
       "done_synced": "Added {{name}} and synced {{count}} domains.",
-      "sync_failed": "Added {{name}}, but the initial sync failed ({{detail}}) -- use \"Sync now\" on its own page to retry.",
-      "sync_empty": "Added {{name}}, but the initial sync found 0 recognizable domains -- this almost always means the URL isn't a supported format. Use \"Sync now\" on its own page after fixing it."
+      "sync_failed": "Added {{name}}, but its list couldn't be downloaded ({{detail}}). To try again, use \"Sync now\" on its own page.",
+      "sync_empty": "Added {{name}}, but no sites were found in its list. The address is most likely not a list OptiGate can read. Correct it on the category's own page, then use \"Sync now\"."
     },
     "delete": {
       "done": "Category removed."
@@ -523,13 +596,11 @@
       "done_other": "Deleted {{count}} categories."
     },
     "access": {
-      "done": "Access updated.",
-      "too_large": "This category is too large to scope to specific people/devices -- it can only be blocked for Everyone."
+      "done": "Access updated."
     },
     "bulk_access": {
       "done_one": "Access updated for {{count}} category.",
-      "done_other": "Access updated for {{count}} categories.",
-      "skipped_too_large": "Skipped (too large to scope to specific people/devices): {{names}}."
+      "done_other": "Access updated for {{count}} categories."
     },
     "bulk_sync": {
       "done_one": "Synced {{count}} category, {{total}} domains total.",
@@ -541,25 +612,25 @@
     "sync_all": {
       "done_one": "Synced {{count}} category, {{total}} domains total.",
       "done_other": "Synced {{count}} categories, {{total}} domains total.",
-      "empty": "{{names}} came back with 0 domains -- likely means that URL isn't a supported format (see the hint on the category's own page), not that the list is empty."
+      "empty": "No sites were found in the list of {{names}}. The address is most likely not a list OptiGate can read. The category's own page says which kinds it reads.",
+      "failed": "Failed: {{names}}."
     },
     "sync": {
       "done": "Synced {{count}} domains.",
       "failed": "Sync failed: {{detail}}",
-      "empty": "Fetched successfully but found 0 recognizable domains -- this almost always means the URL isn't a supported format (see the hint above), not that the list is genuinely empty."
+      "empty": "The list was downloaded, but no sites were found in it. The address is most likely not a list OptiGate can read. The hint above says which kinds it reads."
     },
     "subscription": {
       "no_change": "No change.",
-      "set": "Subscription URL updated -- click \"Sync now\" to fetch it.",
-      "cleared": "Subscription removed -- this category is manual-only now. Existing manually-added domains are untouched."
+      "set": "Address saved. Use \"Sync now\" to download the list.",
+      "cleared": "Subscription removed. Only the sites you add yourself are in this category now, and those are unchanged."
     },
     "schedules": {
       "added": "{{name}} is now blocked while {{schedule}} is on.",
       "already_in": "{{name}} is already in {{schedule}}.",
       "removed": "{{name}} is no longer blocked by {{schedule}}.",
       "not_in": "{{name}} isn't in {{schedule}}.",
-      "lockout_note": " {{schedule}} is a full lockout: it blocks all internet, so its categories have no effect.",
-      "too_large": "{{name}} is too large to block on a schedule that isn't for Everyone -- it would not be enforced. Use a schedule set for Everyone."
+      "lockout_note": " {{schedule}} is a full lockout: it blocks all internet, so its categories have no effect."
     },
     "domains": {
       "not_found": "That domain no longer exists.",
@@ -574,47 +645,121 @@
       "delete": {
         "done": "Domain removed."
       }
+    },
+    "service_managed": "This category follows its blocked service; its domains can't be edited."
+  },
+  "filter_lists": {
+    "not_found": "That list no longer exists.",
+    "add": {
+      "no_name": "Give the list a name.",
+      "duplicate": "A list with that name or address already exists.",
+      "done": "Added {{name}}."
+    },
+    "enabled": "Turned on {{name}}.",
+    "disabled": "Turned off {{name}}.",
+    "delete": {
+      "builtin": "Built-in lists can be turned off, not removed.",
+      "done": "Removed {{name}}."
+    },
+    "update": {
+      "requested": "Updating every list."
+    },
+    "rewrite_scope": {
+      "saved": "Saved. The DNS server applies it within a few seconds.",
+      "invalid": "Choose your own lists or every list."
+    },
+    "rules": {
+      "saved": "Saved {{name}}.",
+      "not_local": "Only a list without an address can be edited here.",
+      "not_text": "These rules hold characters that aren't text.",
+      "too_big": "These rules are too long: at most {{max_kib}} KiB.",
+      "too_many_lines": "These rules have too many lines: at most {{max_lines}}."
     }
   },
+  "blocked_services": {
+    "not_found": "That service isn't in the service list.",
+    "not_listed": "The service list no longer has this service, so it can't be turned on.",
+    "no_domains": "None of {{name}}'s rules can block a domain, so it can't be turned on.",
+    "name_taken": "Categories named {{name}} and {{name}} (service) already exist; rename one first.",
+    "enabled": {
+      "new": "Blocking {{name}} for everyone. Choose who on its page.",
+      "again": "Blocking {{name}} again, for whoever it blocked before."
+    },
+    "disabled": "Stopped blocking {{name}}. Who it blocked is kept for when it's turned on again.",
+    "already_off": "{{name}} isn't blocked.",
+    "update": {
+      "requested": "Updating the service list and the filter lists."
+    }
+  },
+  "local_names": {
+    "bad_name": "Enter a host name like printer.home, or *.lab.home for every name under lab.home.",
+    "bad_answer": "Enter an IPv4 address or a host name.",
+    "ipv6": "OptiGate filters IPv4 only: enter an IPv4 address.",
+    "reserved": "{{name}} is OptiGate's own address (System > Settings).",
+    "self": "A name can't point at itself.",
+    "duplicate": "{{name}} is already listed.",
+    "added": "Added {{name}}.",
+    "not_found": "That name no longer exists.",
+    "deleted": "Removed {{name}}."
+  },
+  "dns_versions": {
+    "bad_version": "Choose a version from the list.",
+    "busy": "A version switch is already running; wait for it to finish.",
+    "unknown": "Technitium {{version}} isn't in the list of releases.",
+    "tag_moved": "Technitium {{version}}'s release tags no longer point at the commits OptiGate knows, so it can't be used.",
+    "already_running": "Technitium {{version}} is already running.",
+    "requested": "Switching to Technitium {{version}}.",
+    "requested_bundled": "Switching to the Technitium version bundled with OptiGate ({{version}}).",
+    "applies": " The controller starts within a few seconds; DNS stops for a few seconds during the switch.",
+    "controller_off": " Nothing happens until interception is started (docker compose --profile interception up -d).",
+    "check_requested": "Checking GitHub for Technitium releases."
+  },
   "report": {
+    "dns_cache": {
+      "cleared": "The DNS cache is cleared: each name is looked up again the next time a device asks for it.",
+      "not_configured": "OptiGate can't read Technitium's API token, so the cache wasn't cleared.",
+      "unreachable": "Technitium didn't answer, so the cache wasn't cleared. Health shows whether it is running."
+    },
     "approve": {
       "not_found": "Couldn't find that log entry.",
       "bad_scope": "Unknown approval scope.",
       "unapprovable": "This block can't be approved: no grant would change it.",
       "no_user": "This entry has no associated user.",
       "no_device": "This entry has no associated device.",
-      "no_group": "This device isn't in a group.",
-      "show_needs_person": "Shows can only be approved for a specific kid or everyone, not a device or group.",
+      "show_needs_person": "Shows can only be approved for a specific kid or everyone, not a device.",
       "domain_gone": "Couldn't find that domain anymore.",
-      "bump_site": "{{domain}} is a bump (decrypted) site, so it can't be allowed from here: that would skip its show and page approvals. To let this device use it, turn on SSL-Bump for the device on its Devices page, then approve individual shows or pages as they come up.",
+      "bump_site": "{{domain}} is a bump (decrypted) site, so it can't be allowed from here: that would skip its show and page approvals. To let this device use it, turn on \"Single pages and shows\" on the device's page, then approve individual shows or pages as they come up.",
       "show_done": "Approved {{name}} for {{who}}.",
       "show_done_everyone": "Approved {{name}} for everyone.",
       "allowed": "Allowed {{domain}} for {{who}}.",
       "allowed_everyone": "Allowed {{domain}} for everyone.",
-      "allowed_group": "Allowed {{domain}} for this group.",
       "allowed_parent": "Allowed all of {{parent}} for {{who}}.",
       "allowed_parent_everyone": "Allowed all of {{parent}} for everyone.",
-      "allowed_parent_group": "Allowed all of {{parent}} for this group.",
       "in_group": "{{domain}} is in the group “{{group}}”, which decides who all of its domains apply to. To allow it, add them under Applies to below — that allows the whole group.",
       "domain_done": "Approved {{domain}} for {{who}}.",
-      "domain_done_everyone": "Approved {{domain}} for everyone.",
-      "domain_done_group": "Approved {{domain}} for this group."
+      "domain_done_everyone": "Approved {{domain}} for everyone."
     },
     "dismiss": {
       "done": "Dismissed."
     }
   },
+  "time_range": {
+    "invalid": "Pick a start and an end for the custom range.",
+    "future": "The custom range starts in the future.",
+    "order": "The custom range has to start before it ends.",
+    "too_long": "A custom range can be at most {{days}} days long."
+  },
   "youtube": {
     "lookup_failed": "Couldn't reach YouTube to look that up. Try again in a minute.",
-    "quota_exceeded": "Today's YouTube API quota is used up. Try again after midnight Pacific time.",
+    "quota_exceeded": "Today's requests to YouTube are used up. Try again after midnight Pacific time.",
     "api_key": {
-      "missing": "Add a YouTube API key first.",
-      "invalid": "That doesn't look like a YouTube API key (they start with AIza and are 39 characters).",
+      "missing": "Add the Google key first.",
+      "invalid": "That doesn't look like a Google key for YouTube (they start with AIza and are 39 characters).",
       "rejected": "YouTube rejected that key ({{reason}}). Check that the YouTube Data API v3 is enabled for it.",
-      "saved": "API key saved and checked.",
+      "saved": "Key saved and checked.",
       "cannot_store": "The key can't be stored safely on this install right now, so it wasn't saved. The dashboard container's log says why.",
-      "saved_unchecked": "API key saved. YouTube couldn't be reached to check it; it's checked on first use.",
-      "cleared": "API key removed. Approved videos keep playing; approving, syncing and searching stop until a key is added."
+      "saved_unchecked": "Key saved. YouTube couldn't be reached to check it; it's checked on first use.",
+      "cleared": "Key removed. Approved videos keep playing; approving, looking for new videos and searching stop until a key is added."
     },
     "settings": {
       "out_of_range": "Must be between {{min}} and {{max}}.",
@@ -625,7 +770,9 @@
     },
     "person": {
       "not_found": "That person no longer exists.",
-      "saved": "Saved YouTube settings for {{name}}."
+      "saved": "Saved YouTube settings for {{name}}.",
+      "live_on": "Live streams from {{title}} are on for {{name}}.",
+      "live_off": "Live streams from {{title}} are off for {{name}}."
     },
     "access": {
       "required": "Choose who this is approved for.",
@@ -637,13 +784,11 @@
       "gone": "That's no longer approved.",
       "approved": "Approved {{title}}. Its videos appear on the Watch page after the next sync, within a few minutes.",
       "removed": "Removed {{title}}. Its videos stop playing right away.",
-      "shorts_on": "Shorts from {{title}} are on, for people who have Shorts included.",
-      "shorts_off": "Shorts from {{title}} are off.",
       "bad_content": "Choose videos, Shorts or both.",
       "content_shorts": "{{title}} now shows its Shorts only, to people who have Shorts included.",
       "content_both": "{{title}} now shows its videos, and its Shorts to people who have Shorts included.",
       "content_videos": "{{title}} now shows its regular videos only.",
-      "live_on": "Live streams from {{title}} are on. They appear on the Watch page after the next sync, within a few minutes.",
+      "live_on": "Saved who live streams from {{title}} are on for. New streams appear on the Watch page after the next sync, within a few minutes.",
       "live_off": "Live streams from {{title}} are off."
     },
     "video": {
@@ -666,11 +811,11 @@
       "bad_action": "That isn't a way to answer this request."
     },
     "sync": {
-      "requested": "Sync requested. It runs within about five minutes."
+      "requested": "OptiGate looks for new videos within about five minutes."
     },
     "disabled": "Turn on YouTube integration first.",
     "enable": {
-      "needs_key": "Add a YouTube API key first.",
+      "needs_key": "Add the Google key first.",
       "on": "YouTube integration is on. Switch it on for the people who should use it.",
       "off": "YouTube integration is off. Nothing about YouTube is changed for anyone; approvals are kept."
     },
@@ -693,6 +838,10 @@
       "video_added": "Blocked {{title}}. It can't be played, searched for or asked for.",
       "not_found": "That's no longer on the block list.",
       "removed": "Unblocked {{title}}. It isn't approved for anyone; approve it if it should play."
+    },
+    "categories": {
+      "saved": "Saved which categories block YouTube.",
+      "unknown": "That category doesn't carry YouTube."
     }
   },
   "kids": {
@@ -713,6 +862,13 @@
       "not_yours": "That isn't on your list.",
       "removed": "Removed from your list. You can put it back any time.",
       "put_back": "It's back on your list."
+    },
+    "youtube": {
+      "off": "YouTube on the Watch page isn't turned on for you."
+    },
+    "alerts": {
+      "off": "Alerts aren't on for you.",
+      "refused": "This browser's alerts can't be used here."
     }
   },
   "watch": {
@@ -722,6 +878,16 @@
     "bad_request": "This request isn't allowed.",
     "channel": {
       "not_approved": "That channel isn't approved for you."
+    },
+    "live": {
+      "limit": "You've checked a lot today. Try again tomorrow.",
+      "unavailable": "Checking isn't possible right now. Try again later."
+    },
+    "link": {
+      "blocked": "A parent has blocked that video, so it can't be asked for.",
+      "limit": "You've used today's searches. Try again tomorrow.",
+      "unavailable": "OptiGate can't look that video up right now. Search for it on the Watch page.",
+      "not_found": "YouTube has no video at that link."
     },
     "list": {
       "unknown": "That list doesn't exist."
@@ -738,6 +904,7 @@
       "limit_reached": "You have lots of requests waiting. Wait for a parent to answer some first.",
       "sent": "Request sent. A parent will see it on the dashboard.",
       "blocked": "A parent has blocked that, so it can't be asked for.",
+      "channel_first": "Ask for the channel first.",
       "not_found": "That request isn't on your list any more.",
       "already_answered": "A parent already answered that one.",
       "cancelled": "Request cancelled.",
@@ -756,10 +923,281 @@
       "restored": "It's back on your Watch page."
     },
     "video": {
-      "not_approved": "That video isn't approved for you."
+      "not_approved": "That video isn't approved for you.",
+      "not_found": "There's no such video."
     },
     "favorite": {
       "no_person": "Favorites need a person on this device."
     }
+  },
+  "kids_alerts": {
+    "bad_text": "Choose what the lock screen shows.",
+    "unknown_person": "One of those people no longer exists.",
+    "no_key": "OptiGate couldn't store the key alerts are signed with.",
+    "on": "Alerts are on.",
+    "off": "Alerts are off, and every device's alerts were removed.",
+    "person_on": "Alerts are on for this person.",
+    "person_off": "Alerts are off for this person, and their devices' alerts were removed.",
+    "not_found": "Those alerts were already removed.",
+    "removed": "Alerts removed from this device."
+  },
+  "away": {
+    "setup_saved": "Saved.",
+    "setup_saved_new_qr": "Saved. Phones with the OptiGate app pick up the new address at their next check-in. Make a new QR code for each VPN-only device on its device page, and for each of your own phones under Integrations > Away from home.",
+    "alerts_saved": "Saved.",
+    "test_sent": "Test alert sent. Check the ntfy app on your phone.",
+    "test_failed": "The test alert wasn't delivered: {{reason}}.",
+    "bad_server": "The server must be an address like https://ntfy.sh.",
+    "bad_topic": "A topic is 1 to 64 letters, digits, - or _.",
+    "ddns_saved": "Saved. The address is checked within a minute.",
+    "bad_ddns_token": "That doesn't look like a deSEC token.",
+    "range_in_use": "Turn off protection on every device and remove each of your own phones before changing the tunnel range.",
+    "endpoint_in_use": "Phones use this address. Turn off protection on every device and remove each of your own phones before clearing it.",
+    "key_unreadable": "The box's own key can't be opened, so no phone can be set up. See Integrations > Away from home.",
+    "key_works": "The box's key works, so it stays.",
+    "key_made": "The box has a new key. Set up each phone protected away from home again.",
+    "off": "Turn on protection away from home under Integrations > Away from home first.",
+    "no_endpoint": "Set the public address phones use under Integrations > Away from home first.",
+    "no_peer": "This device isn't protected away from home.",
+    "turned_off": "Protection away from home is off for this device. Remove the VPN from the phone, or it has no internet.",
+    "acknowledged": "Acknowledged. It shows in the banner again only after it connects and then goes missing again.",
+    "not_not_seen": "Only a device that is Not seen can be acknowledged.",
+    "qr_ready": "Scan the code on the phone now. It won't be shown again.",
+    "bad_port": "The port must be a number from 1 to 65535.",
+    "bad_host": "That isn't a host name like home.example.net.",
+    "bad_range": "That isn't a network address like 10.214.0.0/24.",
+    "ipv6": "The tunnel range must be an IPv4 network.",
+    "bad_size": "The tunnel range must be between /16 and /29.",
+    "not_private": "The tunnel range must be a private network.",
+    "overlaps_docker": "The tunnel range can't overlap 172.16.0.0/12, which Docker uses.",
+    "overlaps_lan": "The tunnel range overlaps the home network.",
+    "bad_key": "That isn't a valid tunnel public key.",
+    "no_device": "That device doesn't exist.",
+    "bypass": "A device that isn't filtered can't be protected away from home.",
+    "exists": "This device is already protected away from home.",
+    "key_in_use": "That key belongs to another device.",
+    "range_full": "Every address in the tunnel range is in use.",
+    "managed": "The OptiGate app manages this phone. Remove management first.",
+    "phones_managed": "The OptiGate app manages phones, and with Away from home off they have no internet, at home too. Remove management on each phone's page first."
+  },
+  "screen_time": {
+    "lockout_pauses_all": "A full lockout already pauses every app on managed phones.",
+    "schedule_saved": "Saved. Managed phones pause these apps while the schedule is on.",
+    "schedule_saved_only": "Saved. While the schedule is on, only these apps and calls work on managed phones.",
+    "bedtime_saved": "Saved. These apps keep working at bedtime on every one of the person's phones.",
+    "no_person": "Assign this phone to a person first: bedtime apps belong to a person.",
+    "over_limit": "Choose at most {{max}} apps.",
+    "unknown_app": "That app isn't on a managed phone."
+  },
+  "limits": {
+    "bad_day": "That isn't today or yesterday in the household's time zone.",
+    "bad_days": "Give a limit, or none, for each of the seven days.",
+    "no_person": "Assign this phone to a person first: limits belong to a person.",
+    "over_app_limit": "Limit at most {{max}} apps.",
+    "saved": "Saved. The phones apply it within a few minutes while they are on.",
+    "time_added": "Added {{minutes}} minutes for today.",
+    "unlimited_today": "No limit for the rest of today.",
+    "request_declined": "Said no. The phone shows the answer.",
+    "request_gone": "That request was already answered.",
+    "too_many_requests": "That's enough asking for today.",
+    "unknown_app": "That app isn't on this phone.",
+    "extra_gone": "That time was already taken back, or isn't today's.",
+    "time_taken_back": "Took back {{minutes}} minutes. The phones apply it at their next check-in.",
+    "unlimited_ended": "No limit today ended. The phones count the usual limit again from their next check-in."
+  },
+  "managed": {
+    "code_ready": "Scan the code with the OptiGate app within 15 minutes.",
+    "replaces_phone": "The OptiGate app already manages this phone. Setting it up again cuts off the phone it manages now.",
+    "forgotten": "OptiGate has forgotten this phone. The device stays in the list, and you can set it up again or delete it.",
+    "removal_requested": "The phone removes management the next time it checks in, within a few minutes while it is on. Then uninstall the OptiGate app from it.",
+    "not_managed": "The OptiGate app doesn't manage this phone.",
+    "screen_time_back_on": "Bedtime and downtime are back on. The phone follows at its next check-in.",
+    "check_in": {
+      "asked": "Asking the phone to check in now."
+    },
+    "hold": {
+      "paused": "Paused. The phone pauses its apps the next time it checks in, within a few minutes while it is on.",
+      "locked": "Locked. The phone allows only calls from its next check-in, within a few minutes while it is on.",
+      "ended": "Ended. The phone's apps come back the next time it checks in.",
+      "bad_level": "Choose pause, lock or neither."
+    },
+    "location": {
+      "on": "Location sharing is on. The phone starts at its next check-in, within a few minutes while it is on.",
+      "off": "Location sharing is off. The phone stops at its next check-in, and its saved positions are deleted.",
+      "not_sharing": "Location sharing is off for this phone.",
+      "locating": "Asking the phone where it is now."
+    },
+    "messages": {
+      "sent": "Message sent. It shows on the phone within seconds while it is on.",
+      "sent_some": "Message sent, but not to {{phones}}: too many messages there in the last few minutes.",
+      "no_text": "The message needs a text.",
+      "no_sender": "The message needs a sender.",
+      "long_text": "The text is too long ({{max}} characters at most).",
+      "long_sender": "The sender is too long ({{max}} characters at most).",
+      "no_phones": "No phone with the OptiGate app can get this message.",
+      "busy": "Too many messages in the last few minutes. Wait a little.",
+      "too_many_ids": "Too many messages at once."
+    },
+    "bypass": {
+      "restore_requested": "The phone turns OptiGate's filtering back on at its next check-in, within seconds while it is on.",
+      "none": "No emergency bypass is on on this phone."
+    },
+    "single_app": {
+      "end_requested": "The phone ends single-app mode at its next check-in, within seconds while it is on, and locks its screen.",
+      "none": "Single-app mode isn't on on this phone."
+    },
+    "debugging": {
+      "on": "USB debugging opens on the phone at its next check-in and locks again on its own after an hour.",
+      "off": "USB debugging is off. The phone locks it at its next check-in, or at the end of the hour if it can't be reached."
+    },
+    "safety": {
+      "on": "Safety scanning is on. The phone gets access to its photos and videos within seconds while it is on, and checks new photos on the phone.",
+      "off": "Safety scanning is off. The phone gives up access to its photos and videos within seconds while it is on.",
+      "acknowledged": "Acknowledged. The banner comes back in a day if scanning still isn't fully working.",
+      "no_alert": "Safety scanning on this phone has no alert open.",
+      "no_model": "The box doesn't have that model file.",
+      "media_differs": "Another file is being received for that alert.",
+      "media_full": "The box has no room for that photo now.",
+      "media_not_begun": "That file wasn't announced.",
+      "media_part": "Not the part the box expects.",
+      "media_received": "The box already had a photo for that alert.",
+      "media_refused": "That file isn't a plain photo or video.",
+      "no_media_wanted": "The box takes no file for that alert.",
+      "no_photo": "The box has no such file for that alert.",
+      "photo_deleted": "The photo is deleted. The alert's text stays.",
+      "video_deleted": "The video and its transcript are deleted. The alert's text stays.",
+      "video_range": "That part of the video isn't there.",
+      "no_transcript": "The box has no transcript for that video.",
+      "no_judge": "The box can't judge conversations now.",
+      "judge_busy": "The box is busy. Try again later.",
+      "no_vault": "The box can't store or open that photo now.",
+      "not_scanning": "Safety scanning is off for this phone.",
+      "no_such_alert": "That safety alert isn't here any more.",
+      "bad_state": "state must be one of: {{states}}.",
+      "bad_category": "That isn't a category, or a way to handle one.",
+      "category_never_off": "Possible sexual content in pictures can be listed only, but not turned off.",
+      "category_set": "Saved.",
+      "search_push_set": "Saved.",
+      "alert_updated": "Saved.",
+      "alert_deleted": "The alert is deleted.",
+      "alerts_cleared": "{{cleared}} alert(s) deleted."
+    },
+    "off": "Turn on protection away from home under Integrations > Away from home first.",
+    "no_endpoint": "Set the public address phones use under Integrations > Away from home first.",
+    "no_home_address": "The box's home address isn't known: DASHBOARD_URL must name it.",
+    "no_ca": "The CA certificate hasn't been generated yet.",
+    "bad_signing_key": "That isn't a valid signing key.",
+    "bad_signature": "This request isn't signed.",
+    "wrong_clock": "The phone's clock and the box's clock are more than 5 minutes apart.",
+    "bad_token": "That enrolment code is wrong or has expired.",
+    "key_in_use": "That signing key belongs to another phone.",
+    "unknown_phone": "This phone isn't managed by OptiGate.",
+    "replayed": "This request was already received.",
+    "removal_not_requested": "No parent asked to remove management.",
+    "too_many_tries": "Too many tries. Wait a few minutes.",
+    "no_app": "No app has been uploaded.",
+    "apps": {
+      "bad_package": "That isn't an app's package name.",
+      "unknown_app": "That app isn't on this phone or the person's list.",
+      "always_allowed": "{{app}} is part of Android and is always allowed.",
+      "decided": "Saved. The phone applies it within a few minutes while it is on.",
+      "on": "Install approvals are on. New apps wait for a parent.",
+      "off": "Install approvals are off. Paused and hidden apps come back.",
+      "no_person": "Assign this phone to a person first: approvals belong to a person."
+    },
+    "app": {
+      "uploaded": "Version {{version}} is ready. Managed phones install it at their next check-in, within a few minutes while they are on.",
+      "removed": "The app was removed from the box. The next upload sets the signing key again.",
+      "no_file": "Choose the signed APK to upload.",
+      "too_large": "That file is too large for the OptiGate app.",
+      "not_apk": "That file isn't an Android app.",
+      "unreadable": "That app can't be read.",
+      "no_version": "The app has no version number.",
+      "unsigned": "The app isn't signed. Sign it on your PC first.",
+      "other_app": "That APK is {{package}}, not the OptiGate app.",
+      "other_key": "That APK is signed with a different key from the last one. Phones would refuse it.",
+      "not_newer": "That APK isn't newer than version {{version}}."
+    },
+    "parent_code_shown": "Type the code into the OptiGate app on the phone before it changes.",
+    "no_parent_code": "This phone has no parent code: it was enrolled before parent codes, or the box was restored from a configuration-only backup. Use its recovery code, or enrol it again.",
+    "no_secrets_key": "The box can't encrypt the phone's parent code: its stored-secrets key is missing.",
+    "parent_code": {
+      "wrong_password": "That isn't the admin password."
+    }
+  },
+  "dns_pinning": {
+    "enforce": {
+      "on": "Connections to addresses DNS didn't give are refused within a few seconds.",
+      "off": "Connections are only recorded now, not refused.",
+      "on_not_checking": "Saved. Nothing is refused until DNS-pinned connection checking is turned on (System > Health)."
+    },
+    "expected": {
+      "added": "{{cidr}} is never refused now.",
+      "removed": "{{cidr}} is checked like any other address again.",
+      "overlaps": "That overlaps {{other}}, already on the list.",
+      "full": "The list is full ({{max}} entries).",
+      "not_found": "That entry is no longer on the list.",
+      "invalid": "Enter an IPv4 address or network, such as 23.246.0.0/18.",
+      "ipv4_only": "Only IPv4: the check covers IPv4 only.",
+      "not_public": "That's a private or local network, which the check never covers.",
+      "too_wide": "That's too wide: /{{prefix}} is the widest allowed."
+    }
+  },
+  "remote": {
+    "refused": "The dashboard isn't available from here.",
+    "at_home_only": "This works only from the home network."
+  },
+  "admin_phones": {
+    "qr_ready": "Scan the code on the phone now. It won't be shown again.",
+    "turned_on": "Your own phones can manage OptiGate from away from home.",
+    "turned_off": "Your own phones can't manage OptiGate from away from home any more. Each was signed out.",
+    "removed": "Removed {{name}}. It can't reach OptiGate any more.",
+    "removed_all_one": "Removed {{count}} of your own phones.",
+    "removed_all_other": "Removed {{count}} of your own phones.",
+    "away_off": "Turn on Away from home first.",
+    "off": "Protection away from home is off.",
+    "no_endpoint": "Set the public address phones use first.",
+    "no_alerts": "Set up alerts first, so you hear about every use from away from home.",
+    "dashboard_unreachable": "The dashboard listens only on this box (DASHBOARD_BIND). Run setup.sh again and let the home network reach it, then try again.",
+    "no_admin_peer": "That phone is no longer here.",
+    "name_required": "Give the phone a name.",
+    "bad_name": "Use up to 40 ordinary characters.",
+    "key_in_use": "That key belongs to another phone or device.",
+    "range_full": "Every address in the tunnel range is in use.",
+    "bad_key": "That isn't a valid tunnel public key."
+  },
+  "dns": {
+    "apply": {
+      "soon": "Usually takes effect within about a minute.",
+      "not_running": "Won't take effect until interception is started (docker compose --profile interception up -d)."
+    },
+    "explain": {
+      "name_required": "Type a name to check.",
+      "bad_name": "That isn't a name a device can look up.",
+      "name_too_long": "Names up to {{max}} characters can be checked.",
+      "bad_qtype": "Choose A, AAAA, HTTPS, MX or TXT.",
+      "bad_client": "Choose a device, type an IPv4 address, or check an unknown device.",
+      "device_offline": "{{name}} has no address right now. Check it as an unknown device instead.",
+      "unreachable": "The DNS server didn't answer. Health shows whether it is running.",
+      "not_answered": "The DNS server answered, but the OptiGate DNS App didn't explain the name. Health shows whether the App is running.",
+      "failed": "The OptiGate DNS App couldn't explain this name; the technitium container's log says why."
+    }
+  },
+  "updates": {
+    "check_on": "OptiGate checks GitHub for a new version once a day.",
+    "check_off": "OptiGate no longer checks for new versions.",
+    "check_is_off": "Checking for new versions is turned off.",
+    "check_failed": "The check failed: {{error}}",
+    "found": "OptiGate {{version}} is available.",
+    "up_to_date": "This box runs the newest version.",
+    "none": "There is no newer version to install.",
+    "upgrade_requested": "Upgrading to OptiGate {{version}}.",
+    "go_back_requested": "Going back to OptiGate {{version}}.",
+    "no_go_back": "There is no earlier version to go back to.",
+    "not_installed": "The upgrade service isn't installed on this box: run sudo ./setup.sh once.",
+    "development": "This box runs a development checkout, not a release, so it's upgraded by hand.",
+    "busy": "An upgrade is already running.",
+    "cant_ask": "The dashboard can't reach the upgrade service: run sudo ./setup.sh once.",
+    "wrong_password": "That isn't the admin password."
   }
 }

@@ -14,7 +14,7 @@ import pytest
 from services import ui_links
 
 PAGES = [
-    ("/", "/app/report"),
+    ("/", "/app/home"),
     ("/report", "/app/report"),
     ("/users", "/app/users"),
     ("/users/7", "/app/users/7"),
@@ -29,7 +29,7 @@ PAGES = [
     ("/devices", "/app/devices"),
     ("/devices/7", "/app/devices/7"),
     ("/groups/7", "/app/groups/7"),
-    ("/integrations", "/app/integrations/crunchyroll"),
+    ("/integrations", "/app/integrations"),
     ("/integrations/crunchyroll", "/app/integrations/crunchyroll"),
     ("/integrations/youtube", "/app/integrations/youtube"),
     ("/health", "/app/health"),
@@ -81,7 +81,7 @@ def test_root_ignores_the_retired_interface_switch(api_client, value):
         db.set_setting(conn, "ui_default", value)
         conn.commit()
         conn.close()
-    assert api_client.get("/").headers["Location"] == "/app/report"
+    assert api_client.get("/").headers["Location"] == "/app/home"
 
 
 def test_the_installed_app_opens_at_root(api_client):

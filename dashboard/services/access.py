@@ -34,3 +34,27 @@ class AccessSelection:
             "group_ids": sorted(self.group_ids),
             "device_ids": sorted(self.device_ids),
         }
+
+
+@dataclass(frozen=True)
+class AccessLinks:
+    """Where one kind of item (a domain, category, schedule or Always Allow
+    entry) keeps who it applies to: an is_global column on its own table, then one link table
+    each for users, groups and devices, keyed by `key`."""
+    table: str
+    key: str
+    users_table: str
+    groups_table: str
+    devices_table: str
+
+    def replace(self, conn, item_id, access: AccessSelection) -> None:
+        """Replaces the item's whole set (Everyone + users + groups +
+        devices) with exactly `access`. No commit, so a bulk caller can
+        make one transaction."""
+        conn.execute(f"UPDATE {self.table} SET is_global = ? WHERE id = ?", (int(access.is_global), item_id))
+        for links, column, ids in ((self.users_table, "user_id", access.user_ids),
+                                   (self.groups_table, "group_id", access.group_ids),
+                                   (self.devices_table, "device_id", access.device_ids)):
+            conn.execute(f"DELETE FROM {links} WHERE {self.key} = ?", (item_id,))
+            conn.executemany(f"INSERT OR IGNORE INTO {links} ({self.key}, {column}) VALUES (?, ?)",
+                             [(item_id, i) for i in sorted(ids)])

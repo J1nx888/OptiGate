@@ -14,7 +14,7 @@ device_bindings row with a `devices` row, or to auto-fill/override a
 device's label -- vendor guessing is exactly the kind of auto-merge
 this project's device-identity model rules out. A vendor name shown
 next to a MAC address is just a hint for the human looking at the
-"Devices awaiting login" card to make their own decision; it never
+"New on the network" card to make their own decision; it never
 feeds back into any `devices` row or policy decision.
 """
 from __future__ import annotations

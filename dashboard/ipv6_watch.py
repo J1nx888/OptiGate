@@ -10,7 +10,7 @@ file format -- and this module decides what each one means:
   DHCPv6-managed addresses). Devices can then reach IPv6 sites around
   every block, schedule and category. Critical.
 - "dns": it announces an IPv6 DNS server (RDNSS). Devices that use it
-  resolve names without AdGuard. Critical.
+  resolve names without OptiGate's DNS filtering. Critical.
 - "local": anything else, e.g. a smart-home hub (Thread/Matter border
   router) announcing only a local fd00::/8 prefix or no default route.
   Not a way around filtering by itself; noted, not alarmed.
@@ -27,7 +27,7 @@ import threading
 import time
 from pathlib import Path
 
-import db
+from periodic import CarriedState, PeriodicTask
 import system_events
 
 log = logging.getLogger("ipv6_watch")
@@ -139,7 +139,7 @@ def findings(report: dict) -> list[dict]:
         if c["dns"]:
             out.append({"key": f"dns:{source}", "critical": True,
                         "message": f"{who} is announcing an IPv6 DNS server ({', '.join(c['dns'])}). Devices "
-                                   "that use it look names up without AdGuard, so DNS blocking doesn't apply "
+                                   "that use it look names up without OptiGate's DNS filtering, so DNS blocking doesn't apply "
                                    "to them."})
         if not c["internet"] and not c["dns"]:
             what = (f"only local addresses ({', '.join(c['local_prefixes'])})" if c["local_prefixes"]
@@ -242,26 +242,6 @@ def start(
 ) -> threading.Thread:
     """Runs check_once() every `interval` seconds on a daemon thread with its own
     DB connection. A failed check is logged and retried next cycle."""
-    stop = stop_event or threading.Event()
-
-    def _loop() -> None:
-        conn = None
-        state = None
-        try:
-            while True:
-                try:
-                    if conn is None:
-                        conn = db.get_conn()
-                    state = check_once(conn, state, path)
-                except Exception:
-                    log.exception("IPv6 watch check failed -- retrying next cycle")
-                if stop.wait(interval):
-                    break
-        finally:
-            if conn is not None:
-                conn.close()
-
-    thread = threading.Thread(target=_loop, name="ipv6-watch", daemon=True)
-    thread.stop_event = stop  # type: ignore[attr-defined]
-    thread.start()
-    return thread
+    check = CarriedState(lambda conn, state: check_once(conn, state, path))
+    return PeriodicTask.in_background(interval, check, thread_name="ipv6-watch",
+                                      failure="check failed -- retrying next cycle", stop_event=stop_event)

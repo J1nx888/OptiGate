@@ -3,9 +3,9 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from flask import jsonify, request
+from flask import jsonify
 
-from services import groups, pagination
+from services import groups
 from webapi import context, payload, responses
 
 
@@ -24,15 +24,6 @@ def register(bp) -> None:
     @bp.get("/groups/<int:group_id>")
     def device_group_get_group(group_id: int):
         return jsonify(groups.detail(context.conn(), group_id, datetime.now(timezone.utc)))
-
-    @bp.get("/groups/<int:group_id>/domains")
-    def device_group_get_group_domains(group_id: int):
-        page, per_page = pagination.parse_pagination(
-            request.args, default_per_page=pagination.DEFAULT_LIST_PAGE_SIZE,
-            options=pagination.LIST_PAGE_SIZE_OPTIONS,
-        )
-        rows, info = groups.assigned_domains_page(context.conn(), group_id, page, per_page)
-        return responses.paginated(rows, info)
 
     @bp.post("/groups/<int:group_id>/devices")
     def device_group_add_group_devices(group_id: int):

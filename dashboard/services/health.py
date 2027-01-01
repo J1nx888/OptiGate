@@ -4,21 +4,25 @@ verbatim from dashboard.py (the private names there are aliases now);
 step 11 moves the rest of the Health page's logic here."""
 from __future__ import annotations
 
-import hashlib
 import json
-import os
-import time
 from datetime import datetime, timedelta, timezone
 
 import access_log_writer
+import category_fetch
 import db
 import device_performance
 import diagnostic_poller_status
 import host_tuning_status
+import interception_off
 import ipv6_watch
 import nic_health
-import sni_router_config_sync
+import system_events
+from router_change import RouterChange
+from services import admin, dns_health, technitium
+from services.dns_pinning import RowStatus
+from services.nic_live import NicLiveMonitor
 from services.result import Notice, ServiceError
+from services.safety_checker import SafetyChecker
 from services.timefmt import iso_utc
 
 
@@ -30,6 +34,14 @@ from services.timefmt import iso_utc
 # reload. See health_page()'s docstring-equivalent comment below for why
 # staleness needs its own check at all (a dead process can't self-report).
 HEALTH_STALE_AFTER_SECONDS = 30
+
+# The filtering area when the controller has failed, by its still_intercepting.
+CONTROLLER_FAILED = {False: "nothing_filtered", True: "fail_open", None: "maybe_unfiltered"}
+# Instead of those while arp-worker refuses a router with another hardware address (internal #823).
+ROUTER_CHANGED = "router_changed"
+
+# The Overview's dns area while the controller's Technitium-trouble alert is raised.
+TECHNITIUM_TROUBLE = "technitium_trouble"
 
 # controller/sni_router_sync.py reports only every 30 s (and waits a full
 # interval after each run), so the shared 30 s threshold flagged a healthy
@@ -109,7 +121,7 @@ def get_runtime_row(conn):
     queried once per request instead of twice against the same
     `singleton_id = 1` primary-key lookup."""
     return conn.execute(
-        "SELECT mode, last_healthy_at, fail_open_reason, applied_generation, "
+        "SELECT mode, last_healthy_at, fail_open_reason, still_intercepting, applied_generation, "
         "nft_mode, nft_last_healthy_at, nft_fail_reason, "
         "sni_router_mode, sni_router_last_healthy_at, sni_router_fail_reason, "
         "last_reported_at, nft_last_reported_at, sni_router_last_reported_at "
@@ -249,59 +261,30 @@ def dns_pinning_view(conn) -> dict:
             except ValueError:
                 pass
         rows.append(row)
-    return {"mode": mode, "status": status, "stale": stale, "rows": rows, "total": total}
+    # internal #134 phase 2: each row's status, and every row's for the counts.
+    status_of = RowStatus(conn)
+    for row in rows:
+        row["status"] = status_of.of(row["device_ip"], row["dst_ip"])
+    counts = {"recorded": 0, "blocked": 0, "expected": 0}
+    for r in conn.execute("SELECT device_ip, dst_ip FROM dns_unpinned"):
+        counts[status_of.of(r["device_ip"], r["dst_ip"])] += 1
+    return {"mode": mode, "status": status, "stale": stale, "rows": rows, "total": total, "counts": counts,
+            "blocking_devices": status_of.enforced_count}
 
 
 # sni-router's HAProxy stats page is fixed at this port (see
-# sni-router/entrypoint.sh's own stats frontend) -- unlike AdGuard's,
-# which is configurable via the adguard_url setting, there's nothing to
+# sni-router/entrypoint.sh's own stats frontend), so there's nothing to
 # look up.
 SNI_ROUTER_STATS_PORT = 8404
 
 
 def sni_router_stats_url(browser_host: str) -> str:
-    """Best-effort link to sni-router's own HAProxy stats page (a separate,
-    escape-hatch admin UI whose login is kept in sync with this dashboard's
-    admin credential, see dashboard/sni_router_config_sync.py). Uses the
+    """Best-effort link to sni-router's own HAProxy stats page (a separate
+    escape hatch with a password of its own, sni-router/entrypoint.sh). Uses the
     host the browser used to reach the dashboard -- the dashboard and
     sni-router run on the same box -- on sni-router's fixed stats port.
     (Was dashboard._sni_router_stats_url(), which read request.host itself.)"""
     return f"http://{browser_host.split(':')[0]}:{SNI_ROUTER_STATS_PORT}/haproxy-stats"
-
-
-def sni_router_login_problem(
-    auth_path: str = sni_router_config_sync.DEFAULT_STATS_AUTH_PATH,
-    status_path: str = sni_router_config_sync.DEFAULT_STATUS_PATH,
-    grace_seconds: float = 30.0,
-) -> str | None:
-    """Why the admin login saved for sni-router's stats page isn't in
-    force, or None when it is (or there's nothing to say). sni-router
-    applies a saved login by itself and records the outcome (internal #132);
-    this surfaces the two ways that can go wrong: HAProxy rejected the
-    file, or sni-router never picked it up at all."""
-    status = sni_router_config_sync.read_status(status_path)
-    if status is None:
-        return None  # no report yet: an sni-router from before internal #132, or still starting
-    try:
-        with open(auth_path, "rb") as f:
-            current = hashlib.sha256(f.read()).hexdigest()
-        saved_at = os.path.getmtime(auth_path)
-    except OSError:
-        return None  # e.g. the root-owned first-boot file, which isn't the dashboard's to read
-    if status["sha256"] != current:
-        if time.time() - saved_at < grace_seconds:
-            return None  # just saved; sni-router checks every 2 s
-        return ("sni-router hasn't picked up the login saved on the Settings page, so its stats page "
-                "still uses the previous one. Restarting the sni-router container applies it.")
-    if status["state"] == "rejected":
-        if "startup" in status["detail"]:
-            outcome = "sni-router started with no stats-page login at all"
-        else:
-            outcome = "its stats page keeps the previous one"
-        return (f"HAProxy rejected the login last saved on the Settings page, so {outcome} "
-                "(see 'docker logs optigate-sni-router'). Saving the admin password again writes "
-                "a fresh copy.")
-    return None
 
 
 def sni_router_live_stats(conn) -> dict[str, int] | None:
@@ -395,6 +378,7 @@ def _interception_json(conn, row) -> dict | None:
         "controller": {
             **controller,
             "fail_open_reason": row["fail_open_reason"],
+            "still_intercepting": None if row["still_intercepting"] is None else bool(row["still_intercepting"]),
             "applied_generation": row["applied_generation"],
             "toggle_command": ("docker compose stop controller arp-worker" if controller["up"]
                                else "docker compose up -d controller arp-worker"),
@@ -412,6 +396,7 @@ def _interception_json(conn, row) -> dict | None:
             # that loop is live (same rule as the classic page).
             "relay_problem": (db.get_setting(conn, "sni_router_relay_problem")
                               if row["sni_router_mode"] == "running" and not sni["stale"] else None),
+            "left_out_rules": db.get_setting(conn, "sni_router_left_out_rules"),
         },
     }
 
@@ -423,6 +408,8 @@ def _dns_pinning_json(conn) -> dict:
         "mode": view["mode"],
         "stale": view["stale"],
         "total": view["total"],
+        "counts": view["counts"],
+        "blocking_devices": view["blocking_devices"],
         "shown_limit": DNS_PINNING_ROWS_SHOWN,
         "status": None if not status else {
             "at": iso_utc(status.get("at")),
@@ -435,11 +422,23 @@ def _dns_pinning_json(conn) -> dict:
             {
                 "device_id": r["device_id"], "device_name": r["device_name"], "device_ip": r["device_ip"],
                 "dst_ip": r["dst_ip"], "traffic": r["traffic"], "attempts": r["attempts"],
-                "last_attempt": iso_utc(r["last_attempt"]),
+                "last_attempt": iso_utc(r["last_attempt"]), "status": r["status"],
             }
             for r in view["rows"]
         ],
     }
+
+
+def _dns_json(conn, *, check_reachable: bool) -> dict:
+    """The DNS server card. Only GET /health asks Technitium whether it
+    answers: /meta's summary stays free of network calls, and a stopped
+    Technitium still shows there within 30 s, as a stale status.json."""
+    client = technitium.TechnitiumEndpoint().client(timeout=technitium.HEALTH_CHECK_TIMEOUT)
+    return dns_health.DnsHealthView(conn).to_json(
+        configured=client is not None,
+        reachable=dns_health.DnsHealthView.reachable(client) if check_reachable else None,
+        controller_up=interception_controller_is_up(conn),
+    )
 
 
 def _arp_stalls_json(conn) -> dict:
@@ -490,6 +489,29 @@ def _report_log_json(conn) -> dict:
 NIC_LOSS_WARN_RATIO = 0.001
 NIC_LOSS_BAD_RATIO = 0.01
 NIC_LOSS_MIN_PACKETS = 100_000
+
+
+# How long Health says the category lists are downloading after a
+# restore asked for them, before it calls the ones still empty empty
+# (internal #356). The download takes a minute or two (70 s on production's
+# 18 lists); the controller checks for the request every minute.
+CATEGORY_DOWNLOAD_WAIT_SECONDS = 15 * 60
+
+
+def _category_lists_json(conn) -> dict:
+    """The downloaded category lists: how many categories have one, which
+    of those hold no downloaded domain (their sites aren't blocked), and
+    the download a restore asked for that hasn't finished yet (internal #356)."""
+    rows = conn.execute(
+        "SELECT c.name, EXISTS(SELECT 1 FROM category_domains d WHERE d.category_id = c.id "
+        "AND d.source = 'subscription') AS filled FROM categories c "
+        "WHERE c.subscription_url IS NOT NULL AND c.subscription_url != '' ORDER BY c.name"
+    ).fetchall()
+    return {
+        "subscriptions": len(rows),
+        "empty": [r["name"] for r in rows if not r["filled"]],
+        "download_requested_at": category_fetch.sync_pending(conn),
+    }
 
 
 def format_loss_rate(rate: float) -> str:
@@ -591,7 +613,7 @@ def _host_tuning_json() -> dict:
     }
 
 
-# ---- Health → Overview: one plain status per part of the box ----
+# ---- System > Health: one plain status per part of the box ----
 
 # An ARP-stall incident with no end is only "happening now" if it started
 # this recently. The detector keeps open incidents in memory, so one that
@@ -624,10 +646,36 @@ def _area(area: str, tone: str, state: str, page: str, anchor: str, *, count: in
             "params": params or {}, "page": page, "anchor": anchor}
 
 
+def _safety_checker_area(checker: dict) -> dict:
+    """Worth a look only while a phone is scanned: nothing else uses the checker."""
+    phones = checker["phones"]
+    if not phones:
+        return _area("safety_checker", "off", "not_needed", "host", "safety-checker")
+    if checker["state"] == SafetyChecker.RUNNING:
+        return _area("safety_checker", "ok", "running", "host", "safety-checker")
+    return _area("safety_checker", "warn", checker["state"], "host", "safety-checker",
+                 count=len(phones), items=phones)
+
+
+def _dns_area(dns: dict) -> dict:
+    """The DNS server card's state, or the controller's Technitium-trouble alert in its own words
+    (`params.message`) while it is raised. Only the controller clears the alert, so without it the
+    card's not_running wins over a stored one. The card's affected items stay either way."""
+    counts = {
+        dns_health.SKIPPED_REGEX: dns["skipped_regex_count"],
+        dns_health.EVENTS_DROPPED: dns["events_dropped"],
+    }
+    items = [dns["policy_error"]] if dns["state"] == "policy_error" else []
+    count = counts.get(dns["state"], 0)
+    if dns["alert"] and dns["state"] != dns_health.NOT_RUNNING:
+        return _area("dns", "bad", TECHNITIUM_TROUBLE, "interception", "dns", count=count, items=items,
+                     params={"message": dns["alert"]["message"]})
+    return _area("dns", dns["tone"], dns["state"], "interception", "dns", count=count, items=items)
+
+
 def health_summary(view: dict, now: datetime | None = None) -> list[dict]:
     """Plain-language status of each part, from the same data the detail
-    cards show. Used by Health → Overview, the detail pages' notes, and the
-    sidebar's "!" (any "bad")."""
+    cards show. Used by System > Health and the sidebar's "!" (any "bad")."""
     now = now or datetime.now(timezone.utc)
     out = []
 
@@ -640,25 +688,39 @@ def health_summary(view: dict, now: datetime | None = None) -> list[dict]:
         stale = [names[k] for k in names if i[k]["stale"] and i[k]["mode"] != "fail_open"]
         reduced = [names[k] for k in names
                    if not i[k]["stale"] and i[k]["mode"] not in ("running", "fail_open")]
-        if failed:
-            reason = i["controller"]["fail_open_reason"] if "controller" in failed else None
-            out.append(_area("filtering", "bad", "fail_open", "interception", "interception",
-                             items=failed + ([reason] if reason else [])))
+        if names["controller"] in failed:
+            controller = i["controller"]
+            reason = controller["fail_open_reason"]
+            state = (ROUTER_CHANGED if RouterChange.named_in(reason)
+                     else CONTROLLER_FAILED[controller["still_intercepting"]])
+            out.append(_area("filtering", "bad", state,
+                             "interception", "interception", items=failed + ([reason] if reason else [])))
+        elif failed:
+            # The other two keep what they last applied.
+            out.append(_area("filtering", "bad", "fail_open", "interception", "interception", items=failed))
         elif stale:
             out.append(_area("filtering", "bad", "stale", "interception", "interception", items=stale))
+        elif view.get("interception_off"):
+            # Turned off from the dashboard (internal #142): nftables-manager then
+            # reports stopped too, which is the off, not a fault.
+            out.append(_area("filtering", "warn", "turned_off", "interception", "interception"))
         elif reduced:
             out.append(_area("filtering", "warn", "degraded", "interception", "interception", items=reduced))
         else:
             out.append(_area("filtering", "ok", "running", "interception", "interception"))
+
+    out.append(_dns_area(view["dns"]))
 
     pin = view["dns_pinning"]
     if pin["mode"] == "off":
         out.append(_area("dns_pinning", "off", "off", "interception", "dns-pinning"))
     elif pin["stale"]:
         out.append(_area("dns_pinning", "warn", "stale", "interception", "dns-pinning"))
-    elif pin["total"]:
+    elif pin["counts"]["recorded"]:
+        # Allow-listed destinations are expected and refused ones didn't get
+        # through (internal #134 phase 2): only the rest are worth a look.
         out.append(_area("dns_pinning", "warn", "devices_found", "interception", "dns-pinning",
-                         count=pin["total"]))
+                         count=pin["counts"]["recorded"]))
     else:
         out.append(_area("dns_pinning", "ok", "none_found", "interception", "dns-pinning"))
 
@@ -699,6 +761,21 @@ def health_summary(view: dict, now: datetime | None = None) -> list[dict]:
         out.append(_area("report_log", "ok", "dropped_before", "interception", "report-log",
                          count=report_log["dropped"]))
 
+    lists = view["category_lists"]
+    requested_age = _age_seconds(lists["download_requested_at"], now)
+    downloading = requested_age is not None and requested_age <= CATEGORY_DOWNLOAD_WAIT_SECONDS
+    if not lists["subscriptions"]:
+        out.append(_area("category_lists", "off", "none", "interception", "category-lists"))
+    elif lists["empty"] and downloading:
+        out.append(_area("category_lists", "warn", "downloading", "interception", "category-lists",
+                         count=len(lists["empty"]), items=lists["empty"]))
+    elif lists["empty"]:
+        out.append(_area("category_lists", "warn", "empty", "interception", "category-lists",
+                         count=len(lists["empty"]), items=lists["empty"]))
+    else:
+        out.append(_area("category_lists", "ok", "full", "interception", "category-lists",
+                         count=lists["subscriptions"]))
+
     nic = view["nic"]
     loss = nic.get("loss") or nic_loss(nic)
     rate = loss["rate"] or 0.0
@@ -717,6 +794,11 @@ def health_summary(view: dict, now: datetime | None = None) -> list[dict]:
         out.append(_area("nic", "ok", "minor_loss", "host", "nic", count=loss["lost"], params=nic_params))
     else:
         out.append(_area("nic", "ok", "ok", "host", "nic"))
+    # Only while it's on (internal #148): amber, so the sidebar says so too, since
+    # it is meant for troubleshooting and switches itself off.
+    live = view.get("nic_live") or {}
+    if live.get("on"):
+        out.append(_area("nic_live", "warn", "on", "host", "nic", count=live.get("minutes_left") or 0))
 
     poller = view["diagnostic_poller"]["state"]
     out.append(_area("poller", {"running": "ok", "stale": "bad"}.get(poller, "off"), poller, "host", "poller"))
@@ -736,62 +818,121 @@ def health_summary(view: dict, now: datetime | None = None) -> list[dict]:
             else "bad" if tuning["state"] == "drift" and any(c["critical"] for c in drifted) else "warn")
     out.append(_area("tuning", tone, tuning["state"], "host", "tuning", count=tuning["bad_count"],
                      items=[c["name"] for c in drifted]))
+
+    out.append(_safety_checker_area(view["safety_checker"]))
     return out
 
 
-def _summary_source(conn) -> dict:
+def _summary_source(conn, *, check_reachable: bool = False) -> dict:
     """The parts of health_view() the summary reads -- not sni-router's live
-    stats (a network call), so /meta can ask for it every 30 s."""
+    stats or the network card's chart, and Technitium's health check (a
+    network call) only when asked, so /meta can ask for it every 30 s."""
     return {
         "interception": _interception_json(conn, get_runtime_row(conn)),
+        "dns": _dns_json(conn, check_reachable=check_reachable),
+        "interception_off": interception_off_json(conn),
         "dns_pinning": _dns_pinning_json(conn),
         "arp_stalls": _arp_stalls_json(conn),
         "report_log": _report_log_json(conn),
+        "category_lists": _category_lists_json(conn),
         "nic": _nic_json(conn),
+        "nic_live": NicLiveMonitor(conn).summary(),
         "diagnostic_poller": _diagnostic_poller_json(),
         "device_performance": _device_performance_json(),
         "ipv6": _ipv6_json(),
         "host_tuning": _host_tuning_json(),
+        "safety_checker": SafetyChecker().status(conn),
     }
 
 
 def health_counts(conn) -> dict:
-    """How many parts of Health → Overview are red (`problems`) and amber
+    """How many parts of System > Health are red (`problems`) and amber
     (`warnings`), for the sidebar's "!"."""
     tones = [a["tone"] for a in health_summary(_summary_source(conn))]
     return {"problems": tones.count("bad"), "warnings": tones.count("warn")}
 
 
-def health_view(conn, *, browser_host: str) -> dict:
-    """Everything the Health page shows (classic health_page() + HEALTH_BODY),
-    for GET /api/v1/health, plus the Overview's per-part `summary`."""
-    view = {
+class HealthPage:
+    """What the System page's Health tab asks for, for GET
+    /api/v1/health?page=<name> (internal #463): it polls every 15 s (5 s with live
+    monitoring on), so it asks for the overview, and for the parts of the
+    other two only while one of their cards is open. Technitium is asked
+    whether it answers only for the pages that show the DNS server, and
+    sni-router's live stats and the network card's chart only for the page
+    that shows them."""
+
+    OVERVIEW = "overview"
+    INTERCEPTION = "interception"
+    HOST = "host"
+    # The parts of _summary_source() each shows as they are.
+    _PARTS = {
+        OVERVIEW: ("interception_off",),
+        INTERCEPTION: ("interception", "dns", "interception_off", "dns_pinning", "arp_stalls", "report_log",
+                       "category_lists"),
+        HOST: ("nic", "diagnostic_poller", "device_performance", "ipv6", "host_tuning", "safety_checker"),
+    }
+    NAMES = tuple(_PARTS)
+
+    def __init__(self, conn, name: str, *, browser_host: str) -> None:
+        if name not in self._PARTS:
+            raise ServiceError("health.unknown_page", "Unknown Health page.", field="page")
+        self._conn = conn
+        self._name = name
+        self._browser_host = browser_host
+
+    def to_json(self) -> dict:
+        source = _summary_source(self._conn, check_reachable=self._name != self.HOST)
+        view = {part: source[part] for part in self._PARTS[self._name]}
+
+        if self._name == self.OVERVIEW:
+            view["summary"] = health_summary(source)
+        elif self._name == self.INTERCEPTION:
+            view.update(_interception_extras(self._conn, self._browser_host))
+        elif self._name == self.HOST:
+            view.update(_host_extras(self._conn))
+
+        return view
+
+
+def _interception_extras(conn, browser_host: str) -> dict:
+    return {
         "stale_after_seconds": HEALTH_STALE_AFTER_SECONDS,
         "sni_router_stale_after_seconds": SNI_ROUTER_STALE_AFTER_SECONDS,
-        "interception": _interception_json(conn, get_runtime_row(conn)),
         "sni_router_extras": {
-            "login_problem": sni_router_login_problem(),
             "live_stats": sni_router_live_stats(conn),
             "stats_url": sni_router_stats_url(browser_host),
         },
-        "dns_pinning": _dns_pinning_json(conn),
-        "arp_stalls": _arp_stalls_json(conn),
-        "report_log": _report_log_json(conn),
-        "nic": _nic_json(conn),
-        "diagnostic_poller": _diagnostic_poller_json(),
-        "device_performance": _device_performance_json(),
-        "ipv6": _ipv6_json(),
-        "host_tuning": _host_tuning_json(),
+    }
+
+
+def _host_extras(conn) -> dict:
+    return {
+        "nic_live": NicLiveMonitor(conn).view(),
         "thresholds": {
             "temp_warn_margin_c": device_performance.TEMP_WARN_MARGIN_C,
             "disk_warn_percent": device_performance.DISK_WARN_PERCENT,
         },
     }
+
+
+def health_view(conn, *, browser_host: str) -> dict:
+    """Everything the Health pages show (classic health_page() +
+    HEALTH_BODY), for GET /api/v1/health with no page, plus the Overview's
+    per-part `summary`."""
+    view = _summary_source(conn, check_reachable=True)
     view["summary"] = health_summary(view)
+    view.update(_interception_extras(conn, browser_host))
+    view.update(_host_extras(conn))
     return view
 
 
 # ---- Actions (shared by the classic forms and the API) ----
+
+def set_nic_live(conn, on: bool) -> Notice:
+    """Live network-card loss monitoring on or off (internal #148)."""
+    monitor = NicLiveMonitor(conn)
+    return monitor.turn_on() if on else monitor.turn_off()
+
 
 def set_dns_pinning_mode(conn, mode: str) -> Notice:
     """Turns DNS-pinned connections' report-only checking on or off
@@ -806,6 +947,61 @@ def set_dns_pinning_mode(conn, mode: str) -> Notice:
             "Findings appear on this page within about a minute.",
         )
     return Notice("health.dns_pinning.off", "DNS-pinned connection checking is off.")
+
+
+# ---- Interception turned off from the dashboard (internal #142) ----
+
+INTERCEPTION_OFF_DURATIONS = tuple(interception_off.DURATIONS)
+
+_OFF_NOTICES = {
+    "15m": "Filtering is off for 15 minutes.",
+    "1h": "Filtering is off for an hour.",
+    "until_on": "Filtering is off until you turn it back on.",
+}
+
+
+def interception_off_json(conn) -> dict | None:
+    """The off in effect, for the Health page and every page's banner
+    (/meta); None while interception is on. A stored value that can't be
+    read shows as off with nothing known about it: the controller holds
+    what it last applied then, and turning interception back on clears it."""
+    try:
+        off = interception_off.read(conn)
+    except ValueError:
+        return {"at": None, "until": None, "by": None, "unreadable": True}
+    if off is None:
+        return None
+    return {"at": iso_utc(off.at), "until": iso_utc(off.until), "by": off.by or None, "unreadable": False}
+
+
+def interception_off_duration(duration: str) -> str:
+    if duration not in INTERCEPTION_OFF_DURATIONS:
+        raise ServiceError("health.interception.unknown_duration", "Pick how long to turn filtering off for.",
+                           field="duration")
+    return duration
+
+
+def turn_interception_off(conn, duration: str, *, client_ip: str) -> Notice:
+    """The controller and nftables-manager stand down within one poll
+    interval; the admin password was checked by the caller."""
+    interception_off_duration(duration)
+    with db.transaction(conn):
+        interception_off.turn_off(conn, duration, by=admin.display_name(conn), client_ip=client_ip)
+    return Notice(f"health.interception.off_{duration}", _OFF_NOTICES[duration] +
+                  " Devices go back to using the router directly within a few seconds.")
+
+
+def turn_interception_on(conn, *, client_ip: str) -> Notice:
+    with db.transaction(conn):
+        changed = interception_off.turn_on(conn, by=admin.display_name(conn), client_ip=client_ip)
+    if not changed:
+        return Notice("health.interception.already_on", "Filtering is already on.")
+    return Notice("health.interception.on", "Filtering is back on. Devices are filtered again within a few seconds.")
+
+
+def record_interception_off_refusal(conn, *, client_ip: str) -> None:
+    system_events.log_event(conn, interception_off.EVENT_SOURCE, "error",
+                            f"Turning interception off refused: wrong admin password from {client_ip}.")
 
 
 def reset_nic_baseline(conn) -> Notice:

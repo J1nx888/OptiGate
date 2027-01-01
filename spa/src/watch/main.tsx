@@ -1,4 +1,4 @@
-import '@/i18n';
+import '@/i18n/kidsPages';
 
 import Box from '@mui/material/Box';
 import CssBaseline from '@mui/material/CssBaseline';

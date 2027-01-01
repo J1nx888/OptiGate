@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Parses a fetched category blocklist's text into plain domain names.
-Pure function, no network access (see controller/category_fetch.py for
+Pure function, no network access (see common/category_fetch.py for
 the fetch side). Handles the four formats documented on
 `parse_hostlist()` below, covering the real-world list sources this
 project pulls from (e.g. https://github.com/blocklistproject/Lists).
@@ -49,20 +49,39 @@ _BARE_DOMAIN_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[
 # purpose markers, e.g. "ggpht.cn @cn", "ads.youtube.com @ads",
 # "example.com @ads @cn") and an optional leading "domain:" or "full:"
 # match-type prefix ("full:example.com" is exact-match-only, "domain:" is the
-# implicit default). Strip both so the plain hostname underneath is picked up
-# by the bare-domain / hosts / URL handling below. The format's other line
+# implicit default). _unwrapped() strips both so the plain hostname underneath
+# is picked up by the bare-domain / hosts / URL handling below. The format's other line
 # kinds -- "keyword:", "regexp:", "include:" -- are deliberately left alone:
 # they are not plain domains and stay skipped by _normalize() exactly as
 # before (a "keyword:" line must never be emitted as if it were a hostname).
-_V2FLY_ATTR_RE = re.compile(r"(?:\s+@\S+)+\s*$")
 _V2FLY_DOMAIN_PREFIX_RE = re.compile(r"^(?:domain|full):", re.IGNORECASE)
+
+
+# A hosts file's own header lines ("127.0.0.1 localhost.localdomain",
+# "0.0.0.0 0.0.0.0") are not sites: a name whose last label is a number
+# is an address, and these last labels name this machine (internal #463).
+_LOOPBACK_LABELS = frozenset({"localhost", "localdomain"})
 
 
 def _normalize(hostname: str) -> str | None:
     hostname = hostname.strip().rstrip(".").lower()
     if not hostname or not _BARE_DOMAIN_RE.match(hostname):
         return None
+    last_label = hostname.rsplit(".", 1)[-1]
+    if last_label.isdigit() or last_label in _LOOPBACK_LABELS:
+        return None
     return hostname
+
+
+def _unwrapped(line: str) -> str:
+    """A line without its v2fly attribute tags and match-type prefix, its
+    words one space apart. Works word by word: a regex over the spaces took
+    hours on one long line, with the controller stopped (internal #823)."""
+    words = line.split()
+    while len(words) > 1 and words[-1].startswith("@") and words[-1] != "@":
+        words.pop()
+
+    return _V2FLY_DOMAIN_PREFIX_RE.sub("", " ".join(words), count=1)
 
 
 def parse_hostlist(text: str) -> list[str]:
@@ -108,15 +127,10 @@ def parse_hostlist(text: str) -> list[str]:
         if not line or line.startswith(_COMMENT_PREFIXES):
             continue
 
-        # Unwrap v2fly/domain-list-community syntax (see the module notes by
-        # _V2FLY_ATTR_RE): drop any trailing " @attribute" tags, then a
-        # leading "domain:"/"full:" match-type prefix, so the plain hostname
-        # underneath falls through to the shape handlers below. Applied before
-        # the format dispatch so a tagged hosts/AdGuard/URL line is unwrapped
-        # too; harmless for those formats, which never legitimately carry a
-        # space-separated trailing "@" token.
-        line = _V2FLY_ATTR_RE.sub("", line)
-        line = _V2FLY_DOMAIN_PREFIX_RE.sub("", line, count=1)
+        # Before the format dispatch, so a tagged hosts/AdGuard/URL line is
+        # unwrapped too; harmless for those formats, which never legitimately
+        # carry a space-separated trailing "@" token.
+        line = _unwrapped(line)
         if not line:
             continue
 

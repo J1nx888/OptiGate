@@ -1,0 +1,74 @@
+{
+  "approved": {
+    "body": {
+      "sections": [
+        {
+          "blocked": null,
+          "counts": [
+            {
+              "count": 5,
+              "kind": "channel"
+            },
+            {
+              "count": 1,
+              "kind": "video"
+            }
+          ],
+          "external": false,
+          "integration": "youtube",
+          "service": "YouTube",
+          "url": "/watch"
+        }
+      ]
+    },
+    "status": 200
+  },
+  "home": {
+    "body": {
+      "alerts": {
+        "offered": false,
+        "public_key": null,
+        "subscribed": false
+      },
+      "device": {
+        "group": null,
+        "name": "Tablet",
+        "status": "filtered"
+      },
+      "known": true,
+      "news_unseen": 0,
+      "person": "Ava",
+      "rules": {
+        "holiday": null,
+        "next": null,
+        "now": {
+          "kind": "none",
+          "schedules": []
+        },
+        "shifted": false,
+        "until": null
+      },
+      "tiles": [
+        {
+          "blocked": null,
+          "content_type": "video",
+          "external": false,
+          "key": "youtube",
+          "name": "YouTube",
+          "new": 0,
+          "url": "/watch"
+        }
+      ],
+      "time_zone": "UTC"
+    },
+    "status": 200
+  },
+  "requests": {
+    "body": {
+      "recent": [],
+      "requests": [],
+      "youtube_waiting": 1
+    },
+    "status": 200
+  }
+}

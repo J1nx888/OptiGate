@@ -39,6 +39,8 @@ export function EntityPicker<Id extends string | number>(props: MultiProps<Id> |
   const common = {
     options: props.options,
     getOptionLabel: (o: PickerOption<Id>) => o.label,
+    // MUI keys options by label, and two devices can share one.
+    getOptionKey: (o: PickerOption<Id>) => o.id,
     isOptionEqualToValue: (a: PickerOption<Id>, b: PickerOption<Id>) => a.id === b.id,
     noOptionsText: props.emptyText ?? t('picker.no_matches'),
     loading: props.loading ?? false,

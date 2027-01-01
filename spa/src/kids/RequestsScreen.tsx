@@ -10,6 +10,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 
 import { ApiError } from '@/api/errors';
+import { hasIntegrationText, useIntegrationText } from '@/integrations/text';
 import { useWatchServerText } from '@/watch/useWatchServerText';
 
 import {
@@ -23,9 +24,35 @@ import {
 
 const WATCH_URL = '/watch';
 
-/** What a row is called: the show when there is one, else the site. */
-function titleOf(item: { site: string; show: string | null }): string {
-  return item.show ?? item.site;
+/** Requests waiting on one section of the Watch page, and its tab. The
+ *  section's name is its folder's own `nav` text. */
+function SectionWaiting({ section, count }: { section: string; count: number }) {
+  const { t } = useTranslation('kids');
+  const name = useIntegrationText(section)('nav');
+  return (
+    <Typography sx={{ mt: 3 }}>
+      {t('requests.integration', { count, name })}{' '}
+      <Link href={`${WATCH_URL}#${encodeURIComponent(section)}`}>
+        {t('requests.integration_open')}
+      </Link>
+    </Typography>
+  );
+}
+
+/** What a row is called: the show when there is one, else, for an
+ *  integration folder's row, the folder's word for an unnamed one, else
+ *  the site. */
+function useTitleOf(integration: string | undefined) {
+  const folderText = useIntegrationText(integration ?? '');
+  return (item: { site: string; show: string | null }): string =>
+    item.show ??
+    (integration && hasIntegrationText(integration, 'kids.recent.unnamed')
+      ? folderText('kids.recent.unnamed')
+      : item.site);
+}
+
+function integrationOf(item: RecentBlock): string | undefined {
+  return item.cause.kind === 'integration' ? item.cause.integration : undefined;
 }
 
 /** "Ask a parent" for one thing, or what became of asking. */
@@ -102,6 +129,14 @@ export function RecentBlocks() {
 
 function RecentRow({ item, busy, onAsk }: { item: RecentBlock; busy: boolean; onAsk: () => void }) {
   const { t } = useTranslation('kids');
+  const { cause } = item;
+  const integration = integrationOf(item);
+  const folderText = useIntegrationText(integration ?? '');
+  const title = useTitleOf(integration)(item);
+  const why =
+    cause.kind === 'integration'
+      ? folderText(`kids.recent.${cause.detail ?? 'join'}`, { name: cause.name })
+      : t(`recent.cause.${cause.kind}`, { name: cause.name });
 
   return (
     <Stack
@@ -117,12 +152,12 @@ function RecentRow({ item, busy, onAsk }: { item: RecentBlock; busy: boolean; on
       }}
     >
       <Box sx={{ minWidth: 0 }}>
-        <Typography sx={{ overflowWrap: 'anywhere' }}>{titleOf(item)}</Typography>
+        <Typography sx={{ overflowWrap: 'anywhere' }}>{title}</Typography>
         <Typography variant="body2" color="text.secondary">
-          {t(`recent.cause.${item.cause.kind}`, { name: item.cause.name })}
+          {why}
         </Typography>
       </Box>
-      <AskControl ask={item.ask} name={titleOf(item)} busy={busy} onAsk={onAsk} />
+      <AskControl ask={item.ask} name={title} busy={busy} onAsk={onAsk} />
     </Stack>
   );
 }
@@ -155,6 +190,11 @@ export function RequestsScreen() {
               <Link href={WATCH_URL}>{t('requests.youtube_open')}</Link>
             </Typography>
           )}
+          {Object.entries(requests.data.integration_waiting ?? {})
+            .filter(([, count]) => count > 0)
+            .map(([section, count]) => (
+              <SectionWaiting key={section} section={section} count={count} />
+            ))}
         </>
       )}
     </>
@@ -165,6 +205,15 @@ const STATE_COLORS = { waiting: 'warning', approved: 'success', declined: 'defau
 
 function RequestRow({ request }: { request: KidRequest }) {
   const { t } = useTranslation('kids');
+  const folderText = useIntegrationText(request.integration ?? '');
+  const title = useTitleOf(request.integration)(request);
+  // What to do now that a parent said yes, when the folder says.
+  const next =
+    request.integration &&
+    request.state === 'approved' &&
+    hasIntegrationText(request.integration, 'kids.request.approved')
+      ? folderText('kids.request.approved')
+      : null;
 
   return (
     <Stack
@@ -179,7 +228,14 @@ function RequestRow({ request }: { request: KidRequest }) {
         pb: 1,
       }}
     >
-      <Typography sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>{titleOf(request)}</Typography>
+      <Box sx={{ minWidth: 0 }}>
+        <Typography sx={{ overflowWrap: 'anywhere' }}>{title}</Typography>
+        {next && (
+          <Typography variant="body2" color="text.secondary">
+            {next}
+          </Typography>
+        )}
+      </Box>
       <Chip
         size="small"
         variant={request.state === 'declined' ? 'outlined' : 'filled'}

@@ -1,0 +1,18 @@
+# Acts on one upgrade request from the dashboard (internal #749,
+# the internal design notes). Started by optigate-upgrade.path, and at every
+# boot, where it finishes an upgrade the box was turned off in the middle of
+# and otherwise does nothing. setup.sh writes OPTIGATE_CHECKOUT to the environment file.
+[Unit]
+Description=OptiGate upgrade
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/default/optigate-upgrade
+ExecStart=/usr/bin/python3 -E -s -B /usr/local/lib/optigate/upgrade/optigate_upgrade.py run --checkout ${OPTIGATE_CHECKOUT}
+# A rebuild on a small box takes minutes, sometimes more.
+TimeoutStartSec=3h
+
+[Install]
+WantedBy=multi-user.target

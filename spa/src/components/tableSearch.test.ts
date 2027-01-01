@@ -5,7 +5,7 @@ import { matchesSearch, parseSearch } from './tableSearch';
 // One Events row: source, severity, message.
 const stall = ['arp_stall', 'error', 'ARP send counter for Tablet (192.168.1.200) stalled at 4'];
 const other = ['arp_stall', 'recovery', 'ARP send counter for 192.168.1.201 resumed'];
-const sync = ['adguard_sync', 'error', 'AdGuard sync failed: 192.168.1.200 timed out'];
+const sync = ['technitium_sync', 'error', 'Technitium sync failed: 192.168.1.200 timed out'];
 
 const match = (q: string, row: string[]) => matchesSearch(parseSearch(q), row);
 
@@ -35,8 +35,8 @@ describe('table search', () => {
   });
 
   it('a leading minus leaves rows out', () => {
-    expect(match('192.168.1.200 -adguard_sync', stall)).toBe(true);
-    expect(match('192.168.1.200 -adguard_sync', sync)).toBe(false);
+    expect(match('192.168.1.200 -technitium_sync', stall)).toBe(true);
+    expect(match('192.168.1.200 -technitium_sync', sync)).toBe(false);
     expect(match('-"sync failed"', sync)).toBe(false);
     expect(match('-', stall)).toBe(false); // a lone "-" is a word to find
   });

@@ -14,8 +14,8 @@ def _log(source, severity, message):
 
 
 def test_events_newest_first_with_utc_iso_timestamps(signed_in):
-    _log("adguard_sync", "error", "first")
-    _log("adguard_sync", "recovery", "second")
+    _log("technitium_sync", "error", "first")
+    _log("technitium_sync", "recovery", "second")
     body = signed_in.get("/api/v1/events").get_json()
     assert [e["message"] for e in body["items"]] == ["second", "first"]
     assert body["items"][0]["ts"].endswith("Z")

@@ -1,0 +1,117 @@
+{
+  "release": "models-6",
+  "files": [
+    {
+      "file": "marqo-nsfw-384.onnx",
+      "model": "marqo",
+      "where": "apk",
+      "bytes": 22489931,
+      "sha256": "3182db5db9bc8f4808da6abba0c9fde942d299fca6b4821d0f595532e9472427"
+    },
+    {
+      "file": "marqo-labels.json",
+      "model": "marqo",
+      "where": "apk",
+      "bytes": 15,
+      "sha256": "e5cc6bf3cec23aed16e62189216d0a71f7af789b32f2693324748b0a6e191759"
+    },
+    {
+      "file": "nudenet-320n.onnx",
+      "model": "nudenet",
+      "where": "apk",
+      "bytes": 12150158,
+      "sha256": "c15d8273adad2d0a92f014cc69ab2d6c311a06777a55545f2c4eb46f51911f0f"
+    },
+    {
+      "file": "golden.json",
+      "model": "golden",
+      "where": "apk",
+      "bytes": 235835,
+      "sha256": "64ac5448396cbdccc50e8011969985678b8b4d6345e70dd03cd50ad77001761f"
+    },
+    {
+      "file": "ocr-tiny-det.onnx",
+      "model": "ocr-tiny-det",
+      "where": "apk",
+      "bytes": 1780590,
+      "sha256": "193bab7a04fca699a6c82e6abb5b81bdb28177f0abd4062552b04908dafb19f8"
+    },
+    {
+      "file": "ocr-tiny-rec.onnx",
+      "model": "ocr-tiny-rec",
+      "where": "apk",
+      "bytes": 4462639,
+      "sha256": "9ef676d6ed3c88256a2d92c640c44f25b0c40947e111b14b8be8f594091563e6"
+    },
+    {
+      "file": "ocr-tiny-rec-dict.txt",
+      "model": "ocr-tiny-rec",
+      "where": "apk",
+      "bytes": 34060,
+      "sha256": "2af150bab777d86fa1ce821f6a37eabea90f1bb99ab9c41f031262e892a747bc"
+    },
+    {
+      "file": "siglip-image-int8.onnx",
+      "model": "siglip",
+      "where": "box",
+      "bytes": 95827232,
+      "sha256": "e0990a13099478b0567435bdce7f21c693de1712c10fc6dd8b1a2cbad9815598"
+    },
+    {
+      "file": "siglip-prompts.json",
+      "model": "siglip",
+      "where": "box",
+      "bytes": 618619,
+      "sha256": "2cce35295b3d75a69da31bc2310fb5d9663c08cc6a816205aaa8b565266aa930"
+    },
+    {
+      "file": "hap-38m-int8.onnx",
+      "model": "hap",
+      "where": "box",
+      "bytes": 66216295,
+      "sha256": "0f711373144db0aa92891bd929cd2e7ba0b4ef222e5b2b1c86247663a47f5db2"
+    },
+    {
+      "file": "hap-vocab.json",
+      "model": "hap",
+      "where": "box",
+      "bytes": 798293,
+      "sha256": "ed19656ea1707df69134c4af35c8ceda2cc9860bf2c3495026153a133670ab5e"
+    },
+    {
+      "file": "hap-merges.txt",
+      "model": "hap",
+      "where": "box",
+      "bytes": 456318,
+      "sha256": "1ce1664773c50f3e0cc8842619a93edc4624525b728b188a9e0be33b7726adc5"
+    },
+    {
+      "file": "signs-30m-int8.onnx",
+      "model": "signs",
+      "where": "box",
+      "bytes": 62284314,
+      "sha256": "8961870d7a2911e2e693b5e7702eada2e24f557ea902393f0689c1cdc94384ca"
+    },
+    {
+      "file": "signs.json",
+      "model": "signs",
+      "where": "box",
+      "bytes": 93843,
+      "sha256": "ff25d344c36b57ab6530c6dc94552bbdd8a44f7a3e578ecb8bc60b8f82e98b7a"
+    },
+    {
+      "file": "signs-vocab.json",
+      "model": "signs",
+      "where": "box",
+      "bytes": 898822,
+      "sha256": "a5a097ea0472ce8b9ff05fd4d6298396279346aa5c601ded132eb45826f2385c"
+    },
+    {
+      "file": "signs-merges.txt",
+      "model": "signs",
+      "where": "box",
+      "bytes": 456356,
+      "sha256": "fe36cab26d4f4421ed725e10a2e9ddb7f799449c603a96e7f29b5a3c82a95862"
+    }
+  ]
+}

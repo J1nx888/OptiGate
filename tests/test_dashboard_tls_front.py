@@ -111,3 +111,36 @@ def test_dashboard_trusts_forwarded_headers_only_from_the_local_front(dashboard_
     assert options["trusted_proxy_headers"] == {"x-forwarded-for", "x-forwarded-proto"}
     assert options["clear_untrusted_proxy_headers"] is True
     assert (options["host"], options["port"]) == ("127.0.0.1", 8788)
+
+
+@pytest.mark.parametrize(("config", "front"), [("haproxy.cfg", "dashboard_in"), ("kids.cfg", "kids_in")])
+def test_one_address_cannot_use_up_the_dashboards_connections(dashboard_module, config, front):
+    """internal #819: a body sent very slowly holds a connection for as long as it likes."""
+    text = (REPO / "dashboard-tls" / config).read_text()
+    section = re.search(rf"^frontend {front}\n(.*?)(?=^\S|\Z)", text, re.M | re.S).group(1)
+
+    assert re.search(r"stick-table type ip size \S+ expire \S+ store conn_cur", section)
+    assert "tcp-request connection track-sc0 src" in section
+    limit = int(re.search(r"tcp-request connection reject if \{ sc0_conn_cur gt (\d+) \}", section).group(1))
+    assert limit * 10 < dashboard_module._waitress_options("127.0.0.1", 8788)["connection_limit"]
+
+
+@pytest.mark.parametrize("config", ["haproxy.cfg", "kids.cfg"])
+def test_only_javascript_and_css_are_compressed(config):
+    """internal #360: the SPA's JS and CSS go out gzipped. Nothing else does:
+    compressing an answer that mixes a secret with text a client can
+    steer leaks the secret through the answer's length (BREACH)."""
+    text = (REPO / "dashboard-tls" / config).read_text()
+    lines = [line.split("#")[0].split() for line in text.splitlines()]
+    types = [word for line in lines if line[:2] == ["compression", "type"] for word in line[2:]]
+    assert sorted(types) == ["application/javascript", "text/css", "text/javascript"]
+    assert ["compression", "algo", "gzip"] in lines
+    assert sum(1 for line in lines if line[:1] == ["compression"]) == 2, "only the dashboard backend compresses"
+    assert "compression" in re.search(r"^backend dashboard\n(.*?)(?=^\S|\Z)", text, re.M | re.S).group(1)
+
+
+def test_the_dashboard_serves_its_assets_as_the_types_the_fronts_compress():
+    import mimetypes
+
+    assert mimetypes.guess_type("x.js")[0] in ("text/javascript", "application/javascript")
+    assert mimetypes.guess_type("x.css")[0] == "text/css"

@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Best-effort device hostname discovery via mDNS reverse-PTR queries,
-feeding the "Devices awaiting login" card's Hostname column (alongside
-the Manufacturer column from common/oui_lookup.py's offline MAC-prefix
+feeding the "New on the network" card's device names (alongside
+the maker from common/oui_lookup.py's offline MAC-prefix
 lookup).
 
 Distinct from every other controller/*.py discovery source: none of
 them can produce a human-readable device name at all (rtnetlink/
-discovery.py only ever see a MAC<->IP pairing; AdGuard's query log has
+discovery.py only ever see a MAC<->IP pairing; a DNS lookup carries
 no MAC). A hostname has to come from the device itself, and mDNS
 (Bonjour/Avahi -- most phones, laptops, smart-TVs, and many IoT
 gadgets run an mDNS responder) is the standard, unauthenticated way to
@@ -47,7 +47,6 @@ import sqlite3
 import struct
 import time
 
-import db
 from periodic import PeriodicTask
 
 log = logging.getLogger("controller.mdns_lookup")
@@ -228,7 +227,7 @@ def reverse_lookup(ipv4_address: str, timeout: float = 1.0) -> str | None:
 
 def select_pending_targets(conn: sqlite3.Connection, limit: int) -> list[tuple[str, str]]:
     """Up to `limit` (mac_address, ipv4_address) pairs for devices
-    currently on the "Devices awaiting login" card (same
+    currently on the "New on the network" card (same
     ignored/bypass_login/is_authenticated filter as dashboard.py's own
     pending_sql) whose CURRENT binding -- the same "most recent
     device_bindings row for this MAC, regardless of active" the
@@ -294,16 +293,7 @@ def run_loop(
     opening its own DB connection lazily on the background thread
     (sqlite3.Connection objects are only usable from the thread that
     created them)."""
-    state: dict[str, sqlite3.Connection] = {}
-
-    def task() -> None:
-        conn = state.get("conn")
-        if conn is None:
-            conn = db.get_conn()
-            db.init_db_once(conn)
-            state["conn"] = conn
-        lookup_once(conn, limit, timeout=timeout)
-
-    pt = PeriodicTask(interval, task, on_error=on_error, on_success=on_success, thread_name="mdns-lookup")
-    pt.start()
-    return pt
+    return PeriodicTask.with_connection(
+        interval, lambda conn: lookup_once(conn, limit, timeout=timeout), thread_name="mdns-lookup",
+        on_error=on_error, on_success=on_success,
+    )

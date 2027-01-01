@@ -1,0 +1,31 @@
+{
+  "engines": {
+    "google": {
+      "label": "Google",
+      "target": {"cname": "forcesafesearch.google.com"},
+      "hosts_file": "google_supported_domains.txt",
+      "sources": [
+        "https://support.google.com/websearch/answer/186669",
+        "https://www.google.com/supported_domains"
+      ]
+    },
+    "youtube": {
+      "label": "YouTube (Restricted Mode, moderate)",
+      "target": {"cname": "restrictmoderate.youtube.com"},
+      "hosts": ["m.youtube.com", "www.youtube-nocookie.com", "www.youtube.com", "youtube.googleapis.com", "youtubei.googleapis.com"],
+      "sources": ["https://knowledge.workspace.google.com/admin/youtube/control-youtube-content-available-to-users"]
+    },
+    "bing": {
+      "label": "Bing",
+      "target": {"cname": "strict.bing.com"},
+      "hosts": ["edgeservices.bing.com", "www.bing.com"],
+      "sources": ["https://support.microsoft.com/bing/blocking-explicit-content-with-safesearch"]
+    },
+    "duckduckgo": {
+      "label": "DuckDuckGo",
+      "target": {"cname": "safe.duckduckgo.com"},
+      "hosts": ["duckduckgo.com", "start.duckduckgo.com", "www.duckduckgo.com"],
+      "sources": ["https://duckduckgo.com/duckduckgo-help-pages/features/safe-search"]
+    }
+  }
+}

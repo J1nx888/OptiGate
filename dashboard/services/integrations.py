@@ -1,38 +1,22 @@
-"""The list of integrations and their state (internal #172), and the
+"""Switching integrations on and off (internal #172), and the
 Crunchyroll integration page: every user's show approvals in one place
 (the internal planning notes). The Crunchyroll part moved from dashboard.py's
 integrations routes with the same checks, order and wording."""
 from __future__ import annotations
 
+import crunchyroll_defaults
 import db
 import integration_registry
 import integration_switch
+import policy_snapshot
 import system_events
-import yt_policy
 from policy_class import PolicyClass, bump_eligible, classify_device
-from services.adguard_apply import apply_note
+from services.admin import display_name as admin_name
+from services.dns_apply import apply_note
 from services.integration_audience import IntegrationAudience
 from services.patterns import pattern_json
 from services.result import Notice, ServiceError, chain, not_found
 from services.users import SHOW_APPROVALS, grant_show, resolve_series
-
-
-def overview(conn) -> dict:
-    """Every integration: whether it is on for the household, whether it
-    can be switched at all, and how many people it is on for."""
-    return {
-        "integrations": [
-            {
-                "key": entry.key,
-                "name": entry.name,
-                "content_type": entry.content_type,
-                "enabled": integration_registry.enabled(conn, entry.key),
-                "people_on": len(integration_registry.people_switched_on(conn, entry.key)),
-                "admin_path": entry.admin_path,
-            }
-            for entry in integration_registry.all_integrations()
-        ],
-    }
 
 
 def _switchable(key: str) -> str:
@@ -47,10 +31,6 @@ def _switchable(key: str) -> str:
     return key
 
 
-def _admin(conn) -> str:
-    return db.get_setting(conn, "admin_username") or "admin"
-
-
 def set_enabled(conn, key: str, enabled: bool) -> Notice:
     """The household switch. On creates the integration's domain rows (or
     puts back what was stashed); off stashes them, so nothing about its
@@ -63,7 +43,7 @@ def set_enabled(conn, key: str, enabled: bool) -> Notice:
         if was != enabled:
             system_events.log_event(
                 conn, "integrations", "info",
-                f"{entry.name} integration switched {'on' if enabled else 'off'} by {_admin(conn)}.",
+                f"{entry.name} integration switched {'on' if enabled else 'off'} by {admin_name(conn)}.",
             )
     if enabled:
         notice = Notice("integrations.switch.on",
@@ -93,7 +73,7 @@ def set_person(conn, key: str, user_id: int, enabled: bool) -> Notice:
             system_events.log_event(
                 conn, "integrations", "info",
                 f"{entry.name} integration switched {'on' if enabled else 'off'} for {user['username']} "
-                f"by {_admin(conn)}.",
+                f"by {admin_name(conn)}.",
             )
     if enabled:
         return Notice("integrations.person.on", f"{entry.name} integration is on for {user['display_name']}.",
@@ -105,14 +85,14 @@ def set_person(conn, key: str, user_id: int, enabled: bool) -> Notice:
     )
 
 
-def _devices_by_user(conn) -> dict[int | None, dict[str, list[str]]]:
-    """Every filtered device, by whether the proxy can decrypt on it,
+def _devices_by_user(conn) -> dict[int | None, list[dict]]:
+    """Every filtered device, with whether the proxy can decrypt on it,
     under its person's id (None: a shared device). A bump-mode site is
     refused in DNS on a device that isn't SSL-Bump eligible
-    (controller/adguard_sync.py), so those are the devices Crunchyroll is
+    (controller/dns_rules.py DomainDenyRules), so those are the devices Crunchyroll is
     blocked on while it is on. Ignored devices aren't filtered at all and
     are left out."""
-    devices: dict[int | None, dict[str, list[str]]] = {}
+    devices: dict[int | None, list[dict]] = {}
     for row in conn.execute(
         "SELECT d.id, d.label, d.mac_address, d.user_id, d.ignored, d.quarantined_at, d.is_authenticated, "
         "d.bump_enabled, (d.bypass_login OR COALESCE(g.bypass_login, 0)) AS bypass_login, "
@@ -123,10 +103,23 @@ def _devices_by_user(conn) -> dict[int | None, dict[str, list[str]]]:
         group_ignored = bool(row["group_ignored"])
         if classify_device(row, group_ignored) is PolicyClass.BYPASS:
             continue
-        kind = "decrypted" if bump_eligible(row, group_ignored) else "blocked"
-        devices.setdefault(row["user_id"], {"decrypted": [], "blocked": []})[kind].append(
-            row["label"] or row["mac_address"])
+        devices.setdefault(row["user_id"], []).append(
+            {"id": row["id"], "label": row["label"] or row["mac_address"],
+             "bump_eligible": bump_eligible(row, group_ignored)})
     return devices
+
+
+def _rule_in_the_way(conn) -> dict | None:
+    """The parent's own rule for one of Crunchyroll's addresses that is used instead of the show
+    check, or None (internal #823): of two rules that match an address, the older one decides."""
+    policy = policy_snapshot.SHARED.get(conn)
+
+    for host in crunchyroll_defaults.SITE_HOSTS:
+        rule = policy.find_domain(host)
+        if rule is not None and rule["pattern"] != crunchyroll_defaults.DOMAIN_PATTERN:
+            return {"id": rule["id"], **pattern_json(rule["pattern"])}
+
+    return None
 
 
 def crunchyroll_view(conn) -> dict:
@@ -150,13 +143,19 @@ def crunchyroll_view(conn) -> dict:
     show_counts = {r["user_id"]: r["c"] for r in conn.execute(
         "SELECT user_id, COUNT(*) AS c FROM user_shows GROUP BY user_id")}
     devices = _devices_by_user(conn)
+    household = [device for owned in devices.values() for device in owned]
+    players = sorted(integration_registry.decrypted_patterns())
+    marks = ", ".join("?" for _ in players)
     return {
         "enabled": integration_registry.enabled(conn, integration_registry.CRUNCHYROLL),
         "has_stash": integration_switch.has_stash(conn, integration_registry.CRUNCHYROLL),
+        "rule_in_the_way": (
+            _rule_in_the_way(conn) if integration_registry.enabled(conn, integration_registry.CRUNCHYROLL) else None
+        ),
         # Household totals for the confirmation popups, shared devices included.
-        "devices_decrypted": sum(len(d["decrypted"]) for d in devices.values()),
+        "devices_decrypted": sum(device["bump_eligible"] for device in household),
         "devices_blocked": sorted(
-            (label for d in devices.values() for label in d["blocked"]), key=str.casefold),
+            (device["label"] for device in household if not device["bump_eligible"]), key=str.casefold),
         "series": series,
         # Shows nobody switched on still has on their Kids Dashboard list (internal #226).
         "unwatched": IntegrationAudience(conn, SHOW_APPROVALS).unwatched(),
@@ -169,8 +168,7 @@ def crunchyroll_view(conn) -> dict:
             {
                 "id": r["id"], "display_name": r["display_name"], "enabled": r["id"] in switched_on,
                 "shows": show_counts.get(r["id"], 0),
-                "devices_decrypted": devices.get(r["id"], {}).get("decrypted", []),
-                "devices_blocked": devices.get(r["id"], {}).get("blocked", []),
+                "devices": devices.get(r["id"], []),
             }
             for r in conn.execute(
                 "SELECT id, display_name FROM users ORDER BY display_name COLLATE NOCASE"
@@ -178,14 +176,15 @@ def crunchyroll_view(conn) -> dict:
         ],
         # protected=1: infrastructure this integration depends on (seeded
         # CDNs, SSO, crunchyroll.com itself) -- read-only here, and kept off
-        # the general Domains page so nobody deletes one by mistake. The
-        # YouTube embed domain is protected too, but it is listed on the
-        # YouTube page instead (services/youtube.py).
+        # the general Domains page so nobody deletes one by mistake. An
+        # integration's decrypted host (a player's or a site's) is
+        # protected too, but it belongs to its own integration's page.
         "required_domains": [
             {"id": d["id"], **pattern_json(d["pattern"]), "mode": d["mode"], "note": d["note"]}
             for d in conn.execute(
-                "SELECT id, pattern, mode, note FROM domains WHERE protected = 1 AND pattern <> ? ORDER BY pattern",
-                (yt_policy.EMBED_DOMAIN_PATTERN,),
+                f"SELECT id, pattern, mode, note FROM domains WHERE protected = 1 AND pattern NOT IN ({marks}) "
+                "ORDER BY pattern",
+                players,
             )
         ],
     }
@@ -206,12 +205,12 @@ def approve_for_users(conn, user_ids: list[int], *, existing_series_id: str = ""
     targets = [uid for uid in user_ids if uid in valid]
     if not targets:
         raise ServiceError("integrations.crunchyroll.users_gone", "None of those users exist anymore.")
-    grant_show(conn, targets, series_id, series_name)
-    # Approving a show for someone means managing them (internal #172): without
-    # this, the approval would do nothing for a person who is switched off.
-    for uid in targets:
-        integration_switch.set_person(conn, integration_registry.CRUNCHYROLL, uid, True)
-    conn.commit()
+    with db.transaction(conn):
+        grant_show(conn, targets, series_id, series_name)
+        # Approving a show for someone means managing them (internal #172): without
+        # this, the approval would do nothing for a person who is switched off.
+        for uid in targets:
+            integration_switch.set_person(conn, integration_registry.CRUNCHYROLL, uid, True)
     return Notice(
         "integrations.crunchyroll.approved", f"Approved {series_name} for {len(targets)} user(s).",
         {"name": series_name, "count": len(targets)},

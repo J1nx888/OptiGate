@@ -1,4 +1,4 @@
-FROM debian:bookworm-slim
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 
 # squid-openssl, not squid: Debian's default `squid` package is built
 # --with-gnutls, which does not support SSL-Bump at all (on-the-fly leaf
@@ -20,7 +20,7 @@ FROM debian:bookworm-slim
 # -- a plain file copy of a standard root bundle, not a relaxation of
 # TLS verification. The real `ca-certificates` package below then
 # installs/reconciles it properly via apt for everything after this.
-COPY --from=python:3.12-slim /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --from=python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources \
     && apt-get update && apt-get install -y --no-install-recommends \
         squid-openssl \
@@ -66,6 +66,8 @@ RUN mkdir -p /secrets && chown proxy:proxy /secrets && chmod 700 /secrets
 
 COPY common/*.py /opt/optigate/
 COPY proxy/sni_helper.py proxy/authz_helper.py /opt/optigate/
+# Integration folders, found by common/integration_folders.py; never named here.
+COPY integrations/ /opt/optigate/integrations/
 COPY defaults/seed_defaults.py defaults/ai_sites_seed.py /opt/optigate/defaults/
 COPY proxy/squid.conf.template /etc/squid/squid.conf.template
 COPY proxy/entrypoint.sh /entrypoint.sh

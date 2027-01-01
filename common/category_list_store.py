@@ -46,26 +46,28 @@ class CategoryListStore:
                 (category_id, now),
                 self._count("fresh"),
             )
-            self._conn.execute(
-                "UPDATE categories SET last_synced_at = ?, last_subscription_hash = ? WHERE id = ?",
-                (now, content_hash, category_id),
-            )
+            with db.transaction(self._conn):
+                self._conn.execute(
+                    "UPDATE categories SET last_synced_at = ?, last_subscription_hash = ? WHERE id = ?",
+                    (now, content_hash, category_id),
+                )
+                # The whole new list is in: the DNS plugin's copy is re-exported
+                # (controller/dns_sets.py). Also when no chunk ran: a sync cut
+                # short after its last chunk is finished here.
+                db.bump_category_domains_version(self._conn, category_id)
         finally:
             self._unstage()
-
-    def delete_subscription_rows(self, category_id: int) -> int:
-        """Removes every subscription row of a category, a chunk at a time."""
-        return db.delete_in_chunks(
-            self._conn, "category_domains", "category_id = ? AND source = 'subscription'", (category_id,),
-            chunk_rows=self.CHUNK_ROWS,
-        )
 
     def delete_all_rows(self, category_id: int) -> int:
         """Removes every row of a category, before the category itself goes:
         the cascade would otherwise delete them all in one statement."""
-        return db.delete_in_chunks(
+        deleted = db.delete_in_chunks(
             self._conn, "category_domains", "category_id = ?", (category_id,), chunk_rows=self.CHUNK_ROWS,
         )
+        if deleted:
+            # Once the last chunk is gone; it matters if the category row survives.
+            db.bump_category_domains_version(self._conn, category_id)
+        return deleted
 
     def _stage(self, category_id: int, patterns: list[str]) -> None:
         """temp.gone: stored subscription rows no longer in the list.

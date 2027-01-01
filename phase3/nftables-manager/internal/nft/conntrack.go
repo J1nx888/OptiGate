@@ -30,8 +30,13 @@ import (
 // shells out to): nftables' rule engine has no equivalent "delete an
 // already-tracked connection" primitive of its own.
 func FlushConntrackForSource(ctx context.Context, ip string) error {
-	cmd := exec.CommandContext(ctx, "conntrack", "-D", "-s", ip)
-	output, err := cmd.CombinedOutput()
+	return deleteConntrack(ctx, "-s", ip)
+}
+
+// deleteConntrack runs `conntrack -D <args>`.
+func deleteConntrack(ctx context.Context, args ...string) error {
+	args = append([]string{"-D"}, args...)
+	output, err := exec.CommandContext(ctx, "conntrack", args...).CombinedOutput()
 	if err == nil {
 		return nil
 	}
@@ -45,7 +50,7 @@ func FlushConntrackForSource(ctx context.Context, ip string) error {
 	if strings.Contains(strings.ToLower(string(output)), "0 flow entries have been deleted") {
 		return nil
 	}
-	return fmt.Errorf("conntrack -D -s %s: %s: %w", ip, strings.TrimSpace(string(output)), err)
+	return fmt.Errorf("conntrack %s: %s: %w", strings.Join(args, " "), strings.TrimSpace(string(output)), err)
 }
 
 // FlushConntrackForReclassifiedDevices deletes conntrack entries for

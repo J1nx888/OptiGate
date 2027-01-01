@@ -28,6 +28,10 @@ site. Excluded: aws.amazon.com (Bedrock), azure.microsoft.com (Azure OpenAI
 docs), bing.com (Bing Chat), business.adobe.com (Adobe Sensei), github.com
 (Copilot), huggingface.co (one demo Space), mailshake.com, quickchat.ai,
 regem.in, ryrob.com, sindresorhus.com (3 tools), streamlit.io, thirdai.com.
+notion.so, grammarly.com and grammarly.net are NOT exclusions of that kind and
+stay: their products use AI to write or check text, so they belong in the AI
+category (owner decision, 2026-12-08, internal #463). Don't change this list's
+categories without the owner's approval.
 One further entry, "*.vertexaisearch.cloud.google" (no ".com"), was dropped
 as an apparent typo in Microsoft's own list -- verify against Google's real
 hostname before adding it back by hand.

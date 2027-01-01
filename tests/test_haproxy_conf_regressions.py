@@ -14,7 +14,11 @@ to root, and entrypoint.sh's narrowly-scoped relay rules.
 from __future__ import annotations
 
 import re
+import sys
 from pathlib import Path
+
+import pytest
+import yaml
 
 TEMPLATE_PATH = Path(__file__).resolve().parent.parent / "sni-router" / "haproxy.cfg.template"
 ENTRYPOINT_PATH = Path(__file__).resolve().parent.parent / "sni-router" / "entrypoint.sh"
@@ -36,10 +40,65 @@ def test_frontend_binds_port_3130_transparent():
     assert re.search(r"^\s*bind\s+:3130\s+transparent\s*$", _text(), re.MULTILINE)
 
 
+def test_only_redirected_https_is_taken_so_the_router_never_connects_to_itself():
+    """A device that connected to port 3130 itself was relayed to that same
+    port, over and over (internal #823). First of all rules, so nothing else is
+    kept for such a connection."""
+    rules = re.findall(r"^\s*tcp-request\s+(.+?)\s*$", _text(), re.MULTILINE)
+    assert rules[0] == "connection reject unless { dst_port 443 }"
+
+
+def test_one_device_cannot_take_every_connection():
+    text = _text()
+    everyone = int(re.search(r"^\s*maxconn (\d+)$", text, re.MULTILINE).group(1))
+    one = int(re.search(r"tcp-request connection reject if \{ sc0_conn_cur gt (\d+) \}", text).group(1))
+    assert "tcp-request connection track-sc0 src" in text
+    assert re.search(r"stick-table type ip size \S+ expire \S+ store conn_cur", text)
+    assert one * 10 <= everyone
+
+
+@pytest.mark.parametrize("service", ["sni-router", "dashboard-tls", "kids-tls"])
+def test_a_log_with_a_line_for_every_connection_has_a_limit(service):
+    compose = yaml.safe_load((TEMPLATE_PATH.parent.parent / "docker-compose.yml").read_text(encoding="utf-8"))
+    assert {"max-size", "max-file"} <= compose["services"][service]["logging"]["options"].keys()
+
+
 def test_inspects_for_a_full_tls_clienthello_before_routing():
     text = _text()
     assert re.search(r"^\s*tcp-request\s+inspect-delay\s+\d+s\s*$", text, re.MULTILINE)
     assert "req.ssl_hello_type 1" in text
+
+
+def _content_rules() -> list[str]:
+    """The frontend's `tcp-request content` rules, in the order they run."""
+    return re.findall(r"^\s*tcp-request\s+content\s+(.+?)\s*$", _text(), re.MULTILINE)
+
+
+def _seconds(setting: str) -> int:
+    match = re.search(rf"^\s*{setting}\s+(\d+)s\s*$", _text(), re.MULTILINE)
+    assert match, setting
+    return int(match.group(1))
+
+
+def test_the_destination_and_name_are_kept_before_a_hello_is_accepted():
+    """`accept` ends the content rules: one after it never runs."""
+    rules = _content_rules()
+    accept = rules.index("accept if { req.ssl_hello_type 1 }")
+    kept = [i for i, rule in enumerate(rules) if rule.startswith("set-")]
+    assert kept and max(kept) < accept
+
+
+def test_a_connection_without_a_complete_hello_is_closed_not_relayed():
+    """Its site is unknown, so the default backend would relay it past
+    every rule: a connection that started late did that (internal #823)."""
+    assert _content_rules()[-2:] == [
+        "accept if { req.ssl_hello_type 1 }",
+        "reject if { req.len 0 } or { req.payload(0,1) -m bin 16 }",
+    ]
+
+
+def test_a_late_hello_is_waited_for_until_shortly_before_the_client_timeout():
+    assert _seconds("tcp-request inspect-delay") < _seconds("timeout client")
 
 
 def test_recovers_original_destination_in_the_frontend():
@@ -227,52 +286,35 @@ def test_admin_socket_is_unix_not_tcp_and_restricted_to_root():
 
 
 def test_static_template_never_configures_the_stats_page_itself():
-    """The stats page (and its credential) are assembled at boot by
-    sni-router/entrypoint.sh from the HAPROXY_STATS_BIND env var plus a
-    separately-written stats-auth.cfg file -- deliberately NOT baked
-    into this checked-in template, so a dashboard-triggered credential
-    write never touches (or risks corrupting) the routing config here."""
+    """sni-router/entrypoint.sh adds the stats page at boot, with
+    HAPROXY_STATS_BIND and a password made there."""
     text = _text()
     assert "stats enable" not in text
     assert "stats auth" not in text
     assert "sni_router_stats" not in text
 
 
-def test_stats_frontend_authenticates_via_a_userlist_not_a_bare_stats_auth_line():
-    """Confirmed live in production 2026-09-20: a bare `stats auth
-    user:pass` line written into stats-auth.cfg (loaded as a second -f
-    argument) doesn't work at all -- HAProxy doesn't carry a frontend's
-    section context across a file boundary, and re-declaring the SAME
-    frontend name a second time to "continue" it is a hard duplicate-
-    name error, not a continuation. Either way, a fatal config-parse
-    error that crash-looped the whole service the first time a real
-    credential was ever written. The fix: entrypoint.sh's own appended
-    stats frontend authenticates via an ACL referencing a `userlist` by
-    name (dashboard/sni_router_config_sync.py writes that userlist into
-    the separate stats-auth.cfg file) -- a userlist is an independently
-    named section type, so it can't collide with the frontend declared
-    in the other file the way a same-named frontend does."""
+def test_the_stats_page_has_its_own_password_made_at_every_start_gh823():
+    """It used the admin password, with no limit on guesses and over plain HTTP."""
     text = _entrypoint_text()
+    assert 'tr -dc \'A-Za-z0-9\' < /dev/urandom | head -c "$STATS_PASSWORD_LENGTH" > "$STATS_PASSWORD_FILE"' in text
+    assert "user $STATS_USER insecure-password" in text
+    assert text.index("umask 077") < text.index('> "$STATS_PASSWORD_FILE"') < text.index('cat >> "$HAPROXY_CFG"')
     assert "acl sni_router_stats_authenticated http_auth(sni_router_stats_users)" in text
     assert "http-request auth realm sni_router_stats unless sni_router_stats_authenticated" in text
-    # The bare, broken form must never come back.
-    assert "stats auth " not in text
 
 
-def test_stats_auth_bootstrap_declares_a_userlist_not_a_truly_empty_file():
-    """Confirmed live in production 2026-09-20: since haproxy.cfg.template's
-    stats frontend references `sni_router_stats_users` via http_auth(),
-    a stats-auth.cfg with NO userlist declared at all (the original
-    bootstrap's truly-empty file, from before a password was ever set)
-    is a fatal "unable to find userlist" config-parse error -- confirmed
-    live to fail the exact same way a bare `stats auth` line did. The
-    fix bootstraps a userlist declaration with zero users instead,
-    which parses fine and, confirmed live, makes http_auth() always
-    fail (no user can ever match) -- the stats page requires auth it's
-    impossible to satisfy until a real password is set, rather than
-    refusing to boot at all."""
+def test_haproxy_loads_nothing_another_container_can_write_gh463():
+    """HAProxy runs as root: its config is only the template and what entrypoint.sh adds."""
     text = _entrypoint_text()
-    assert "printf 'userlist sni_router_stats_users\\n' > \"$STATS_AUTH\"" in text
+    assert re.findall(r"^exec haproxy .*$", text, re.MULTILINE) == ['exec haproxy -W -f "$HAPROXY_CFG"']
+    assert "HAPROXY_CFG=/etc/haproxy/haproxy.cfg" in text
+
+
+def test_the_admin_password_hash_an_earlier_version_left_is_deleted_gh823():
+    assert 'rm -f "$CONFIG_DIR"/stats-auth.cfg ' in _entrypoint_text()
+    compose = yaml.safe_load((ENTRYPOINT_PATH.parent.parent / "docker-compose.yml").read_text(encoding="utf-8"))
+    assert not any("optigate_sni_router:" in volume for volume in compose["services"]["dashboard"]["volumes"])
 
 
 def test_entrypoint_drops_lan_packets_addressed_to_loopback():
@@ -286,23 +328,18 @@ def test_entrypoint_drops_lan_packets_addressed_to_loopback():
     assert 'iif != "lo" ip daddr 127.0.0.0/8 counter drop' in text
 
 
-def test_entrypoint_applies_a_changed_stats_login_by_graceful_reload():
-    """internal #132: a watcher checks the new stats-auth.cfg with `haproxy -c`
-    and only then sends SIGUSR2 to the master (the exec'd shell's PID),
-    recording the outcome for the dashboard."""
+def test_entrypoint_drops_lan_packets_addressed_to_technitiums_api_port():
+    """Technitium's API must stay OptiGate-only even if it ever listens
+    beyond 127.0.0.1: localnet_guard drops every non-loopback packet
+    addressed to this box on that port, with or without the interception
+    profile. `fib daddr type local` leaves forwarded traffic alone."""
     text = _entrypoint_text()
-    watcher = text[text.index("HAPROXY_MASTER_PID=$$"):text.index('exec haproxy -W')]
-    assert 'kill -USR2 "$HAPROXY_MASTER_PID"' in watcher
-    assert watcher.index("haproxy -c -q") < watcher.index("kill -USR2")
-    assert "write_stats_status applied" in watcher and "write_stats_status rejected" in watcher
-    assert 'exec haproxy -W -f "$HAPROXY_CFG" -f "$STATS_AUTH"' in text
-
-
-def test_entrypoint_never_lets_a_bad_stats_login_stop_haproxy_starting():
-    text = _entrypoint_text()
-    startup = text[text.index('if ! check_output=$(haproxy -c'):text.index("HAPROXY_MASTER_PID=$$")]
-    assert 'mv -f "$STATS_AUTH" "$STATS_AUTH.rejected"' in startup
-    assert "/tmp/empty-stats-auth.cfg" in startup
+    start = text.index("chain localnet_guard")
+    guard = text[start:text.index("\n    }", start)]
+    assert 'iif != "lo" fib daddr type local tcp dport ${TECHNITIUM_API_PORT} counter drop' in guard
+    assert 'TECHNITIUM_API_PORT="${TECHNITIUM_API_PORT:-5380}"' in text
+    compose = yaml.safe_load((ENTRYPOINT_PATH.parent.parent / "docker-compose.yml").read_text(encoding="utf-8"))
+    assert "TECHNITIUM_API_PORT=${TECHNITIUM_API_PORT:-5380}" in compose["services"]["sni-router"]["environment"]
 
 
 def test_the_controllers_cut_command_names_the_passthrough_server():

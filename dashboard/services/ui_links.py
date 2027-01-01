@@ -41,7 +41,7 @@ CLASSIC_PAGE_RULES: tuple[str, ...] = (
 )
 
 _ROUTES: list[tuple[re.Pattern[str], str]] = [
-    (re.compile(r"^/$"), "/report"),
+    (re.compile(r"^/$"), "/home"),
     (re.compile(r"^/report$"), "/report"),
     (re.compile(r"^/users$"), "/users"),
     (re.compile(r"^/users/(\d+)$"), r"/users/\1"),
@@ -56,7 +56,8 @@ _ROUTES: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"^/devices$"), "/devices"),
     (re.compile(r"^/devices/(\d+)$"), r"/devices/\1"),
     (re.compile(r"^/groups/(\d+)$"), r"/groups/\1"),
-    (re.compile(r"^/integrations(/crunchyroll)?$"), "/integrations/crunchyroll"),
+    (re.compile(r"^/integrations$"), "/integrations"),
+    (re.compile(r"^/integrations/crunchyroll$"), "/integrations/crunchyroll"),
     (re.compile(r"^/integrations/youtube$"), "/integrations/youtube"),
     (re.compile(r"^/health$"), "/health"),
     (re.compile(r"^/events$"), "/events"),

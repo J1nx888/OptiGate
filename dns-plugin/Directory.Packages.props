@@ -1,0 +1,16 @@
+<Project>
+
+  <!-- One version per package. Each was at least 7 days old when pinned (the repo's package-age rule). -->
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.10.1" />
+    <!-- xunit.v3.mtp-off: xUnit 4.0 for VSTest. Plain xunit.v3 4.x is a Microsoft Testing Platform v2 app,
+         which `dotnet test` on the .NET 10 SDK refuses in its default VSTest mode. -->
+    <PackageVersion Include="xunit.v3.mtp-off" Version="4.0.1" />
+    <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.0" />
+  </ItemGroup>
+
+</Project>

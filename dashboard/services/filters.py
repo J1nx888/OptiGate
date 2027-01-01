@@ -43,30 +43,34 @@ class TargetFilter:
 
 def _gone(kind: str):
     if kind == "user":
-        return not_found("users.not_found", "That user no longer exists.")
+        return not_found("users.not_found", "That child no longer exists.")
     if kind == "group":
         return not_found("groups.not_found", "That group no longer exists.")
     return not_found("devices.not_found", "That device no longer exists.")
 
 
-_TABLES = (("user", "users"), ("group", "groups"), ("device", "devices"))
+_TABLES = {"user": "users", "group": "groups", "device": "devices"}
+
+
+def target_filter(conn, kind: str, target_id) -> TargetFilter:
+    """404 for one that is gone."""
+    row = conn.execute(f"SELECT * FROM {_TABLES[kind]} WHERE id = ?", (target_id,)).fetchone()
+    if row is None:
+        raise _gone(kind)
+    return TargetFilter(kind, row)
 
 
 def resolve_target_filter(conn, args) -> TargetFilter | None:
     """?target= (kind:id) wins; else the older ?user_id= / ?group_id= /
     ?device_id= (still used by links elsewhere, and by the classic forms'
-    hidden fields). A stale id raises ServiceError(404) with the legacy
-    text ("That user no longer exists." etc.)."""
+    hidden fields). A stale id raises ServiceError(404)."""
     target = args.get("target", "")
     ids = parse_filter_target(target) if target else {
         "user_id": args.get("user_id", ""), "group_id": args.get("group_id", ""),
         "device_id": args.get("device_id", ""),
     }
-    for kind, table in _TABLES:
+    for kind in _TABLES:
         value = ids.get(f"{kind}_id", "")
         if value:
-            row = conn.execute(f"SELECT * FROM {table} WHERE id = ?", (value,)).fetchone()
-            if row is None:
-                raise _gone(kind)
-            return TargetFilter(kind, row)
+            return target_filter(conn, kind, value)
     return None

@@ -4,9 +4,12 @@ from __future__ import annotations
 from flask import Response, jsonify, request
 
 from services import domains, filters, pagination
+from services.sites import SitesList
 from webapi import context, payload, responses
 
 MODE_CHOICES = ("splice", "bump", "trusted")
+# ?only=rules: without the Always Allow entries.
+ONLY_RULES = "rules"
 
 
 def register(bp) -> None:
@@ -18,10 +21,12 @@ def register(bp) -> None:
             request.args, default_per_page=pagination.DEFAULT_LIST_PAGE_SIZE,
             options=pagination.LIST_PAGE_SIZE_OPTIONS,
         )
-        result = domains.list_domains(conn, target, (request.args.get("q") or "").strip(), page, per_page)
+        sites = SitesList(conn, target, (request.args.get("q") or "").strip())
+        result = sites.view(page, per_page, rules_only=request.args.get("only") == ONLY_RULES)
         return responses.paginated(
             result["items"], result["page"],
-            filter=target.to_json() if target else None, any_domains_exist=result["any_domains_exist"],
+            filter=target.to_json() if target else None, any_exist=result["any_exist"],
+            any_rules=result["any_rules"],
         )
 
     @bp.post("/domains")
@@ -62,6 +67,7 @@ def register(bp) -> None:
         body = payload.json_body()
         notice = domains.approve_page(
             context.conn(), body.integer("user_id"), body.text("url", required=True, max_len=2000),
+            new_rule=body.flag("new_rule"),
         )
         return responses.notice(notice, status=201)
 

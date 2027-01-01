@@ -22,16 +22,19 @@ import db
 import integration_registry
 import stored_secrets
 import system_events
+import watch_origin
 import yt_api
 import yt_policy
 import yt_urls
+from integration_categories import CategoryScope
 from integration_news import IntegrationNews
-from policy_class import bump_eligible
-from services import youtube_audience
+from services.admin import display_name as admin_name
+from services import curated_requests, youtube_audience, youtube_watch
 from services.access import AccessSelection
-from services.youtube_decline_history import DeclineHistory
-from services.adguard_apply import apply_note
+from services.youtube_watch import REQUESTS
+from services.dns_apply import apply_note
 from services.patterns import pattern_json
+from services.person_devices import PersonDevices
 from services.result import Notice, ServiceError, chain, not_found
 from services.timefmt import iso_utc, iso_utc_dt
 
@@ -54,27 +57,17 @@ _DIRECT_VIDEOS = (
     "SELECT video_id FROM yt_video_users UNION SELECT video_id FROM yt_video_groups "
     "UNION SELECT video_id FROM yt_video_devices"
 )
-_DEVICE_SQL = (
-    "SELECT d.id, d.label, d.mac_address, d.user_id, d.group_id, d.ignored, d.quarantined_at, "
-    "d.is_authenticated, d.bump_enabled, (d.bypass_login OR COALESCE(g.bypass_login, 0)) AS bypass_login, "
-    "COALESCE(g.ignored, 0) AS group_ignored "
-    "FROM devices d LEFT JOIN groups g ON g.id = d.group_id"
-)
-
-
-def _admin(conn) -> str:
-    return db.get_setting(conn, "admin_username") or "admin"
 
 
 # ---- errors ----
 
 def _lookup_error(exc: yt_api.YouTubeApiError) -> ServiceError:
     if isinstance(exc, yt_api.NotConfigured):
-        return ServiceError("youtube.api_key.missing", "Add a YouTube API key first.", status=409)
+        return ServiceError("youtube.api_key.missing", "Add the Google key first.", status=409)
     if isinstance(exc, yt_api.QuotaExceeded):
         return ServiceError(
             "youtube.quota_exceeded",
-            "Today's YouTube API quota is used up. Try again after midnight Pacific time.", status=503,
+            "Today's requests to YouTube are used up. Try again after midnight Pacific time.", status=503,
         )
     return ServiceError("youtube.lookup_failed", "Couldn't reach YouTube to look that up. Try again in a minute.",
                         status=502)
@@ -87,19 +80,8 @@ def _require_scope(access: AccessSelection) -> None:
 
 # ---- the view ----
 
-def _device_json(row: sqlite3.Row) -> dict:
-    """One of a person's devices. `bump_eligible` false means the Watch
-    page can't play there: YouTube is blocked on it for a switched-on
-    person, and the page warns about it."""
-    return {
-        "id": row["id"],
-        "label": row["label"] or row["mac_address"],
-        "bump_eligible": bump_eligible(row, bool(row["group_ignored"])),
-    }
-
-
 def _access_map(conn, kind: str) -> dict[str, AccessSelection]:
-    root, key, users_t, groups_t, devices_t = yt_policy.SCOPE_TABLES[kind]
+    root, key, users_t, groups_t, devices_t = yt_policy.SCOPE.tables(kind)
     ids: dict[str, dict[str, set[int]]] = defaultdict(lambda: {"user": set(), "group": set(), "device": set()})
     for table, axis, column in ((users_t, "user", "user_id"), (groups_t, "group", "group_id"),
                                 (devices_t, "device", "device_id")):
@@ -117,14 +99,11 @@ def _access_map(conn, kind: str) -> dict[str, AccessSelection]:
 def _people(conn) -> list[dict]:
     today = yt_api.quota_day()
     searches = dict(conn.execute(
-        "SELECT user_id, COUNT(*) FROM yt_searches WHERE quota_day = ? AND source = 'live' GROUP BY user_id",
+        "SELECT user_id, COUNT(*) FROM yt_searches WHERE quota_day = ? AND source IN "
+        f"{youtube_watch.SPENT_SOURCES} GROUP BY user_id",
         (today,),
     ).fetchall())
-    devices: dict[int, list[sqlite3.Row]] = defaultdict(list)
-    for row in conn.execute(
-        _DEVICE_SQL + " WHERE d.user_id IS NOT NULL AND d.ignored = 0 ORDER BY d.label COLLATE NOCASE, d.mac_address"
-    ):
-        devices[row["user_id"]].append(row)
+    devices = PersonDevices(conn).by_user()
     people = []
     for u in conn.execute(
         "SELECT id, display_name, youtube_stage, yt_include_shorts, yt_search_enabled, yt_search_daily_limit, "
@@ -140,7 +119,7 @@ def _people(conn) -> list[dict]:
             "searches_today": searches.get(u["id"], 0),
             # Extra live searches granted for today only (add_search_bonus()).
             "search_bonus_today": max(0, u["yt_search_bonus"] or 0) if u["yt_search_bonus_day"] == today else 0,
-            "devices": [_device_json(d) for d in devices[u["id"]]],
+            "devices": devices[u["id"]],
         })
     return people
 
@@ -156,21 +135,51 @@ def _older_videos(channel) -> str:
     return "loading"
 
 
+def _categories(conn) -> list[dict]:
+    """The categories that carry YouTube's domains, and whether each still blocks YouTube on the Watch page for
+    switched-on people (common/integration_categories.py)."""
+    scope = CategoryScope(conn, integration_registry.get(integration_registry.YOUTUBE))
+    return [{"id": row["id"], "name": row["name"], "blocks": row["id"] not in scope.skipped()}
+            for row in scope.categories()]
+
+
+def set_categories(conn, unticked: set[int]) -> Notice:
+    """Which categories stop blocking YouTube's own domains on the Watch page for switched-on people. Only a
+    category that carries YouTube's domains can be unticked; any other id is refused."""
+    scope = CategoryScope(conn, integration_registry.get(integration_registry.YOUTUBE))
+    carrying = {row["id"]: row["name"] for row in scope.categories()}
+    if not unticked <= set(carrying):
+        raise ServiceError("youtube.categories.unknown", "That category doesn't carry YouTube.", field="unticked")
+    before = scope.skipped()
+    with db.transaction(conn):
+        scope.set_skipped(sorted(unticked))
+        if before != frozenset(unticked):
+            names = ", ".join(sorted((carrying[i] for i in unticked), key=str.lower)) or "none"
+            system_events.log_event(conn, "integrations", "info",
+                                    f"Categories not blocking YouTube on the Watch page set to {names} "
+                                    f"by {admin_name(conn)}.")
+    return chain(Notice("youtube.categories.saved", "Saved which categories block YouTube."), [apply_note(conn)])
+
+
 def view(conn) -> dict:
-    declines = DeclineHistory(conn)
+    declines = curated_requests.DeclineHistory(conn, REQUESTS)
     channel_access = _access_map(conn, "channel")
     video_access = _access_map(conn, "video")
+    live_access_map = _access_map(conn, "live")
     empty = AccessSelection(False)
     return {
         "enabled": integration_registry.enabled(conn, integration_registry.YOUTUBE),
         "api_key_set": yt_api.is_configured(conn),
-        "watch_url": yt_policy.canonical_watch_origin(conn) + "/watch",
+        # {worked, at} of the last request sent with the key in use, or None.
+        "key_check": yt_api.KEY_CHECK.last(conn, yt_api.api_key(conn)),
+        "watch_url": watch_origin.canonical_watch_origin(conn) + "/watch",
         "settings": {name: yt_policy.int_setting(conn, key) for name, key in SETTING_FIELDS.items()},
         "setting_limits": {
             name: {"min": yt_policy.INT_SETTINGS[key][1], "max": yt_policy.INT_SETTINGS[key][2]}
             for name, key in SETTING_FIELDS.items()
         },
         "people": _people(conn),
+        "categories": _categories(conn),
         "channels": [
             {
                 "channel_id": c["channel_id"], "title": c["title"], "handle": c["handle"],
@@ -178,7 +187,9 @@ def view(conn) -> dict:
                 "last_synced_at": iso_utc(c["last_synced_at"]), "sync_error": c["sync_error"],
                 "include_shorts": bool(c["include_shorts"]),
                 "include_videos": bool(c["include_videos"]),
+                # Live on for anyone, and for whom (internal #310).
                 "include_live": bool(c["include_live"]),
+                "live_access": live_access_map.get(c["channel_id"], empty).to_json(),
                 "older_videos": _older_videos(c),
                 "access": channel_access.get(c["channel_id"], empty).to_json(),
             }
@@ -207,23 +218,7 @@ def view(conn) -> dict:
                 "ORDER BY title COLLATE NOCASE"
             )
         ],
-        "requests": [
-            {
-                "id": r["id"], "kind": r["kind"], "target_id": r["target_id"], "title": r["title"],
-                "channel_id": r["channel_id"], "channel_title": r["channel_title"],
-                "thumbnail_url": r["thumbnail_url"], "status": r["status"], "parent_note": r["parent_note"],
-                "created_at": iso_utc(r["created_at"]), "decided_at": iso_utc(r["decided_at"]),
-                "requester": {"user_id": r["user_id"], "device_id": r["device_id"],
-                              "name": r["user_name"] or r["device_name"] or "?"},
-                # Declined before, in the last month: for whom and why (internal #170).
-                "previous": declines.for_request(r) if r["status"] == "pending" else None,
-            }
-            for r in conn.execute(
-                "SELECT q.*, u.display_name AS user_name, COALESCE(d.label, d.mac_address) AS device_name "
-                "FROM yt_requests q LEFT JOIN users u ON u.id = q.user_id LEFT JOIN devices d ON d.id = q.device_id "
-                "ORDER BY q.status = 'pending' DESC, q.created_at DESC LIMIT 100"
-            )
-        ],
+        "requests": [_request_json(r, declines) for r in _parent_requests(conn)],
         # Approvals nobody has on their Watch page any more (kids can take
         # things off their own page): for the parent to remove or keep.
         "unwatched": youtube_audience.unwatched(conn),
@@ -231,7 +226,7 @@ def view(conn) -> dict:
         "blocked": [
             {"kind": b["kind"], "target_id": b["target_id"], "title": b["title"], "channel_id": b["channel_id"],
              "channel_title": b["channel_title"], "created_at": iso_utc(b["created_at"])}
-            for b in conn.execute("SELECT * FROM yt_blocked ORDER BY created_at DESC, title COLLATE NOCASE")
+            for b in yt_policy.BLOCKED.entries(conn)
         ],
         "sync": {
             "last_sync_at": iso_utc(db.get_setting(conn, yt_policy.LAST_SYNC_SETTING)),
@@ -246,6 +241,44 @@ def view(conn) -> dict:
     }
 
 
+def _request_json(r: sqlite3.Row, declines: curated_requests.DeclineHistory) -> dict:
+    return {
+        "id": r["id"], "kind": r["kind"], "target_id": r["target_id"], "title": r["title"],
+        "channel_id": r["channel_id"], "channel_title": r["channel_title"],
+        "thumbnail_url": r["thumbnail_url"], "status": r["status"], "parent_note": r["parent_note"],
+        "created_at": iso_utc(r["created_at"]), "decided_at": iso_utc(r["decided_at"]),
+        "requester": {"user_id": r["user_id"], "device_id": r["device_id"],
+                      "name": r["user_name"] or r["device_name"] or "?"},
+        # Declined before, in the last month: for whom and why (internal #170).
+        "previous": declines.for_request(r) if r["status"] == "pending" else None,
+        # A stream asked for while live or upcoming, and whether an
+        # unanswered one lapsed (internal #310).
+        "live_state": r["live_state"], "live_starts_at": iso_utc(r["live_starts_at"]),
+        "expired": bool(r["expired"]),
+    }
+
+
+def waiting_requests(conn) -> list[dict]:
+    """The requests waiting for a parent, for Home; none while YouTube is off."""
+    if not integration_registry.enabled(conn, integration_registry.YOUTUBE):
+        return []
+    declines = curated_requests.DeclineHistory(conn, REQUESTS)
+    return [_request_json(r, declines) for r in _parent_requests(conn) if r["status"] == "pending"]
+
+
+def _parent_requests(conn) -> list[sqlite3.Row]:
+    """The parent's list, with lapsed stream requests expired first and
+    waiting live requests at the top: they can't wait (internal #310)."""
+    youtube_watch.expire_stream_requests(conn)
+    rows = curated_requests.parent_list(conn, REQUESTS)
+
+    def urgent(r) -> bool:
+        return r["status"] == "pending" and (r["kind"] == "live" or r["live_state"] is not None)
+
+    # A stable sort keeps the newest-first order within each group.
+    return sorted(rows, key=lambda r: (r["status"] != "pending", not urgent(r)))
+
+
 def pending_request_count(conn) -> int:
     """Kids' requests still waiting for a parent, for the sidebar's "!"
     on Integrations -> YouTube (GET /meta). 0 while the integration is off:
@@ -253,7 +286,7 @@ def pending_request_count(conn) -> int:
     nowhere."""
     if not integration_registry.enabled(conn, integration_registry.YOUTUBE):
         return 0
-    return conn.execute("SELECT COUNT(*) FROM yt_requests WHERE status = 'pending'").fetchone()[0]
+    return curated_requests.pending_count(conn, REQUESTS)
 
 
 def usage(conn) -> dict:
@@ -265,15 +298,10 @@ def usage(conn) -> dict:
         (date.fromisoformat(first_day) + timedelta(days=i)).isoformat(): {p: 0 for p in sorted(yt_api.PURPOSES)}
         for i in range(USAGE_HISTORY_DAYS)
     }
-    for row in conn.execute(
-        "SELECT quota_day, purpose, SUM(units) AS units FROM yt_api_calls WHERE quota_day >= ? "
-        "GROUP BY quota_day, purpose", (first_day,),
-    ):
+    for row in yt_api.CALLS.units_by_day_and_purpose(conn, first_day):
         if row["quota_day"] in history:
             history[row["quota_day"]][row["purpose"]] = row["units"]
-    last_error = conn.execute(
-        "SELECT ts, method, purpose, outcome, detail FROM yt_api_calls WHERE outcome <> 'ok' ORDER BY id DESC LIMIT 1"
-    ).fetchone()
+    last_error = yt_api.CALLS.last_error(conn)
     return {
         "quota_day": today,
         "units_used": used,
@@ -301,10 +329,11 @@ def set_api_key(conn, key: str) -> Notice:
     if not _API_KEY.fullmatch(key):
         raise ServiceError(
             "youtube.api_key.invalid",
-            "That doesn't look like a YouTube API key (they start with AIza and are 39 characters).",
+            "That doesn't look like a Google key for YouTube (they start with AIza and are 39 characters).",
             field="api_key",
         )
     previous = stored_secrets.get_secret(conn, yt_policy.API_KEY_SETTING)
+    previous_check = yt_api.KEY_CHECK.stored(conn)
     try:
         stored_secrets.set_secret(conn, yt_policy.API_KEY_SETTING, key)
     except stored_secrets.StoredSecretError as exc:
@@ -322,6 +351,7 @@ def set_api_key(conn, key: str) -> Notice:
             stored_secrets.set_secret(conn, yt_policy.API_KEY_SETTING, previous)
         else:
             conn.execute("DELETE FROM settings WHERE key = ?", (yt_policy.API_KEY_SETTING,))
+        yt_api.KEY_CHECK.restore(conn, previous_check)
         raise ServiceError(
             "youtube.api_key.rejected",
             "YouTube rejected that key ({reason}). Check that the YouTube Data API v3 is enabled for it.",
@@ -329,16 +359,17 @@ def set_api_key(conn, key: str) -> Notice:
         ) from None
     except yt_api.YouTubeApiError:
         return Notice("youtube.api_key.saved_unchecked",
-                      "API key saved. YouTube couldn't be reached to check it; it's checked on first use.",
+                      "Key saved. YouTube couldn't be reached to check it; it's checked on first use.",
                       level="warning")
-    return Notice("youtube.api_key.saved", "API key saved and checked.")
+    return Notice("youtube.api_key.saved", "Key saved and checked.")
 
 
 def clear_api_key(conn) -> Notice:
     conn.execute("DELETE FROM settings WHERE key = ?", (yt_policy.API_KEY_SETTING,))
+    yt_api.KEY_CHECK.restore(conn, None)
     return Notice(
         "youtube.api_key.cleared",
-        "API key removed. Approved videos keep playing; approving, syncing and searching stop until a key is added.",
+        "Key removed. Approved videos keep playing; approving, looking for new videos and searching stop until a key is added.",
     )
 
 
@@ -362,7 +393,7 @@ def set_enabled(conn, enabled: bool) -> Notice:
     every effect at once (DNS rules, the embed domain, the Watch page, the
     catalogue sync) but keeps approvals and who was switched on."""
     if enabled and not yt_api.is_configured(conn):
-        raise ServiceError("youtube.enable.needs_key", "Add a YouTube API key first.", field="enabled", status=409)
+        raise ServiceError("youtube.enable.needs_key", "Add the Google key first.", field="enabled", status=409)
     was = integration_registry.enabled(conn, integration_registry.YOUTUBE)
     with db.transaction(conn):
         db.set_setting(conn, yt_policy.ENABLED_SETTING, "1" if enabled else "0")
@@ -371,7 +402,7 @@ def set_enabled(conn, enabled: bool) -> Notice:
             # Every switch change is on the Events page (internal #172).
             system_events.log_event(
                 conn, "integrations", "info",
-                f"YouTube integration switched {'on' if enabled else 'off'} by {_admin(conn)}.",
+                f"YouTube integration switched {'on' if enabled else 'off'} by {admin_name(conn)}.",
             )
     if enabled:
         _request_sync(conn)
@@ -407,7 +438,7 @@ def update_person(conn, user_id: int, *, enabled: bool, include_shorts: bool, se
             system_events.log_event(
                 conn, "integrations", "info",
                 f"YouTube integration switched {'on' if enabled else 'off'} for {user['username']} "
-                f"by {_admin(conn)}.",
+                f"by {admin_name(conn)}.",
             )
     return chain(
         Notice("youtube.person.saved", "Saved YouTube settings for {name}.", {"name": user["display_name"]}),
@@ -421,7 +452,7 @@ def _apply_access(conn, kind: str, target_id: str, access: AccessSelection) -> N
     """Replace a channel's or video's approval scope (inside a transaction):
     what the "Who" editor does. Approving goes through _grant_access.
     Only the people it newly reaches are told (internal #224)."""
-    root, key, users_t, groups_t, devices_t = yt_policy.SCOPE_TABLES[kind]
+    root, key, users_t, groups_t, devices_t = yt_policy.SCOPE.tables(kind)
     before = youtube_audience.people_with(conn, kind, target_id)
 
     conn.execute(
@@ -439,7 +470,10 @@ def _apply_access(conn, kind: str, target_id: str, access: AccessSelection) -> N
     newly = youtube_audience.people_with(conn, kind, target_id) - before
 
     if newly:
-        item = conn.execute(f"SELECT title, thumbnail_url FROM {root} WHERE {key} = ?", (target_id,)).fetchone()
+        # Live access is about a channel: its title and picture are there.
+        item_table = "yt_channels" if kind == "live" else root
+        item = conn.execute(f"SELECT title, thumbnail_url FROM {item_table} WHERE {key} = ?",
+                            (target_id,)).fetchone()
         IntegrationNews.record(conn, integration_registry.YOUTUBE, newly, kind, target_id, item["title"],
                                item["thumbnail_url"])
 
@@ -506,11 +540,13 @@ def add_channel(
             conn.execute("UPDATE yt_channels SET include_videos = ?, include_shorts = ? WHERE channel_id = ?",
                          (videos, shorts, info["channel_id"]))
 
-        if live is not None:
-            conn.execute("UPDATE yt_channels SET include_live = ? WHERE channel_id = ?",
-                         (int(live), info["channel_id"]))
-
         kept = _grant_access(conn, "channel", info["channel_id"], access)
+
+        # Live streams on at approval: for the same people (internal #310).
+        if live:
+            _grant_live(conn, info["channel_id"], access)
+        elif live is False:
+            _write_live(conn, info["channel_id"], AccessSelection(False))
     _request_sync(conn)
     return chain(
         Notice("youtube.channel.approved",
@@ -521,7 +557,7 @@ def add_channel(
 
 
 def _existing(conn, kind: str, target_id: str) -> sqlite3.Row:
-    root, key, *_ = yt_policy.SCOPE_TABLES[kind]
+    root, key, *_ = yt_policy.SCOPE.tables(kind)
     row = conn.execute(f"SELECT * FROM {root} WHERE {key} = ?", (target_id,)).fetchone()
     if row is None:
         # Two literal codes, not an f-string: tests/test_i18n_server_codes.py
@@ -538,17 +574,6 @@ def set_channel_access(conn, channel_id: str, access: AccessSelection) -> Notice
     with db.transaction(conn):
         _apply_access(conn, "channel", channel_id, access)
     return Notice("youtube.access.saved", "Saved who {title} is approved for.", {"title": row["title"]})
-
-
-def set_channel_shorts(conn, channel_id: str, include_shorts: bool) -> Notice:
-    """Turn this channel's Shorts on or off. They are shown only to people
-    whose own Shorts option is on too; the proxy checks the same thing."""
-    row = _existing(conn, "channel", channel_id)
-    conn.execute("UPDATE yt_channels SET include_shorts = ? WHERE channel_id = ?", (int(include_shorts), channel_id))
-    if include_shorts:
-        return Notice("youtube.channel.shorts_on",
-                      "Shorts from {title} are on, for people who have Shorts included.", {"title": row["title"]})
-    return Notice("youtube.channel.shorts_off", "Shorts from {title} are off.", {"title": row["title"]})
 
 
 CHANNEL_CONTENT = {"videos": (1, 0), "both": (1, 1), "shorts": (0, 1)}
@@ -577,20 +602,115 @@ def set_channel_content(conn, channel_id: str, content: str) -> Notice:
                   {"title": row["title"]})
 
 
-def set_channel_live(conn, channel_id: str, include_live: bool) -> Notice:
-    """Turn this channel's live streams on or off (internal #171): live now,
-    upcoming, and recordings of past streams. Turning them on asks for a
-    sync, which loads them; the proxy checks the same switch."""
-    row = _existing(conn, "channel", channel_id)
-    conn.execute("UPDATE yt_channels SET include_live = ? WHERE channel_id = ?", (int(include_live), channel_id))
+# ---- live streams, per person (internal #171, #310) ----
 
-    if include_live:
+def _write_live(conn, channel_id: str, access: AccessSelection) -> None:
+    """Replace who this channel's live streams are on for (inside a
+    transaction). Nobody = no row at all. yt_channels.include_live keeps
+    saying whether they are on for anyone: the catalogue sync and the
+    frequent live check read it to decide what to load."""
+    if access.is_global or access.is_scoped:
+        conn.execute("INSERT OR IGNORE INTO yt_live_access (channel_id) VALUES (?)", (channel_id,))
+        _apply_access(conn, "live", channel_id, access)
+    else:
+        conn.execute("DELETE FROM yt_live_access WHERE channel_id = ?", (channel_id,))
+
+    on = conn.execute("SELECT 1 FROM yt_live_access WHERE channel_id = ?", (channel_id,)).fetchone() is not None
+    conn.execute("UPDATE yt_channels SET include_live = ? WHERE channel_id = ?", (int(on), channel_id))
+
+    if on:
         _request_sync(conn)
+
+
+def _grant_live(conn, channel_id: str, access: AccessSelection) -> None:
+    """Turn live streams on for `access` without taking them from anyone."""
+    existing = _access_map(conn, "live").get(channel_id)
+    _write_live(conn, channel_id, existing.merged_with(access) if existing is not None else access)
+
+
+def live_access(conn, channel_id: str) -> AccessSelection:
+    return _access_map(conn, "live").get(channel_id, AccessSelection(False))
+
+
+def set_channel_live(conn, channel_id: str, access: AccessSelection) -> Notice:
+    """Who this channel's live streams are on for: live now, upcoming, and
+    recordings of past streams. They play only for people who also have
+    the channel; the proxy checks the same thing."""
+    row = _existing(conn, "channel", channel_id)
+
+    with db.transaction(conn):
+        _write_live(conn, channel_id, access)
+
+    if access.is_global or access.is_scoped:
         return Notice("youtube.channel.live_on",
-                      "Live streams from {title} are on. They appear on the Watch page after the next sync, "
-                      "within a few minutes.", {"title": row["title"]})
+                      "Saved who live streams from {title} are on for. New streams appear on the Watch page "
+                      "after the next sync, within a few minutes.", {"title": row["title"]})
 
     return Notice("youtube.channel.live_off", "Live streams from {title} are off.", {"title": row["title"]})
+
+
+def person_live(conn, user_id: int) -> list[dict] | None:
+    """For a person's page: each channel they have, and whether its live
+    streams are on for them and why ("person", "everyone", "device"; None
+    = off). None when YouTube isn't on for them: off means off (#172)."""
+    if user_id not in integration_registry.people_switched_on(conn, integration_registry.YOUTUBE):
+        return None
+
+    mine = ("{t}_users WHERE user_id = :u UNION SELECT x.channel_id FROM {t}_devices x "
+            "JOIN devices d ON d.id = x.device_id WHERE d.user_id = :u AND d.ignored = 0")
+    channels = conn.execute(
+        "SELECT c.channel_id, c.title, l.everyone AS live_everyone FROM yt_channels c "
+        "LEFT JOIN yt_live_access l ON l.channel_id = c.channel_id "
+        "WHERE c.everyone = 1 OR c.channel_id IN (SELECT channel_id FROM " + mine.format(t="yt_channel") + ") "
+        "ORDER BY c.title COLLATE NOCASE", {"u": user_id},
+    ).fetchall()
+    by_name = {r[0] for r in conn.execute("SELECT channel_id FROM yt_live_users WHERE user_id = ?", (user_id,))}
+    by_device = {r[0] for r in conn.execute(
+        "SELECT x.channel_id FROM yt_live_devices x JOIN devices d ON d.id = x.device_id "
+        "WHERE d.user_id = ? AND d.ignored = 0", (user_id,))}
+
+    def why(c) -> str | None:
+        if c["channel_id"] in by_name:
+            return "person"
+        if c["live_everyone"]:
+            return "everyone"
+        return "device" if c["channel_id"] in by_device else None
+
+    return [{"channel_id": c["channel_id"], "title": c["title"], "live": why(c)} for c in channels]
+
+
+def person_search(conn, user_id: int) -> dict | None:
+    """For a person's page: whether they may search YouTube, and how often a
+    day. None when YouTube isn't on for them."""
+    if user_id not in integration_registry.people_switched_on(conn, integration_registry.YOUTUBE):
+        return None
+
+    person = conn.execute("SELECT yt_search_enabled, yt_search_daily_limit FROM users WHERE id = ?",
+                          (user_id,)).fetchone()
+    return {"on": bool(person["yt_search_enabled"]), "daily_limit": person["yt_search_daily_limit"]}
+
+
+def set_person_live(conn, user_id: int, channel_id: str, on: bool) -> Notice:
+    """From a person's page: turn one channel's live streams on or off for
+    this person by name. Live that reaches them as everyone, through a
+    group or through a device is changed on the YouTube page."""
+    row = _existing(conn, "channel", channel_id)
+    user = conn.execute("SELECT display_name FROM users WHERE id = ?", (user_id,)).fetchone()
+    if user is None:
+        raise not_found("youtube.person.not_found", "That person no longer exists.")
+
+    current = live_access(conn, channel_id)
+    users = current.user_ids | {user_id} if on else current.user_ids - {user_id}
+
+    with db.transaction(conn):
+        _write_live(conn, channel_id, AccessSelection(current.is_global, frozenset(users), current.group_ids,
+                                                      current.device_ids))
+
+    if on:
+        return Notice("youtube.person.live_on", "Live streams from {title} are on for {name}.",
+                      {"title": row["title"], "name": user["display_name"]})
+    return Notice("youtube.person.live_off", "Live streams from {title} are off for {name}.",
+                  {"title": row["title"], "name": user["display_name"]})
 
 
 def remove_channel(conn, channel_id: str) -> Notice:
@@ -749,11 +869,7 @@ def block(conn, kind: str, text: str) -> Notice:
         channel_id, channel_title = info["channel_id"], info["channel_title"]
     now = db.now_iso()
     with db.transaction(conn):
-        conn.execute(
-            "INSERT INTO yt_blocked (kind, target_id, title, channel_id, channel_title, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(kind, target_id) DO UPDATE SET title = excluded.title",
-            (kind, target_id, title, channel_id, channel_title, now),
-        )
+        yt_policy.BLOCKED.add(conn, kind, target_id, title, channel_id, channel_title, now)
         if kind == "channel":
             conn.execute("DELETE FROM yt_channels WHERE channel_id = ?", (target_id,))
             for row in conn.execute(
@@ -761,18 +877,10 @@ def block(conn, kind: str, text: str) -> Notice:
                 f"({_DIRECT_VIDEOS}))", (target_id,),
             ).fetchall():
                 _unapprove_video(conn, row["video_id"])
-            conn.execute(
-                "UPDATE yt_requests SET status = 'declined', declined_by_block = 1, decided_at = ? "
-                "WHERE status = 'pending' AND ((kind = 'channel' AND target_id = ?) OR channel_id = ?)",
-                (now, target_id, target_id),
-            )
         else:
             if conn.execute("SELECT 1 FROM yt_videos WHERE video_id = ?", (target_id,)).fetchone() is not None:
                 _unapprove_video(conn, target_id)
-            conn.execute(
-                "UPDATE yt_requests SET status = 'declined', declined_by_block = 1, decided_at = ? "
-                "WHERE status = 'pending' AND kind = 'video' AND target_id = ?", (now, target_id),
-            )
+        curated_requests.decline_for_block(conn, REQUESTS, kind, target_id, now)
     if kind == "channel":
         return Notice("youtube.blocked.channel_added",
                       "Blocked {title}. Nothing from this channel can be played, searched for or asked for.",
@@ -782,13 +890,13 @@ def block(conn, kind: str, text: str) -> Notice:
 
 
 def unblock(conn, kind: str, target_id: str) -> Notice:
-    row = conn.execute("SELECT title FROM yt_blocked WHERE kind = ? AND target_id = ?", (kind, target_id)).fetchone()
-    if row is None:
+    title = yt_policy.BLOCKED.title(conn, kind, target_id)
+    if title is None:
         raise not_found("youtube.blocked.not_found", "That's no longer on the block list.")
-    conn.execute("DELETE FROM yt_blocked WHERE kind = ? AND target_id = ?", (kind, target_id))
+    yt_policy.BLOCKED.remove(conn, kind, target_id)
     return Notice("youtube.blocked.removed",
                   "Unblocked {title}. It isn't approved for anyone; approve it if it should play.",
-                  {"title": row["title"]})
+                  {"title": title})
 
 
 def add_search_bonus(conn, user_id: int, extra: int) -> Notice:
@@ -820,28 +928,13 @@ def keep_unwatched(conn, kind: str, target_id: str) -> Notice:
 
 # ---- requests ----
 
-def _requester_scope(request: sqlite3.Row) -> AccessSelection:
-    if request["user_id"] is not None:
-        return AccessSelection(False, user_ids=frozenset({request["user_id"]}))
-    if request["device_id"] is not None:
-        return AccessSelection(False, device_ids=frozenset({request["device_id"]}))
-    return AccessSelection(False)
-
-
 def decide_request(conn, request_id: int, action: str, *, note: str = "",
                    access: AccessSelection | None = None, content: str | None = None) -> Notice:
-    request = conn.execute("SELECT * FROM yt_requests WHERE id = ?", (request_id,)).fetchone()
-    if request is None:
-        raise not_found("youtube.request.not_found", "That request no longer exists.")
-    if request["status"] != "pending":
-        raise ServiceError("youtube.request.already_decided", "That request was already answered.", status=409)
+    request = curated_requests.open_request(conn, REQUESTS, request_id)
     if action == "decline":
-        conn.execute(
-            "UPDATE yt_requests SET status = 'declined', parent_note = ?, decided_at = ? WHERE id = ?",
-            (note or None, db.now_iso(), request_id),
-        )
+        curated_requests.answer(conn, REQUESTS, request_id, "declined", note)
         return Notice("youtube.request.declined", "Declined {title}.", {"title": request["title"]})
-    scope = access if access is not None else _requester_scope(request)
+    scope = access if access is not None else curated_requests.requester_scope(request)
     if action == "approve_channel":
         channel_id = request["target_id"] if request["kind"] == "channel" else request["channel_id"]
         if not yt_policy.is_channel_id(channel_id):
@@ -851,18 +944,22 @@ def decide_request(conn, request_id: int, action: str, *, note: str = "",
     elif action == "approve_video" and request["kind"] == "video":
         result = add_video(conn, request["target_id"], scope)
         approved = ("video", request["target_id"])
+    elif action == "approve_live" and (request["kind"] == "live" or request["live_state"] is not None):
+        # The channel's live streams, for the asker unless the parent
+        # chose otherwise (internal #310). A stream's own request can be
+        # answered this way too.
+        channel_id = request["target_id"] if request["kind"] == "live" else request["channel_id"]
+        result = set_channel_live(conn, channel_id, live_access(conn, channel_id).merged_with(scope))
+        approved = ("live", channel_id)
     else:
         raise ServiceError("youtube.request.bad_action", "That isn't a way to answer this request.", field="action")
-    conn.execute(
-        "UPDATE yt_requests SET status = 'approved', parent_note = ?, decided_at = ? WHERE id = ?",
-        (note or None, db.now_iso(), request_id),
-    )
+    curated_requests.answer(conn, REQUESTS, request_id, "approved", note)
     IntegrationNews.add_note(conn, integration_registry.YOUTUBE, request["user_id"], *approved, note)
     return result
 
 
 def request_sync(conn) -> Notice:
     if not yt_api.is_configured(conn):
-        raise ServiceError("youtube.api_key.missing", "Add a YouTube API key first.", status=409)
+        raise ServiceError("youtube.api_key.missing", "Add the Google key first.", status=409)
     _request_sync(conn)
-    return Notice("youtube.sync.requested", "Sync requested. It runs within about five minutes.")
+    return Notice("youtube.sync.requested", "OptiGate looks for new videos within about five minutes.")

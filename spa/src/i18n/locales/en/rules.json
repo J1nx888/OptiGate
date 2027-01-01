@@ -1,0 +1,85 @@
+{
+  "applies_to": "Applies to",
+  "everyone": "Everyone",
+  "everyone_inline": "everyone",
+  "no_one": "No one yet",
+  "no_one_inline": "no one yet",
+  "open": "Open",
+  "open_named": "Open {{name}}",
+  "confirm_delete": "Delete {{name}}? This cannot be undone.",
+  "several": {
+    "start": "Change several",
+    "stop": "Done",
+    "none": "Tick the ones to change.",
+    "count_one": "{{count}} ticked",
+    "count_other": "{{count}} ticked",
+    "download": "Download the list",
+    "who": "Who it applies to",
+    "who_hint": "This replaces who each ticked one applies to.",
+    "apply_one": "Apply to {{count}}",
+    "apply_other": "Apply to {{count}}",
+    "deleting": "Deleting…",
+    "confirm_delete_one": "Delete the ticked one? This cannot be undone.",
+    "confirm_delete_other": "Delete the {{count}} ticked ones? This cannot be undone."
+  },
+  "check": {
+    "title": "Can they open it?",
+    "who": "Who",
+    "site": "Site",
+    "site_placeholder": "example.com",
+    "site_missing": "Enter a site first.",
+    "submit": "Check",
+    "checking": "Checking…",
+    "answer": "Answer",
+    "no_devices": "{{name}} has no devices yet, so there is nothing to check.",
+    "allow": "Allow for {{name}}",
+    "allow_title": "Allow {{site}} for {{name}}?",
+    "allow_always": "{{name}} can then always open {{site}}, except when the internet is off.",
+    "allow_wider": "{{category}} blocks all of {{site}}, so allowing only {{host}} would change nothing. {{name}} can then always open everything on {{site}}, except when the internet is off.",
+    "allow_whole_site": "The rule is for all of {{site}}, so {{name}} can then open everything on it, not only {{host}}.",
+    "in_group": "{{site}} is in a group of always-allowed sites, which decides who gets all of them.",
+    "open_group": "Open the group",
+    "open_rule": "Open the rule",
+    "short": {
+      "allowed": "Yes",
+      "pages": "Only some of its pages",
+      "approved": "Only what is approved",
+      "blocked": "No",
+      "blocked_now": "No, not right now",
+      "watch_page": "Only on the Watch page",
+      "not_filtered": "Yes",
+      "unknown": "Can't say for certain"
+    },
+    "unsure": {
+      "not_running": "OptiGate isn't filtering right now, so this isn't certain. It is what the rules say.",
+      "signing_in": "This device hasn't signed in to OptiGate yet, so this isn't certain. It is what the rules say."
+    },
+    "why": {
+      "allowed": "No rule blocks it for {{name}}.",
+      "pages_zero": "Only its front page is allowed. The rest is blocked.",
+      "pages_one": "{{count}} page is allowed, the rest is blocked.",
+      "pages_other": "{{count}} pages are allowed, the rest is blocked.",
+      "approved": "{{service}} opens for {{name}}, with only what you approved there.",
+      "watch_page": "{{name}} watches {{service}} on the Watch page. Its own site is blocked.",
+      "not_filtered": "OptiGate doesn't filter this device.",
+      "no_address": "This device isn't connected right now, so not every list could be checked.",
+      "no_answer": "The DNS server didn't answer, so not every list could be checked. Try again in a minute.",
+      "schedule": {
+        "until": "{{category}} is blocked during {{schedule}}, until {{until}}.",
+        "open_ended": "{{category}} is blocked during {{schedule}}."
+      },
+      "lockout": {
+        "until": "No internet during {{schedule}}, until {{until}}.",
+        "open_ended": "No internet during {{schedule}}."
+      },
+      "category": "{{category}} is always blocked.",
+      "domain": "This site is only for the people you picked, and {{name}} isn't one of them.",
+      "paused_person": "{{name}}'s internet is paused.",
+      "paused_device": "This device is paused.",
+      "paused_household": "The internet is paused for the whole house.",
+      "needs_certificate": "Only some of its pages are allowed, and OptiGate can check pages only on a device with its certificate.",
+      "lists": "It is on a list of ads, trackers or harmful sites.",
+      "integration": "The {{service}} settings block it for {{name}}."
+    }
+  }
+}

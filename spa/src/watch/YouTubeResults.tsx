@@ -16,6 +16,15 @@ import { VideoGrid } from './VideoGrid';
 
 const SORTS: readonly VideoSort[] = ['best', 'newest', 'oldest'];
 
+interface AskTarget {
+  kind: 'video' | 'channel';
+  target_id: string;
+}
+
+function askKey(target: AskTarget): string {
+  return `${target.kind}:${target.target_id}`;
+}
+
 export function YouTubeResults({
   response,
   onPlay,
@@ -28,9 +37,13 @@ export function YouTubeResults({
   const { t } = useTranslation('watch');
   const serverText = useWatchServerText();
   const queryClient = useQueryClient();
-  const ask = useMutation<Notice, ApiError, { kind: 'video' | 'channel'; target_id: string }>({
+  // What was asked for here: the search response is never fetched again,
+  // so its `requested` flags alone left Ask enabled after asking (internal #463).
+  const [asked, setAsked] = useState<ReadonlySet<string>>(() => new Set());
+  const ask = useMutation<Notice, ApiError, AskTarget>({
     mutationFn: watchActions.request,
-    onSuccess: async (notice) => {
+    onSuccess: async (notice, target) => {
+      setAsked((before) => new Set(before).add(askKey(target)));
       onToast(serverText(notice));
       await queryClient.invalidateQueries({ queryKey: watchKeys.requests });
     },
@@ -39,6 +52,10 @@ export function YouTubeResults({
     },
   });
   const [sort, setSort] = useState<VideoSort>('best');
+  const videoAsked = (r: SearchResult) =>
+    r.requested || asked.has(askKey({ kind: 'video', target_id: r.video_id }));
+  const channelAsked = (r: SearchResult) =>
+    r.channel_requested || asked.has(askKey({ kind: 'channel', target_id: r.channel_id }));
   const { search, source } = response;
   const results = sortByDate(response.results, sort);
   const asVideo = (r: SearchResult): Video => ({
@@ -85,21 +102,21 @@ export function YouTubeResults({
                       <Button
                         size="small"
                         variant="outlined"
-                        disabled={r.requested || ask.isPending}
+                        disabled={videoAsked(r) || ask.isPending}
                         onClick={() => {
                           ask.mutate({ kind: 'video', target_id: r.video_id });
                         }}
                       >
-                        {r.requested ? t('video.asked') : t('video.ask')}
+                        {videoAsked(r) ? t('video.asked') : t('video.ask')}
                       </Button>
                       <Button
                         size="small"
-                        disabled={r.channel_requested || ask.isPending}
+                        disabled={channelAsked(r) || ask.isPending}
                         onClick={() => {
                           ask.mutate({ kind: 'channel', target_id: r.channel_id });
                         }}
                       >
-                        {r.channel_requested ? t('video.asked') : t('video.ask_channel')}
+                        {channelAsked(r) ? t('video.asked') : t('video.ask_channel')}
                       </Button>
                     </>
                   )

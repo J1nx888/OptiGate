@@ -5,7 +5,7 @@ OptiGate filters IPv4 only: ARP interception, nftables, device bindings and
 the DNS redirect are all IPv4. That is safe only while the network has no
 IPv6 -- if the router (or anything else) starts announcing IPv6, devices
 take IPv6 addresses and can reach dual-stack sites around every block,
-and an announced IPv6 DNS server lets them look names up without AdGuard.
+and an announced IPv6 DNS server lets them look names up without OptiGate's DNS filtering.
 The household router has IPv6 turned off, but a firmware update or a
 factory reset can turn it back on without anyone noticing.
 
@@ -149,12 +149,27 @@ def parse_ra(data: bytes) -> dict | None:
     return ra
 
 
-def _merge(old: list[dict], new: list[dict], key: str) -> list[dict]:
+# An option lifetime of all ones means "forever" (RFC 4861 section 4.6.2).
+INFINITE_LIFETIME = 0xFFFFFFFF
+
+
+def _merge(old: list[dict], new: list[dict], key: str, lifetime: str, now: float) -> list[dict]:
     """Items from `new` replace same-keyed ones in `old` (a router may split
-    its options across several RAs, and a lifetime of 0 withdraws one)."""
+    its options across several RAs). One withdrawn (lifetime 0) or whose
+    lifetime has run out since it was heard is dropped (internal #463)."""
     merged = {item[key]: item for item in old}
-    merged.update({item[key]: item for item in new})
-    return list(merged.values())
+    merged.update({item[key]: {**item, "heard": now} for item in new})
+    return [item for item in merged.values() if _still_valid(item, lifetime, now)]
+
+
+# Each kind of option a router state keeps: (its list, the field naming
+# one, the field holding its lifetime).
+_OPTIONS = (("prefixes", "prefix", "valid"), ("routes", "prefix", "lifetime"), ("dns", "address", "lifetime"))
+
+
+def _still_valid(item: dict, lifetime: str, now: float) -> bool:
+    seconds = item[lifetime]
+    return seconds == INFINITE_LIFETIME or now - item["heard"] < seconds
 
 
 class Watcher:
@@ -193,16 +208,19 @@ class Watcher:
             "mac": ra["mac"] or known.get("mac"), "lifetime": ra["lifetime"],
             "managed": ra["managed"], "other": ra["other"], "last_seen": now,
             "count": known["count"] + 1,
-            "prefixes": _merge(known["prefixes"], ra["prefixes"], "prefix"),
-            "routes": _merge(known["routes"], ra["routes"], "prefix"),
-            "dns": _merge(known["dns"], ra["dns"], "address"),
+            **{name: _merge(known[name], ra[name], key, lifetime, now) for name, key, lifetime in _OPTIONS},
         })
         return True
 
     def forget_silent(self, now: float) -> None:
+        """Routers not heard from for FORGET_AFTER, and options whose
+        lifetime has run out on the routers still heard."""
         for source in [s for s, r in self.routers.items() if now - r["last_seen"] > FORGET_AFTER]:
             log(f"router {source} not heard from for {FORGET_AFTER}s -- forgotten")
             del self.routers[source]
+        for known in self.routers.values():
+            for name, key, lifetime in _OPTIONS:
+                known[name] = _merge(known[name], [], key, lifetime, now)
 
     def render(self, now: float) -> str:
         iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))

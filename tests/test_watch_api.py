@@ -8,6 +8,7 @@ import pytest
 import db
 import yt_api
 import yt_policy
+from services import youtube_watch
 
 CH = "UC_x5XG1OV2P6uZZ5FSM9Ttw"
 VID, VID2, SHORT, FOREIGN = "aqz-KE-bpKQ", "YE7VzlLtp-4", "shortAAAAAA", "dQw4w9WgXcQ"
@@ -48,6 +49,7 @@ def test_me_answers_for_anyone_and_explains_the_address(kid):
     body = kid["client"].get("/watch/api/v1/me").get_json()
     assert body["known"] and body["stage"] == "curated" and body["bump_ok"]
     assert body["origin_ok"] is False and body["watch_url"] == "https://optigate.home/watch"
+    assert body["integrations"]["youtube"] == {"available": True, "reason": None, "blocked_by": None}
 
     at_home = kid["client"].get("/watch/api/v1/me", base_url="https://optigate.home").get_json()
     assert at_home["origin_ok"] is True
@@ -419,6 +421,14 @@ def test_the_home_page_sorts_videos_from_all_channels_by_date(kid):
     assert ids("?sort=oldest") == [VID, VID2]
 
 
+@pytest.mark.parametrize("page", ["%C2%B2", "9" * 40, "-1"], ids=["superscript", "huge", "negative"])
+def test_a_page_number_that_isnt_one_is_the_first_page(kid, page):
+    """internal #463: `?page=²` passed str.isdigit() and int() raised, a 500."""
+    response = kid["client"].get(f"/watch/api/v1/catalog/search?q=video&page={page}")
+
+    assert response.status_code == 200
+
+
 def test_the_video_lists_load_a_page_at_a_time_and_the_home_page_has_the_totals(kid, monkeypatch):
     """internal #154: every list returns one page and the next page's number."""
     from services import youtube_watch
@@ -551,12 +561,31 @@ def test_a_channel_approved_for_shorts_only_shows_just_its_shorts(kid):
     _exec("UPDATE yt_channels SET include_videos = 0, include_shorts = 1")
     body = client.get("/watch/api/v1/catalog").get_json()
     assert body["recent"] == [] and [v["video_id"] for v in body["shorts"]] == [SHORT]
-    assert [v["video_id"] for v in client.get(f"/watch/api/v1/channels/{CH}").get_json()["videos"]] == [SHORT]
+    shorts_url = f"/watch/api/v1/channels/{CH}?list=shorts"
+    assert client.get(f"/watch/api/v1/channels/{CH}").get_json()["videos"] == []
+    assert [v["video_id"] for v in client.get(shorts_url).get_json()["videos"]] == [SHORT]
     status = client.get(f"/watch/api/v1/videos/{VID}").get_json()
     assert (status["playable"], status["reason"]) == (False, "yt_video_not_included")
     # The person's own Shorts option still applies: off means nothing from this channel.
     _exec("UPDATE users SET yt_include_shorts = 0")
-    assert client.get(f"/watch/api/v1/channels/{CH}").get_json()["videos"] == []
+    assert client.get(shorts_url).get_json()["videos"] == []
+
+
+def test_a_channel_page_splits_videos_and_shorts_and_lists_its_favorites(kid):
+    client = kid["client"]
+    _exec("UPDATE users SET yt_include_shorts = 1")
+    _exec("UPDATE yt_channels SET include_shorts = 1")
+    url = f"/watch/api/v1/channels/{CH}"
+
+    assert {v["video_id"] for v in client.get(url).get_json()["videos"]} == {VID, VID2}
+    assert [v["video_id"] for v in client.get(f"{url}?list=shorts").get_json()["videos"]] == [SHORT]
+    assert client.get(f"{url}?list=nope").status_code == 404
+
+    _post(client, "/watch/api/v1/favorites", {"video_id": VID2, "favorite": True})
+    summary = client.get(f"{url}/summary").get_json()
+    assert summary["counts"] == {"videos": 2, "shorts": 1}
+    assert [v["video_id"] for v in summary["favorites"]] == [VID2] and summary["favorites"][0]["favorite"] is True
+    assert client.get("/watch/api/v1/channels/UCnope/summary").status_code == 404
 
 
 LIVE, SOON, PAST = "liveAAAAAAA", "soonAAAAAAA", "pastAAAAAAA"
@@ -581,7 +610,7 @@ def test_live_streams_show_nowhere_until_the_channels_switch_is_on(kid):
 
 def test_live_now_is_on_the_home_page_and_recordings_are_with_the_videos(kid):
     _streams()
-    _exec("UPDATE yt_channels SET include_live = 1")
+    _exec("INSERT INTO yt_live_access (channel_id, everyone) VALUES (?, 1)", (CH,))
     client = kid["client"]
 
     body = client.get("/watch/api/v1/catalog").get_json()
@@ -619,7 +648,155 @@ def _q_setting(key):
 
 def test_a_stream_on_air_has_no_place_to_carry_on_from(kid):
     _streams()
-    _exec("UPDATE yt_channels SET include_live = 1")
+    _exec("INSERT INTO yt_live_access (channel_id, everyone) VALUES (?, 1)", (CH,))
     client = kid["client"]
     _post(client, "/watch/api/v1/events", {"video_id": LIVE, "event": "pause", "position": 600})
     assert client.get(f"/watch/api/v1/videos/{LIVE}").get_json()["resume_seconds"] == 0
+
+
+# ---- a link pasted on the Kids Check page ----
+
+KIDS_HEADERS = {"X-OptiGate-Kids": "1"}
+OTHER_CH = "UCabcdefghijklmnopqrstuv"
+
+
+@pytest.fixture
+def check(kid):
+    import kids_page
+
+    kids_page._CHECK_LIMITER.clear("127.0.0.1")
+    _exec("INSERT INTO settings (key, value) VALUES ('yt_api_key', ?)", ("AIza" + "k" * 35,))
+    return lambda site: kid["client"].post("/kids/api/v1/check", json={"site": site}, headers=KIDS_HEADERS).get_json()
+
+
+def _youtube_knows(monkeypatch, looked_up: list):
+    def resolve(conn, video_id):
+        looked_up.append(video_id)
+        conn.execute("INSERT INTO yt_videos (video_id, channel_id, channel_title, title, embeddable, last_synced_at) "
+                     "VALUES (?, ?, 'Other', 'Robots', 1, ?)", (video_id, OTHER_CH, db.now_iso()))
+        return conn.execute("SELECT * FROM yt_videos WHERE video_id = ?", (video_id,)).fetchone()
+
+    monkeypatch.setattr(yt_api, "resolve_video", resolve)
+
+
+def test_a_pasted_link_to_a_known_video_is_answered_without_a_lookup(check, monkeypatch):
+    monkeypatch.setattr(yt_api, "resolve_video", lambda *a: pytest.fail("a known video needs no lookup"))
+
+    approved = check(f"https://www.youtube.com/watch?v={VID}&t=30")["youtube"]
+    assert approved["problem"] is None
+    assert approved["video"] == {
+        "video_id": VID, "title": f"Video {VID}", "channel_id": CH, "channel_title": "Blender", "thumbnail_url": None,
+        "approved": True, "requested": False, "channel_approved": True, "channel_requested": False,
+    }
+    assert check("games.example")["youtube"] is None, "only a YouTube video link"
+
+
+def test_a_pasted_link_to_a_new_video_uses_one_of_the_days_searches(kid, check, monkeypatch):
+    looked_up = []
+    _youtube_knows(monkeypatch, looked_up)
+    _exec("UPDATE users SET yt_search_daily_limit = 1")
+
+    first = check(f"youtu.be/{FOREIGN}")["youtube"]["video"]
+    assert (first["title"], first["approved"], first["channel_approved"]) == ("Robots", False, False)
+    assert check(f"https://m.youtube.com/shorts/{FOREIGN}")["youtube"]["video"]["video_id"] == FOREIGN
+    assert looked_up == [FOREIGN], "looked up once, then known"
+
+    search = kid["client"].get("/watch/api/v1/me").get_json()["search"]
+    assert search["remaining_today"] == 0 and search["today"] == [], "spent, but not a search to open again"
+    conn = db.get_conn()
+    try:
+        assert tuple(conn.execute("SELECT reason, path FROM access_log").fetchone()) == (
+            "yt_link", f"/watch?v={FOREIGN}")
+    finally:
+        conn.close()
+
+    refused = check("https://youtu.be/YE7VzlLtp-5")["youtube"]
+    assert refused["video"] is None and refused["problem"]["code"] == "watch.link.limit"
+
+
+def test_a_pasted_link_cannot_be_looked_up_without_search(check, monkeypatch):
+    monkeypatch.setattr(yt_api, "resolve_video", lambda *a: pytest.fail("search is off"))
+    _exec("UPDATE users SET yt_search_enabled = 0")
+    assert check(f"youtu.be/{FOREIGN}")["youtube"]["problem"]["code"] == "watch.link.unavailable"
+
+
+def test_a_pasted_link_to_a_blocked_or_missing_video_says_so(check, monkeypatch):
+    monkeypatch.setattr(yt_api, "resolve_video", lambda *a: None)
+    assert check(f"youtu.be/{FOREIGN}")["youtube"]["problem"]["code"] == "watch.link.not_found"
+
+    _exec("INSERT INTO yt_blocked (kind, target_id, title, created_at) VALUES ('channel', ?, 'Blender', ?)",
+          (CH, db.now_iso()))
+    assert check(f"youtu.be/{VID}")["youtube"]["problem"]["code"] == "watch.link.blocked"
+
+
+def test_a_pasted_link_asks_for_the_video_or_its_channel_without_the_certificate(kid, check, monkeypatch):
+    """Asking needs no certificate (owner decision 2026-10-29): only watching does."""
+    _youtube_knows(monkeypatch, [])
+    _exec("UPDATE devices SET bump_enabled = 0")
+    check(f"youtu.be/{FOREIGN}")
+    ask = lambda kind, target: kid["client"].post(  # noqa: E731
+        "/kids/api/v1/youtube/requests", json={"kind": kind, "target_id": target}, headers=KIDS_HEADERS)
+
+    assert ask("video", FOREIGN).status_code == 201
+    assert ask("channel", OTHER_CH).status_code == 201
+    assert ask("live", OTHER_CH).status_code == 400, "only a video or a channel"
+    assert ask("video", VID).get_json()["error"]["code"] == "watch.request.already_approved"
+    answer = check(f"youtu.be/{FOREIGN}")["youtube"]["video"]
+    assert answer["requested"] and answer["channel_requested"]
+
+    _exec("UPDATE users SET youtube_stage = 'kids'")
+    assert check(f"youtu.be/{FOREIGN}")["youtube"] is None, "only with Curated YouTube"
+    assert ask("video", FOREIGN).get_json()["error"]["code"] == "kids.youtube.off"
+
+
+# ---- why a video didn't play: Restricted Mode (internal #336) ----
+
+def _embed_row(device_id, reason, video_id=VID, *, domain="www.youtube-nocookie.com", secs_ago=30):
+    _exec("INSERT INTO access_log (ts, username, domain, path, series_id, allowed, reason, device_id) "
+          "VALUES (?, 'kid', ?, ?, ?, 1, ?, ?)",
+          (db.iso_secs_ago(secs_ago), domain, f"/embed/{video_id}", video_id, reason, device_id))
+
+
+def _restricted_pair(device_id, video_id=VID, secs_ago=30):
+    """What the proxy writes for a video opened at Restricted Mode's address."""
+    _embed_row(device_id, "yt_channel_approved", video_id, secs_ago=secs_ago)
+    _embed_row(device_id, "yt_restricted_mode", video_id, domain="restrictmoderate.youtube.com", secs_ago=secs_ago)
+
+
+def _problem(kid, video_id=VID):
+    return kid["client"].get(f"/watch/api/v1/videos/{video_id}/problem")
+
+
+def test_a_failed_video_is_explained_when_the_device_opened_it_through_restricted_mode(kid):
+    assert _problem(kid).get_json() == {"video_id": VID, "restricted_mode": False}
+    _restricted_pair(kid["device_id"])
+    assert _problem(kid).get_json() == {"video_id": VID, "restricted_mode": True}
+    # Any video: a repeated tap of another one writes no row of its own.
+    assert _problem(kid, VID2).get_json()["restricted_mode"] is True
+
+
+def test_a_later_video_at_youtubes_usual_address_ends_it(kid):
+    _restricted_pair(kid["device_id"], secs_ago=60)
+    _embed_row(kid["device_id"], "yt_channel_approved", VID2, secs_ago=10)
+    assert _problem(kid).get_json()["restricted_mode"] is False
+
+
+@pytest.mark.parametrize("reason", ["yt_bad_referer", "yt_unapproved_play"])
+def test_rows_that_dont_say_which_address_was_used_leave_it_as_it_was(kid, reason):
+    _restricted_pair(kid["device_id"], secs_ago=60)
+    _embed_row(kid["device_id"], reason, VID2, secs_ago=10)
+    assert _problem(kid).get_json()["restricted_mode"] is True
+
+
+def test_restricted_mode_seen_long_ago_or_on_another_device_says_nothing(kid):
+    _restricted_pair(kid["device_id"], secs_ago=youtube_watch.RESTRICTED_MODE_WINDOW_SECONDS + 60)
+    other = _exec("INSERT INTO devices (mac_address, created_at) VALUES ('02:00:00:00:00:09', ?)", (db.now_iso(),))
+    _restricted_pair(other)
+    assert _problem(kid).get_json()["restricted_mode"] is False
+
+
+def test_the_problem_check_is_for_curated_viewers_and_real_video_ids(kid):
+    assert _problem(kid, "not-a-video-id-at-all").status_code == 404
+    _exec("UPDATE users SET youtube_stage = NULL")
+    resp = _problem(kid)
+    assert resp.status_code == 403 and resp.get_json()["error"]["code"] == "watch.not_curated"

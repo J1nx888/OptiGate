@@ -8,7 +8,7 @@ import { renderPage } from '@/test/renderWithProviders';
 import { BackLink } from './BackLink';
 
 describe('BackLink', () => {
-  it('?from=user:3 shows "Back to user Alex" before the list link', async () => {
+  it('?from=user:3 shows "Back to child Alex" before the list link', async () => {
     let asked: string | null = null;
     server.use(
       http.get('/api/v1/lookups/origin', ({ request }) => {
@@ -20,7 +20,7 @@ describe('BackLink', () => {
       path: '/devices/7?from=user:3',
       pattern: '/devices/:deviceId',
     });
-    const back = await screen.findByRole('link', { name: '← Back to user Alex' });
+    const back = await screen.findByRole('link', { name: '← Back to child Alex' });
     expect(back).toHaveAttribute('href', '/users/3');
     expect(screen.getByRole('link', { name: '← All devices' })).toHaveAttribute('href', '/devices');
     expect(asked).toBe('user:3');

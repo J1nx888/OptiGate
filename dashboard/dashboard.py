@@ -8,7 +8,7 @@ here: the app and its security headers, the Origin check, the public
 routes (the kid-facing /blocked page, /ca-cert, /sw.js), the redirects
 that keep old classic-interface bookmarks working, bootstrap, and main().
 
-Auth: the API's own session sign-in (webapi/auth.py, admin_sessions.py)
+Auth: the API's own session sign-in (webapi/auth_routes.py, admin_sessions.py)
 against the admin credentials stored in `settings` (bootstrapped once from
 DASHBOARD_USER/DASHBOARD_PASSWORD on first run, editable from Settings
 afterward). /ca-cert is deliberately unauthenticated -- it's a public
@@ -16,10 +16,13 @@ certificate, not a secret, and every client device needs to fetch it.
 """
 from __future__ import annotations
 
+import io
 import logging
 import os
 import secrets
+import select
 import sys
+import threading
 import time
 from pathlib import Path
 from urllib.parse import urlparse
@@ -34,26 +37,36 @@ import category_catalog_sync
 import dashboard_tls
 import db
 import diagnostic_poller_status
+import nic_live_recorder
 import host_tuning_status
 import device_performance
 import ipv6_watch
+import alert_sender
+import safety_sweep
+import safety_transcriber
 import schedule_coverage
-import rate_limit
-import stored_secrets
 import spa_host
 from kids_front import KidsFront
 from ca_download import CaDownload
 from household_origins import HouseholdOrigins
 import system_events
 import kids_page
+import managed_api
 import watch_page
 import webapi
-from services.kid_home import KidsDashboardLink
-from services.report import UNAPPROVABLE_REASONS
-from services import settings as settings_service
+from services.kid_home import AskLimits, KidsDashboardLink
+from services.managed_app import UPLOAD_LIMIT_BYTES
+from services.phone_wake import PhoneWake
+from services.recent_denials import RecentDenials
+from services.report import UNAPPROVABLE_REASONS, block_page_text
+from services.result import ServiceError
+from services.settings_accounts import StartupSecrets
+from services.settings_ca import CaPaths, CaStore
 from services import ui_links
 from webapi import context as api_context
 from webapi import errors as api_errors
+from webapi.sign_in_limits import AdminSignInLimits
+from webapi.stored_id import StoredIdConverter
 
 CA_CERT_PATH = CaDownload().file
 # Not independently configurable via its own env var in docker-compose.yml
@@ -67,22 +80,33 @@ CA_KEY_PATH = Path(os.environ.get("OG_CA_KEY_PATH", str(CA_CERT_PATH.parent / "c
 log = logging.getLogger("dashboard")
 
 app = Flask(__name__)
-# Global backstop against a huge request body. The largest legitimate
-# upload is a backup zip, capped at services/settings.BACKUP_UPLOAD_MAX_BYTES
-# (50 MB) by the restore itself; this only stops something far larger from
-# ever being buffered (the internal planning notes).
-app.config["MAX_CONTENT_LENGTH"] = 64 * 1024 * 1024
+app.url_map.converters["int"] = StoredIdConverter
+# The largest request body an admin route takes, a filter list's own rules
+# (services/filter_lists.RULES_MAX_KIB) with room to spare. The restore and
+# app upload routes raise their own; the kids' paths lower it
+# (kids_front.py). dashboard-tls refuses more before the app reads it
+# (internal #463).
+ADMIN_MAX_BODY_BYTES = 8 * 1024 * 1024
+app.config["MAX_CONTENT_LENGTH"] = ADMIN_MAX_BODY_BYTES
 
 # First, ahead of every other check: nothing but the kids' paths answers
 # a request that came in through port 443.
 KidsFront().guard(app)
 
 
+def _origin_host(value: str) -> str | None:
+    """The host and port of an Origin or Referer header; None for a malformed one."""
+    try:
+        return urlparse(value).netloc
+    except ValueError:
+        return None
+
+
 @app.before_request
 def _reject_cross_origin_writes():
     """Lightweight CSRF guard, the outer layer in front of the API's own
     (a SameSite=Strict session cookie and the X-CSRF-Token header,
-    webapi/auth.py). Browsers always send an Origin header on a
+    webapi/guards.py). Browsers always send an Origin header on a
     cross-site write; reject any whose Origin (or, failing that, Referer)
     host isn't this dashboard. A request carrying neither header is a
     non-browser client (curl, a script) with no ambient credentials to
@@ -93,7 +117,7 @@ def _reject_cross_origin_writes():
     for header in ("Origin", "Referer"):
         value = request.headers.get(header)
         if value:
-            if urlparse(value).netloc != request.host:
+            if _origin_host(value) != request.host:
                 return Response("Cross-origin request blocked.", 403)
             return None
     return None
@@ -158,20 +182,6 @@ def bootstrap_admin() -> None:
                     file=sys.stderr, flush=True,
                 )
         db.set_setting_if_absent(conn, "local_network", os.environ.get("LOCAL_NETWORK", "192.168.1.0/24"))
-        db.set_setting_if_absent(conn, "secret_key", secrets.token_hex(32))
-        # AdGuard connection settings, for the Settings page's "Check for
-        # filter updates now" button (common/adguard_client.py) -- seeded
-        # from the same env vars docker-compose.yml passes to the adguard
-        # service itself, so a matching ADGUARD_PASSWORD in .env "just
-        # works" without a second manual entry. If ADGUARD_PASSWORD was
-        # left blank there (adguard/entrypoint.sh auto-generates one in
-        # that case, printed only to that container's own logs), this
-        # stays blank too -- the Settings page below explains that and
-        # lets an admin paste that generated password in by hand, same
-        # as the dashboard's own admin login is editable after the fact.
-        db.set_setting_if_absent(conn, "adguard_url", os.environ.get("ADGUARD_URL", ""))
-        db.set_setting_if_absent(conn, "adguard_username", os.environ.get("ADGUARD_USERNAME", "admin"))
-        stored_secrets.set_secret_if_absent(conn, "adguard_password", os.environ.get("ADGUARD_PASSWORD", ""))
         # Default IANA time zone new schedules are created with -- each
         # schedule still stores its OWN time_zone once created (see
         # common/db.py's schedules table comment), so changing this later
@@ -179,7 +189,7 @@ def bootstrap_admin() -> None:
         # NOT seeded with a hardcoded "UTC" fallback here -- this runs at
         # container boot, with no browser/request in scope to detect a real
         # time zone from, so hardcoding UTC would always win over the
-        # Settings page's own browser-side auto-detect (HouseholdCards.tsx,
+        # Settings page's own browser-side auto-detect (useDetectedTimeZone.ts,
         # keyed on the API's household_time_zone_unset) the first time an
         # admin loads it. Left absent unless HOUSEHOLD_TIME_ZONE is
         # explicitly set in .env; the services' own get_setting(..., "UTC")
@@ -190,7 +200,7 @@ def bootstrap_admin() -> None:
         # SafeSearch/Restricted Mode defaults OFF -- an admin opts in
         # explicitly from Settings, since this changes real search-engine
         # behavior network-wide the moment it's turned on (see
-        # controller/adguard_sync.py's sync_safesearch() docstring).
+        # controller/dns_policy.py PolicyCompiler._safesearch()).
         db.set_setting_if_absent(conn, "safesearch_enabled", "0")
         # ARP-poisoning stall diagnostic tracking (controller/
         # arp_stall_detector.py, OptiGate#25) defaults ON -- idle/asleep
@@ -210,15 +220,10 @@ def bootstrap_admin() -> None:
 
 
 # Rate-limits the admin sign-in (POST /api/v1/auth/login, through Deps
-# below) against brute-force credential guessing -- the whole admin API
-# sits behind it, reachable by anyone with network access to the
-# dashboard port. Reuses
-# common/rate_limit.py, but as a SEPARATE instance from
-# captive_portal_server.py's own limiter, deliberately: different network
-# surfaces (this dashboard's bind address/port vs. the portal's :3131,
-# reachable by different populations of devices), so a flood against one
-# should never exhaust the other's budget.
-_ADMIN_LOGIN_LIMITER = rate_limit.RateLimiter(max_attempts=5, window_seconds=60.0)
+# below) and every admin-password re-check against brute-force guessing.
+# Separate from captive_portal_server.py's own limiters, deliberately: a
+# flood against one surface should never exhaust the other's budget.
+_ADMIN_SIGN_IN_LIMITS = AdminSignInLimits.standard()
 
 # Caps how much of an attacker-controlled username this module will ever
 # write into system_events.message -- see captive_portal_server.py's own
@@ -259,10 +264,11 @@ def service_worker():
 
 @app.route(CaDownload.PATH)
 def ca_cert():
-    if not CA_CERT_PATH.exists():
+    certificate = CaDownload(CA_CERT_PATH).body()
+    if certificate is None:
         return Response(CaDownload.MISSING, 404)
     return send_file(
-        CA_CERT_PATH, mimetype=CaDownload.CONTENT_TYPE,
+        io.BytesIO(certificate), mimetype=CaDownload.CONTENT_TYPE,
         as_attachment=True, download_name=CaDownload.FILENAME,
     )
 
@@ -283,6 +289,7 @@ p{font-size:.92rem;opacity:.75;}
 button{margin-top:1.25rem;padding:.6rem 1.4rem;border-radius:8px;border:none;background:#2f6fed;
 color:#fff;font-size:.92rem;font-weight:600;cursor:pointer;font-family:inherit;}
 .sent{margin-top:1.25rem;font-size:.88rem;color:#15803d;font-weight:600;}
+.refused{margin-top:1.25rem;font-size:.88rem;font-weight:600;opacity:1;}
 .kids{margin-top:1.75rem;}
 </style></head><body>
 <div class='icon'>
@@ -290,15 +297,17 @@ color:#fff;font-size:.92rem;font-weight:600;cursor:pointer;font-family:inherit;}
 stroke-linecap='round' stroke-linejoin='round'><path d='M12 3l8 3.5v5.2c0 4.7-3.2 8.6-8 9.8
 -4.8-1.2-8-5.1-8-9.8V6.5L12 3z'/></svg>
 </div>
-{% if row and row.reason == 'yt_bad_referer' %}
-<h1>This video didn't start properly.</h1>
-<p>Go back and tap the video again.</p>
+{% if page_text %}
+<h1>{{ page_text[0] }}</h1>
+<p>{{ page_text[1] }}</p>
 {% else %}
 <h1>This site or show isn't approved.</h1>
 <p>Ask a parent to check the dashboard if you think this should be allowed.</p>
 {% endif %}
 {% if row and row.approval_requested_at %}
 <p class="sent">Request sent -- a parent will see this on the dashboard.</p>
+{% elif refusal %}
+<p class="refused">{{ refusal }}</p>
 {% elif row and can_ask %}
 <form method="post" action="{{ url_for('request_approval') }}">
   <input type="hidden" name="log_id" value="{{ row.id }}">
@@ -311,6 +320,14 @@ for.</p>
 {% endif %}
 </body></html>
 """
+
+# Why the page's button didn't send a request, by the ?ask= it was sent
+# back with; only these texts are ever shown.
+BLOCKED_ASK_LIMIT = "limit"
+BLOCKED_ASK_REFUSALS = {
+    AskLimits.DECLINED: "A parent already said no to this. You can ask again later.",
+    BLOCKED_ASK_LIMIT: "You have a lot of requests waiting. Wait for a parent to answer some first.",
+}
 
 # How long after a denial the /blocked page will still offer to attach a
 # "Request approval" click to it. Generous enough for a slow device/redirect,
@@ -326,23 +343,35 @@ BLOCKED_REQUEST_LOOKBACK_SECONDS = 30
 # when it finds nothing.
 BLOCKED_ROW_SETTLE_SECONDS = 0.4
 BLOCKED_ROW_WAIT_SECONDS = 0.9
+BLOCKED_ROW_POLL_SECONDS = 0.1
+# Each waiting page holds one of the dashboard's few threads, so only this
+# many wait at once; any more look straight away (internal #463: a device asking
+# for the page several times a second stalled the admin app).
+BLOCKED_PAGE_WAITERS = 2
+_BLOCKED_PAGE_WAITS = threading.BoundedSemaphore(BLOCKED_PAGE_WAITERS)
 
 
-def _latest_denial(conn, client_ip):
-    deadline = time.monotonic() + BLOCKED_ROW_WAIT_SECONDS
-    time.sleep(BLOCKED_ROW_SETTLE_SECONDS)
+def _denial_to_show(conn, client_ip):
+    if not _BLOCKED_PAGE_WAITS.acquire(blocking=False):
+        return _recent_denial(conn, client_ip)
 
-    while True:
-        row = conn.execute(
-            "SELECT * FROM access_log WHERE allowed = 0 AND user_id IS NOT NULL AND ip_address = ? AND ts >= ? "
-            "ORDER BY id DESC LIMIT 1",
-            (client_ip, db.iso_secs_ago(BLOCKED_REQUEST_LOOKBACK_SECONDS)),
-        ).fetchone()
+    try:
+        deadline = time.monotonic() + BLOCKED_ROW_WAIT_SECONDS
+        time.sleep(BLOCKED_ROW_SETTLE_SECONDS)
 
-        if row is not None or time.monotonic() >= deadline:
-            return row
+        while True:
+            row = _recent_denial(conn, client_ip)
 
-        time.sleep(0.1)
+            if row is not None or time.monotonic() >= deadline:
+                return row
+
+            time.sleep(BLOCKED_ROW_POLL_SECONDS)
+    finally:
+        _BLOCKED_PAGE_WAITS.release()
+
+
+def _recent_denial(conn, client_ip):
+    return RecentDenials(conn, client_ip, since=db.iso_secs_ago(BLOCKED_REQUEST_LOOKBACK_SECONDS)).for_block_page()
 
 
 @app.route("/blocked")
@@ -366,7 +395,7 @@ def blocked():
     # there, as /watch and /kids do.
     if KidsFront().admin_front_passed_this_request():
         return redirect(HouseholdOrigins.for_household(conn).blocked_page, code=302)
-    row = _latest_denial(conn, request.remote_addr)
+    row = _denial_to_show(conn, request.remote_addr)
     # A recognized device also gets the way to the Kids Dashboard, which
     # knows why and keeps what was asked for (internal #210).
     kids_link = KidsDashboardLink.for_client(conn, request.remote_addr)
@@ -375,6 +404,8 @@ def blocked():
     can_ask = row is not None and row["reason"] not in UNAPPROVABLE_REASONS
     return render_template_string(
         BLOCKED_BODY, row=row, can_ask=can_ask, kids_url=kids_link.url if kids_link else None,
+        refusal=BLOCKED_ASK_REFUSALS.get(request.args.get("ask", "")),
+        page_text=block_page_text(conn, row) if row is not None else None,
     ), 403
 
 
@@ -396,14 +427,24 @@ def request_approval():
     if KidsFront().admin_front_passed_this_request():
         return redirect(HouseholdOrigins.for_household(conn).blocked_page, code=303)
     row = conn.execute(
-        "SELECT id, reason FROM access_log WHERE id = ? AND allowed = 0 AND approval_requested_at IS NULL "
-        "AND ip_address = ?",
+        "SELECT id, reason, domain, series_id, user_id, device_id FROM access_log "
+        "WHERE id = ? AND allowed = 0 AND approval_requested_at IS NULL AND ip_address = ?",
         (log_id, request.remote_addr),
     ).fetchone()
-    if row is not None and row["reason"] not in UNAPPROVABLE_REASONS:
-        conn.execute(
-            "UPDATE access_log SET approval_requested_at = ? WHERE id = ?", (db.now_iso(), log_id)
-        )
+    if row is None or row["reason"] in UNAPPROVABLE_REASONS:
+        return redirect(url_for("blocked"))
+
+    # The Kids Dashboard's own limits (internal #463).
+    limits = AskLimits.of(conn, row["user_id"], row["device_id"])
+    state = limits.state(row["domain"], row["series_id"])
+    if state == AskLimits.DECLINED:
+        return redirect(url_for("blocked", ask=AskLimits.DECLINED))
+    if state == AskLimits.CAN:
+        try:
+            limits.refuse_over_the_limit()
+        except ServiceError:
+            return redirect(url_for("blocked", ask=BLOCKED_ASK_LIMIT))
+        conn.execute("UPDATE access_log SET approval_requested_at = ? WHERE id = ?", (db.now_iso(), log_id))
         conn.commit()
     return redirect(url_for("blocked"))
 
@@ -437,7 +478,7 @@ def _current_admin_session():
 # module owns; lambdas read module globals at call time so monkeypatched
 # values (tests) are honoured.
 app.extensions["optigate"] = api_context.Deps(
-    login_limiter=_ADMIN_LOGIN_LIMITER,
+    sign_in_limits=_ADMIN_SIGN_IN_LIMITS,
     log_failed_login=_log_failed_admin_login,
     ca_paths=lambda: (CA_CERT_PATH, CA_KEY_PATH),
     current_session=_current_admin_session,
@@ -447,25 +488,24 @@ api_errors.install_app_handlers(app)
 spa_host.register(app)
 watch_page.register(app)
 kids_page.register(app)
+managed_api.register(app)
 
 db.init_db()  # once per process, not per request -- see get_db()'s own comment above
 bootstrap_admin()
-
-_boot_conn = db.get_conn()
-app.secret_key = db.get_setting(_boot_conn, "secret_key") or secrets.token_hex(32)
-_boot_conn.close()
+# No app.secret_key: nothing uses Flask's signed session (sign-in has its
+# own sessions table since 20c), so none is made (internal #463).
 
 
-def _switch_adguard_account_at_startup() -> None:
+def _check_stored_secrets_at_startup() -> None:
     """Once per dashboard start, never blocking it: encrypts stored secrets
     still in plain text and says when a first-run password is still in the
-    environment (internal #176), runs ensure_separate_adguard_account() (internal #81),
-    and hands AdGuard its login again if AdGuard rejects it."""
+    environment (internal #176)."""
     try:
         conn = db.get_conn()
         try:
-            settings_service.encrypt_stored_secrets(conn)
-            left = settings_service.leftover_first_run_passwords(conn, os.environ)
+            startup_secrets = StartupSecrets(conn)
+            startup_secrets.encrypt()
+            left = startup_secrets.leftover_first_run_passwords(os.environ)
             if left:
                 message = (
                     f"{' and '.join(left)} still set in .env, where nothing reads "
@@ -480,12 +520,32 @@ def _switch_adguard_account_at_startup() -> None:
                     (db.iso_secs_ago(86400),),
                 ).fetchone():
                     system_events.log_event(conn, "first_run_passwords", "info", message)
-            if not settings_service.ensure_separate_adguard_account(conn):
-                settings_service.rehand_adguard_login_if_rejected(conn)
         finally:
             conn.close()
     except Exception:  # noqa: BLE001 -- best effort, see docstring
-        log.exception("start-up credential housekeeping failed")
+        log.exception("start-up stored-secrets check failed")
+
+
+def _clean_ca_certificate_at_startup() -> None:
+    """Once per dashboard start, never blocking it: takes a private key out of the certificate file an
+    earlier version stored whole, and says so on Events (internal #819)."""
+    try:
+        conn = db.get_conn()
+        try:
+            CaStore(CaPaths(CA_CERT_PATH, CA_KEY_PATH)).take_out_private_key(conn)
+        finally:
+            conn.close()
+    except Exception:  # noqa: BLE001 -- best effort, /ca-cert is clean either way
+        log.exception("start-up CA certificate check failed")
+
+
+# The pages' and APIs' own threads; the phones' held connections
+# (services/phone_wake.py) get theirs on top.
+DASHBOARD_THREADS = 8
+
+# Open connections, most of them idle. Waitress takes no more at its limit, 100 by default, which three
+# addresses could fill at the 40 the fronts let each have (dashboard-tls/*.cfg, internal #819).
+CONNECTION_LIMIT = 500
 
 
 def _waitress_options(host: str, port: int) -> dict:
@@ -502,11 +562,16 @@ def _waitress_options(host: str, port: int) -> dict:
     return {
         "host": host,
         "port": port,
-        "threads": 8,
+        "threads": DASHBOARD_THREADS + PhoneWake.MAX_WAITING,
+        "connection_limit": CONNECTION_LIMIT,
+        # select() fails on a file number over 1023. Windows, where only the tests run, has no poll().
+        "asyncore_use_poll": hasattr(select, "poll"),
         "trusted_proxy": "127.0.0.1",
         "trusted_proxy_count": 1,
         "trusted_proxy_headers": {"x-forwarded-for", "x-forwarded-proto"},
         "clear_untrusted_proxy_headers": True,
+        # Waitress stores a whole body before Flask sees it, by default up to 1 GiB (internal #463).
+        "max_request_body_size": UPLOAD_LIMIT_BYTES,
     }
 
 
@@ -534,10 +599,13 @@ def main() -> None:
     if os.environ.get("DASHBOARD_URL"):
         import block_page_server
 
-        block_page_server.start(host="0.0.0.0", port=80)
-        print("block page server listening on http://0.0.0.0:80", file=sys.stderr, flush=True)
+        # A port already in use must not stop the dashboard itself (internal #463).
+        try:
+            block_page_server.start(host="0.0.0.0", port=80)
+            print("block page server listening on http://0.0.0.0:80", file=sys.stderr, flush=True)
+        except OSError as exc:
+            log.warning("block page server not started: %s", exc)
 
-        # A port already in use must not stop the dashboard itself.
         try:
             block_page_server.start_behind_front()
             print(
@@ -547,37 +615,16 @@ def main() -> None:
         except OSError as exc:
             log.warning("landing page server for kids-tls not started: %s", exc)
 
-        # One best-effort attempt at every dashboard start (not a retry
-        # loop -- AdGuard might not be up yet on a
-        # cold multi-container boot; the Settings page's own live status
-        # check, and simply re-saving the hostname form, both retry this
-        # on demand) means a fresh install self-heals without anyone
-        # needing to know this route even exists.
-        _boot_settings_conn = get_db()
-        try:
-            _problem = settings_service.sync_optigate_rewrite_now(_boot_settings_conn)
-            if _problem:
-                log.info("optigate.home rewrite not pushed at startup: %s", _problem)
-        except Exception:
-            # Best-effort, genuinely optional -- never let a bug or an
-            # unanticipated failure mode here take down dashboard
-            # startup entirely over a cosmetic DNS convenience feature.
-            log.exception("optigate.home rewrite push at startup failed unexpectedly")
-        finally:
-            _boot_settings_conn.close()
+    _check_stored_secrets_at_startup()
+    _clean_ca_certificate_at_startup()
 
-    # Back-fills the Report page from AdGuard's query log: DNS-tier
-    # hard-denies that never reach a logging call otherwise (a hard-denied
-    # domain over HTTPS resolves to this box and nothing listens on 443),
-    # plus AdGuard-native blocks and routine allowed traffic. Not gated on
-    # DASHBOARD_URL any more (internal #124): only the hard-deny half needs the
-    # block-page IP, and the poller handles it being unset itself. See
-    # adguard_report_sync.py's own module docstring.
-    import adguard_report_sync
+    # The OptiGate DNS App's events (/config/dns/events) -> Report rows and
+    # device bindings, plus the Report's retention pruning (internal #104). See
+    # dns_report_sync.py's docstring.
+    import dns_report_sync
 
-    _switch_adguard_account_at_startup()
-    adguard_report_sync.start()
-    print("adguard report back-fill poller started", file=sys.stderr, flush=True)
+    dns_report_sync.DnsReportLoop().start()
+    print("dns report sync started", file=sys.stderr, flush=True)
 
     # The captive-portal login server nftables' own baseline rules
     # redirect unauthenticated_v4's plain-HTTP traffic to (see
@@ -590,11 +637,14 @@ def main() -> None:
     if not os.environ.get("CAPTIVE_PORTAL_DISABLED"):
         import captive_portal_server
 
-        captive_portal_server.start(host="0.0.0.0", port=3131)
-        print("captive portal server listening on http://0.0.0.0:3131", file=sys.stderr, flush=True)
+        try:
+            captive_portal_server.start(host="0.0.0.0", port=3131)
+            print("captive portal server listening on http://0.0.0.0:3131", file=sys.stderr, flush=True)
+        except OSError as exc:
+            log.warning("captive portal server not started: %s", exc)
 
     # Categories page's "Add category from catalog" picker -- unlike
-    # adguard_report_sync above, this has nothing to do with the block
+    # dns_report_sync above, this has nothing to do with the block
     # page and must work regardless of whether DASHBOARD_URL is set, so
     # it's unconditional. Deliberately started from dashboard (always
     # running), not controller/main.py's own category_fetch.run_loop()
@@ -607,11 +657,31 @@ def main() -> None:
     # Records a system event when the host's diagnostic poller stops or
     # comes back (see diagnostic_poller_status.py).
     diagnostic_poller_status.start()
+    nic_live_recorder.start()
     host_tuning_status.start()
     device_performance.start()
     ipv6_watch.start()
     schedule_coverage.start()
     print("diagnostic poller watcher started", file=sys.stderr, flush=True)
+
+    # The update notice: GitHub's newest release once a day, and how each
+    # upgrade the host's service ran ended (internal #749).
+    import update_watch
+
+    update_watch.UpdateWatch().start()
+    print("update watch started", file=sys.stderr, flush=True)
+
+    # Alerts on the children's devices (internal #265); idle while they are off.
+    alert_sender.start()
+    print("alert sender started", file=sys.stderr, flush=True)
+
+    # Deletes safety scanning's alerts and photos when their time is up (internal #534).
+    safety_sweep.start()
+    print("safety sweep started", file=sys.stderr, flush=True)
+
+    # Hands the safety worker one stored video at a time to transcribe (internal #534 step 4d).
+    safety_transcriber.start()
+    print("safety transcriber started", file=sys.stderr, flush=True)
 
     # The HTTPS certificate dashboard-tls serves on port 8787 -- issued
     # here because this process already holds the CA key (see

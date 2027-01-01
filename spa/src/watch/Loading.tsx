@@ -4,6 +4,8 @@ import Skeleton from '@mui/material/Skeleton';
 import Typography from '@mui/material/Typography';
 import { useTranslation } from 'react-i18next';
 
+import { GRID_COLUMNS } from './columns';
+
 const TILES = [0, 1, 2, 3, 4, 5, 6, 7];
 
 /** Grey video tiles shown while a list of videos is on its way, so a kid
@@ -21,11 +23,7 @@ export function VideoGridSkeleton({ count = 8, label }: { count?: number; label?
         sx={{
           display: 'grid',
           gap: 1.5,
-          gridTemplateColumns: {
-            xs: 'repeat(2, minmax(0, 1fr))',
-            sm: 'repeat(3, minmax(0, 1fr))',
-            md: 'repeat(4, minmax(0, 1fr))',
-          },
+          gridTemplateColumns: GRID_COLUMNS,
         }}
       >
         {TILES.slice(0, count).map((n) => (

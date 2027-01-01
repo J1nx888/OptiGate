@@ -12,6 +12,7 @@ import time
 import pytest
 
 import active_scan
+import db
 import identity
 
 MAC_A = "aa:bb:cc:dd:ee:01"
@@ -23,14 +24,21 @@ IP_3 = "192.168.1.12"
 
 
 # ============================================================
-# select_stale_bindings
+# StaleScan: which bindings
 # ============================================================
 
-def test_select_stale_bindings_returns_only_bindings_older_than_threshold(conn):
+def _nudged(monkeypatch, conn, limit):
+    sent = []
+    monkeypatch.setattr(active_scan, "nudge", sent.append)
+    active_scan.StaleScan(300, limit).run(conn)
+    return sent
+
+
+def test_a_scan_returns_only_bindings_older_than_threshold(conn, monkeypatch):
     identity.record_binding(conn, MAC_A, IP_1, source="rtnetlink", seen_at="2026-08-31T00:00:00Z")
     identity.record_binding(conn, MAC_B, IP_2, source="rtnetlink", seen_at="2026-08-31T13:59:00Z")
 
-    stale = active_scan.select_stale_bindings(conn, stale_after_seconds=300, limit=10)
+    stale = _nudged(monkeypatch, conn, limit=10)
 
     # IP_1 is hours stale; IP_2's last_seen_at is far too recent (this
     # runs "now", real wall-clock time is long after both timestamps,
@@ -42,36 +50,43 @@ def test_select_stale_bindings_returns_only_bindings_older_than_threshold(conn):
     assert IP_1 in stale
 
 
-def test_select_stale_bindings_excludes_fresh_bindings(conn):
-    import db
-
+def test_a_scan_excludes_fresh_bindings(conn, monkeypatch):
     identity.record_binding(conn, MAC_A, IP_1, source="rtnetlink", seen_at=db.iso_secs_ago(3600))
     identity.record_binding(conn, MAC_B, IP_2, source="rtnetlink", seen_at=db.iso_secs_ago(1))
 
-    stale = active_scan.select_stale_bindings(conn, stale_after_seconds=300, limit=10)
+    stale = _nudged(monkeypatch, conn, limit=10)
 
     assert stale == [IP_1]
 
 
-def test_select_stale_bindings_excludes_inactive_bindings(conn):
-    import db
-
+def test_a_scan_excludes_inactive_bindings(conn, monkeypatch):
     identity.record_binding(conn, MAC_A, IP_1, source="rtnetlink", seen_at=db.iso_secs_ago(3600))
     conn.execute("UPDATE device_bindings SET active = 0 WHERE ipv4_address = ?", (IP_1,))
 
-    assert active_scan.select_stale_bindings(conn, stale_after_seconds=300, limit=10) == []
+    assert _nudged(monkeypatch, conn, limit=10) == []
 
 
-def test_select_stale_bindings_respects_limit_oldest_first(conn):
-    import db
-
+def test_a_scan_respects_limit_oldest_first(conn, monkeypatch):
     identity.record_binding(conn, MAC_A, IP_1, source="rtnetlink", seen_at=db.iso_secs_ago(3000))
     identity.record_binding(conn, MAC_B, IP_2, source="rtnetlink", seen_at=db.iso_secs_ago(2000))
     identity.record_binding(conn, MAC_C, IP_3, source="rtnetlink", seen_at=db.iso_secs_ago(1000))
 
-    stale = active_scan.select_stale_bindings(conn, stale_after_seconds=300, limit=2)
+    stale = _nudged(monkeypatch, conn, limit=2)
 
     assert stale == [IP_1, IP_2], "expected the two oldest bindings, oldest first"
+
+
+def test_devices_that_never_answer_do_not_take_every_pass(conn, monkeypatch):
+    for age, (mac, ip) in enumerate([(MAC_C, IP_3), (MAC_B, IP_2), (MAC_A, IP_1)], start=1):
+        identity.record_binding(conn, mac, ip, source="rtnetlink", seen_at=db.iso_secs_ago(1000 * age))
+    sent = []
+    monkeypatch.setattr(active_scan, "nudge", sent.append)
+    scan = active_scan.StaleScan(300, 2)
+
+    scan.run(conn)
+    scan.run(conn)
+
+    assert sent == [IP_1, IP_2, IP_3, IP_1]
 
 
 # ============================================================
@@ -128,57 +143,49 @@ def test_nudge_swallows_a_synchronous_oserror(monkeypatch):
 
 
 # ============================================================
-# scan_once
+# StaleScan: nudging
 # ============================================================
 
-def test_scan_once_nudges_every_selected_stale_binding(conn, monkeypatch):
-    import db
-
+def test_a_scan_nudges_every_selected_stale_binding(conn, monkeypatch):
     identity.record_binding(conn, MAC_A, IP_1, source="rtnetlink", seen_at=db.iso_secs_ago(3600))
     identity.record_binding(conn, MAC_B, IP_2, source="rtnetlink", seen_at=db.iso_secs_ago(1))
     monkeypatch.setattr(active_scan.socket, "socket", lambda *a, **k: _FakeSocket())
 
-    nudged = active_scan.scan_once(conn, stale_after_seconds=300, limit=10)
+    nudged = active_scan.StaleScan(300, 10).run(conn)
 
     assert nudged == 1
     assert len(_FakeSocket.instances) == 1
     assert _FakeSocket.instances[0].sent[0][1] == (IP_1, active_scan._NUDGE_PORT)
 
 
-def test_scan_once_never_writes_device_bindings(conn, monkeypatch):
+def test_a_scan_never_writes_device_bindings(conn, monkeypatch):
     """This module only ever nudges -- see its own module docstring for
     why writing device_bindings is deliberately left to
     controller/discovery.py's own snapshot loop instead."""
-    import db
-
     identity.record_binding(conn, MAC_A, IP_1, source="rtnetlink", seen_at=db.iso_secs_ago(3600))
     monkeypatch.setattr(active_scan.socket, "socket", lambda *a, **k: _FakeSocket())
 
-    active_scan.scan_once(conn, stale_after_seconds=300, limit=10)
+    active_scan.StaleScan(300, 10).run(conn)
 
     row = conn.execute(
         "SELECT last_seen_at, source FROM device_bindings WHERE ipv4_address = ?", (IP_1,)
     ).fetchone()
-    assert row["source"] == "rtnetlink", "scan_once must not overwrite the binding's source"
+    assert row["source"] == "rtnetlink", "a scan must not overwrite the binding's source"
 
 
-def test_scan_once_returns_zero_when_nothing_is_stale(conn, monkeypatch):
-    import db
-
+def test_a_scan_returns_zero_when_nothing_is_stale(conn, monkeypatch):
     identity.record_binding(conn, MAC_A, IP_1, source="rtnetlink", seen_at=db.iso_secs_ago(1))
     monkeypatch.setattr(active_scan.socket, "socket", lambda *a, **k: _FakeSocket())
 
-    assert active_scan.scan_once(conn, stale_after_seconds=300, limit=10) == 0
+    assert active_scan.StaleScan(300, 10).run(conn) == 0
     assert _FakeSocket.instances == []
 
 
 # ============================================================
-# run_loop -- wiring scan_once() into a background PeriodicTask
+# run_loop -- wiring StaleScan into a background PeriodicTask
 # ============================================================
 
 def test_run_loop_calls_scan_repeatedly(conn, monkeypatch, wait_until):
-    import db
-
     identity.record_binding(conn, MAC_A, IP_1, source="rtnetlink", seen_at=db.iso_secs_ago(3600))
     monkeypatch.setattr(active_scan.socket, "socket", lambda *a, **k: _FakeSocket())
 
@@ -188,7 +195,7 @@ def test_run_loop_calls_scan_repeatedly(conn, monkeypatch, wait_until):
     finally:
         task.stop()
 
-    assert len(_FakeSocket.instances) >= 2, "expected scan_once to run repeatedly on the interval"
+    assert len(_FakeSocket.instances) >= 2, "expected the scan to run repeatedly on the interval"
 
 
 def test_run_loop_stops_promptly(conn, monkeypatch, wait_until):
@@ -217,7 +224,7 @@ def test_run_loop_reports_errors_via_on_error_without_dying(conn, monkeypatch, w
     def _boom(*a, **k):
         raise RuntimeError("database is locked")
 
-    monkeypatch.setattr(active_scan, "scan_once", _boom)
+    monkeypatch.setattr(active_scan.StaleScan, "run", _boom)
 
     errors = []
     lock = threading.Lock()

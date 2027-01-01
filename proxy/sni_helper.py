@@ -5,11 +5,19 @@ Invoked four different ways from squid.conf (same script, different mode
 argument), each backing one ssl_bump rule, evaluated in this order:
 
     sni_helper.py trusted     -> OK if mode='trusted' (always spliced, unchecked)
-    sni_helper.py bump        -> OK if mode='bump' (always fully decrypted)
-    sni_helper.py splice      -> OK if mode='splice' AND this user may access it
-    sni_helper.py block_page  -> catch-all for everything else (unrecognized
-                                  domain, or a splice-mode domain this user
-                                  can't access). OK if the admin's
+    sni_helper.py bump        -> OK if mode='bump' (fully decrypted) -- except
+                                  an integration's own site (registry `Site`),
+                                  decrypted only for a device whose person
+                                  that integration is switched on for
+    sni_helper.py splice      -> OK if mode='splice' AND this user may access
+                                  it, for a domain with no row at all
+                                  (unconfigured: default-allow, as at the
+                                  DNS tier), or for an integration's own
+                                  site that isn't decrypted for this device
+                                  (passed untouched, as unconfigured)
+    sni_helper.py block_page  -> what splice refused: a splice-mode domain
+                                  this user can't access, or a device
+                                  OptiGate doesn't know. OK if the admin's
                                   block_page_mode setting is 'redirect' --
                                   this deliberately bumps (decrypts) just
                                   this one connection so a real HTTP deny
@@ -35,17 +43,19 @@ identity data the DNS tier relies on. There is no per-request login at
 this layer (an intercepted connection has no CONNECT handshake to
 challenge).
 
-'splice' mode logs every decision at this stage -- spliced connections are
-never decrypted, so this is the only point that traffic is ever observed at
-all. 'bump' mode and the 'block_page' bump-for-denial path both log richly
-at the HTTP layer instead (authz_helper.py, once decrypted). 'block_page'
-also logs a domain-only entry itself, but *only* for a genuinely
-unconfigured domain when not in 'redirect' mode -- otherwise that case
-would never be recorded anywhere. 'trusted' mode is never logged.
+'splice' mode logs every decision at this stage, refusals included --
+spliced connections are never decrypted, so this is the only point that
+traffic is ever observed at all. 'bump' mode logs at the HTTP layer
+instead (authz_helper.py, once decrypted), as does a connection
+'block_page' bumps to show the page. 'block_page' itself logs nothing:
+splice already logged the refusal it answers. 'trusted' mode is never
+logged.
 
 Each handler returns a Decision (common/access_log_writer.py): the verdict
 plus the rows to log. Squid is answered first; the rows are written
-afterwards, off this path (internal #166).
+afterwards, off this path (internal #166). Policy is read from the process's
+PolicySnapshot (common/policy_snapshot.py), rebuilt only after an edit
+(internal #184); identity is still read per request.
 """
 from __future__ import annotations
 
@@ -54,39 +64,62 @@ import sys
 
 sys.path.insert(0, "/opt/optigate")
 
-import db
 import device_identity
-import matching
+import integration_registry
+import policy_snapshot
+import proxy_request
 import squid_helper
-from access_log_writer import AccessLogEntry, Decision
+from access_log_writer import Decision
+from proxy_request import RequestLog
+from site_grants import SiteGrants
+
+
+def _site_owner(domain: sqlite3.Row | None) -> integration_registry.Integration | None:
+    """The integration that uses this domain row for its own site (registry
+    `Site`, internal #140), or None. A parent's own rule for that site is not
+    one (internal #823). A player's row is not one: it is decrypted
+    for every intercepted device, as before."""
+    owner = SiteGrants.integration(domain) if domain is not None else None
+    return owner if owner is not None and owner.site is not None else None
+
+
+def _managed_here(conn, client_ip: str, owner: integration_registry.Integration) -> bool:
+    """Whether the device at `client_ip` belongs to a person `owner` is
+    switched on for. An unknown device, or one with no person, is not."""
+    device = device_identity.resolve_device(conn, client_ip)
+    if device is None:
+        return False
+    user = device_identity.resolve_user_for_device(conn, device)
+    return integration_registry.enabled_for_user(conn, owner.key, user["id"] if user is not None else None)
 
 
 def handle_bump(conn, client_ip: str, sni: str, _data: str = "-") -> Decision:
-    domain = matching.find_domain(conn, sni)
-    return Decision(domain is not None and domain["mode"] == "bump")
+    policy = policy_snapshot.SHARED.get(conn)
+    domain = policy.find_domain(sni)
+    if domain is None or domain["mode"] != "bump":
+        return Decision(False)
+    owner = _site_owner(domain)
+    if owner is not None:
+        # An integration's own site is decrypted only for the people it is
+        # switched on for (internal #140, design Q1). Everyone else's connection
+        # falls through to handle_splice(), which passes it untouched, so
+        # their apps for that service keep working -- unless the parent's
+        # own rule for the site has page rules to check (internal #823).
+        own = policy.own_rule(domain)
+        return Decision((own is not None and own.mode == "bump") or _managed_here(conn, client_ip, owner))
+    return Decision(True)
 
 
 def handle_trusted(conn, client_ip: str, sni: str, _data: str = "-") -> Decision:
-    domain = matching.find_domain(conn, sni)
+    domain = policy_snapshot.SHARED.get(conn).find_domain(sni)
     return Decision(domain is not None and domain["mode"] == "trusted")
 
 
-def _denial(
-    sni: str, reason: str, device: sqlite3.Row | None = None, user: sqlite3.Row | None = None,
-    client_ip: str | None = None,
-) -> Decision:
-    """A denied SNI-layer decision and its log row -- domain only, no
-    path, since nothing is decrypted at this layer."""
-    user_id, username, device_id = device_identity.log_identity_fields(device, user)
-    return Decision.deny(AccessLogEntry(
-        user_id=user_id, username=username, domain=sni,
-        path=None, allowed=False, reason=reason, device_id=device_id, ip_address=client_ip,
-    ))
-
-
 def handle_splice(conn, client_ip: str, sni: str, _data: str = "-") -> Decision:
-    domain = matching.find_domain(conn, sni)
-    if domain is not None and domain["mode"] != "splice":
+    policy = policy_snapshot.SHARED.get(conn)
+    domain = policy.find_domain(sni)
+    site_owner = _site_owner(domain)
+    if domain is not None and domain["mode"] != "splice" and site_owner is None:
         # Reached only if a race changed this domain's mode between two
         # ssl_bump ACL evaluations for the same connection -- sni_bump
         # already claims every genuine mode='bump' domain earlier in
@@ -94,45 +127,39 @@ def handle_splice(conn, client_ip: str, sni: str, _data: str = "-") -> Decision:
         # is defensive, not something normal operation reaches.
         return Decision.deny()
 
-    # Network-tier check first: a request whose source IP is not on the
-    # configured LAN is refused regardless of whether it maps to a known
-    # device. Deliberately before identity resolution: since
-    # common/identity.record_binding() rejects off-LAN IPs at discovery
-    # time, an off-LAN client has no device_bindings row to resolve, but
-    # must still be denied and logged as `outside_lan` -- so this check
-    # can't depend on a resolved identity.
-    if not matching.ip_in_configured_lan(conn, client_ip):
-        return _denial(sni, "outside_lan", client_ip=client_ip)
+    # Domain only, no path: nothing is decrypted at this layer.
+    if not proxy_request.on_home_network(conn, policy, client_ip):
+        return RequestLog.of(None, None, sni, None, client_ip).decision(False, proxy_request.OUTSIDE_LAN)
 
     # Resolve the DEVICE first -- see authz_helper.decide()'s own comment
     # on why (a group/device-only assignment has no `users` row at all,
     # but is still a real, enforceable identity).
     device = device_identity.resolve_device(conn, client_ip)
     if device is None:
-        return _denial(sni, "not_authenticated", client_ip=client_ip)
+        return RequestLog.of(None, None, sni, None, client_ip).decision(False, "not_authenticated")
     user = device_identity.resolve_user_for_device(conn, device)
-    user_id, username, device_id = device_identity.log_identity_fields(device, user)
+    log = RequestLog.of(device, user, sni, None, client_ip)
+
+    if site_owner is not None:
+        # An integration's own site that handle_bump() didn't decrypt for
+        # this device: its person isn't switched on, so the site is none
+        # of this integration's business here: the parent's own rule for it
+        # decides (internal #823), and with none it passes untouched, as an
+        # unconfigured domain would (internal #140, design Q1). If the person
+        # was switched on between the two checks, refuse rather than let
+        # a managed device through undecrypted.
+        if _managed_here(conn, client_ip, site_owner):
+            return log.decision(False, proxy_request.NOT_ASSIGNED)
+        rules = SiteGrants(conn, policy)
+        if rules.own_rule(device, domain) is None:
+            return proxy_request.unconfigured(log)
+        reason = rules.reason(device, domain)
+        return log.decision(reason is not None, reason or proxy_request.NOT_ASSIGNED)
 
     if domain is None:
-        # Unconfigured domains are default-allow at the DNS tier
-        # (controller/adguard_sync.py's own docstring) -- splice here
-        # too, rather than deny, so enabling bump for a device doesn't
-        # silently switch its entire traffic from "default-allow,
-        # blocked only by category" to "default-deny, allow-list only".
-        # Squid stays a refinement layer for domains that need
-        # path/show-level rules, not a stricter gate than the DNS
-        # tier's own policy.
-        return Decision.allow(AccessLogEntry(
-            user_id=user_id, username=username, domain=sni, path=None,
-            allowed=True, reason="unconfigured_domain", device_id=device_id, ip_address=client_ip,
-        ))
+        return proxy_request.unconfigured(log)
 
-    reason = matching.device_domain_reason(conn, device, domain)
-    allowed = reason is not None
-    return Decision(allowed, (AccessLogEntry(
-        user_id=user_id, username=username, domain=sni, path=None,
-        allowed=allowed, reason=reason or "domain_not_assigned", device_id=device_id, ip_address=client_ip,
-    ),))
+    return proxy_request.splice_check(policy, device, domain, log)
 
 
 def handle_block_page(conn, client_ip: str, sni: str, _data: str = "-") -> Decision:
@@ -144,7 +171,7 @@ def handle_block_page(conn, client_ip: str, sni: str, _data: str = "-") -> Decis
     # page, or terminate outright. (No identity/LAN check needed here:
     # authz_helper.py will independently deny this once decrypted
     # regardless.)
-    mode = db.get_setting(conn, "block_page_mode", "terminate")
+    mode = policy_snapshot.SHARED.get(conn).setting("block_page_mode", "terminate")
     return Decision(mode == "redirect")
 
 

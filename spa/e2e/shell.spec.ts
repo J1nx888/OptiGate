@@ -18,26 +18,35 @@ test('the shell passes accessibility checks in light and dark mode', async ({ pa
 test('nothing slides or fades when the device asks for reduced motion', async ({ page }) => {
   // Every spec runs this way (playwright.config.ts): a section that is still
   // sliding open can take a tap meant for a button inside it (internal #161).
+  // However short, a transition shows text in the wrong color for a moment.
+  const transitions: string[] = [];
+  await page.exposeFunction('noteTransition', (name: string) => transitions.push(name));
+  await page.addInitScript(() => {
+    document.addEventListener('transitionrun', (event) => {
+      (window as unknown as { noteTransition: (name: string) => void }).noteTransition(
+        event.propertyName,
+      );
+    });
+  });
+  await page.emulateMedia({ colorScheme: 'dark' });
   await page.goto('no-such-page');
   expect(await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches)).toBe(
     true,
   );
-  await expect(page.getByRole('button', { name: 'Sign out' })).toHaveCSS(
-    'transition-duration',
-    '1e-05s',
-  );
+  await page.getByRole('button', { name: 'Sign out' }).hover();
+  expect(transitions).toEqual([]);
 });
 
 test('the classic addresses open their pages in the new interface', async ({ page }) => {
   // the internal planning notes: bookmarks and an installed app's old start address.
   await page.goto('/');
-  await expect(page).toHaveURL(/127\.0\.0\.1:8799\/app\/report$/);
-  await expect(page.getByRole('heading', { name: 'Recent activity' })).toBeVisible();
+  await expect(page).toHaveURL(/127\.0\.0\.1:\d+\/app\/home$/);
+  await expect(page.getByRole('heading', { name: 'Devices and system' })).toBeVisible();
   await page.goto('/settings');
-  await expect(page).toHaveURL(/\/app\/settings\/general$/);
+  await expect(page).toHaveURL(/\/app\/system\?tab=settings$/);
   await page.goto('/logout');
-  // Signed in, so it opens the Report (Sign out is in the top bar).
-  await expect(page).toHaveURL(/\/app\/report$/);
+  // Signed in, so it opens Home (Sign out is in the top bar).
+  await expect(page).toHaveURL(/\/app\/home$/);
   // No way back to the classic pages is offered.
   await expect(page.getByRole('link', { name: 'Classic interface' })).toHaveCount(0);
 });

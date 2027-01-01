@@ -21,10 +21,11 @@ Only the latest release receives security fixes.
 ## Scope
 
 In scope: the code in this repository (the containers, the dashboard and
-its API, the Kids Dashboard and Watch page, the interception daemons and
-the setup script).
+its API, the Kids Dashboard and Watch page, the interception daemons,
+OptiGate's DNS App inside Technitium, the integrations and the setup
+script).
 
-Out of scope: vulnerabilities in Squid, HAProxy, AdGuard Home or other
+Out of scope: vulnerabilities in Squid, HAProxy, Technitium DNS Server or other
 upstream software (please report those to their projects), and attacks
 that need administrator access to the OptiGate box itself.
 

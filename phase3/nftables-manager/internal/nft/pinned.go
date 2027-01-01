@@ -4,21 +4,29 @@ package nft
 // the internal design notes.
 //
 // A device may open new web connections only to addresses DNS gave it.
-// The box answers every device's DNS (AdGuard, behind the port-53
+// The box answers every device's DNS (Technitium, behind the port-53
 // redirect), so it sees every answer:
 //
-//   - pinLearnChain queues AdGuard's replies to devices (NFQUEUE
+//   - pinLearnChain queues Technitium's replies to devices (NFQUEUE
 //     PinQueueNum, `bypass`); internal/dnspin reads them and adds
 //     (device . address) to pinnedSet before releasing each reply, so the
 //     device can't connect before the box knows the address.
-//   - containChain's pinGuardRule sends each new connection from a
+//   - containChain's pinGuardRules send each new connection from a
 //     device into pinCheckChain -- but only through pinGuardMap, whose
 //     elements expire 30 s after the last refresh (ApplyPinning, every
 //     cycle). If this process dies, the check switches itself off: DNS
 //     keeps working (`bypass`) and nothing is recorded or dropped.
 //   - pinCheckChain skips non-public destinations and non-web traffic,
 //     refreshes a pinned address on use, and records everything else in
-//     unpinnedSet (report-only: nothing is dropped yet).
+//     unpinnedSet. Then (internal #134 phase 2) it refuses the connection, but
+//     only for a device in policy.SetPinEnforce and never to an address
+//     in policy.SetPinExpected: a TCP reset or an ICMP "port unreachable",
+//     so an app holding a stale address fails at once and looks it up
+//     again instead of hanging. Every other device is report-only.
+//   - Devices protected away from home (internal #214) have tunnel addresses,
+//     in policy.SetTunnelPin rather than authenticated_v4: the learn and
+//     guard rules cover that set too, so their answers are pinned and
+//     their connections checked exactly as at home.
 
 import (
 	"context"
@@ -29,10 +37,13 @@ import (
 	"time"
 
 	"sigs.k8s.io/knftables"
+
+	"github.com/J1nx888/parental_proxy/phase3/gocommon/netrange"
+	"github.com/J1nx888/parental_proxy/phase3/nftables-manager/internal/policy"
 )
 
 const (
-	// PinQueueNum is the NFQUEUE number AdGuard's replies go to.
+	// PinQueueNum is the NFQUEUE number Technitium's replies go to.
 	PinQueueNum = 134
 	// PinFloor is how long an address stays pinned after its last lookup
 	// or use -- far longer than DNS TTLs, because apps keep using an
@@ -60,15 +71,18 @@ const (
 	PinningReport = "report"
 )
 
-// pinGuardRule sends new connections from filtered devices into the check,
-// via the expiring guard map. It is one of containRules.
-const pinGuardRule = "ip saddr @authenticated_v4 ip saddr != @bypass_v4 ct state new meta l4proto vmap @" + pinGuardMap
+// pinGuardRules send new connections from filtered devices, on the LAN
+// and through the tunnel, into the check via the expiring guard map. They
+// end containRules.
+var pinGuardRules = []string{
+	"ip saddr @authenticated_v4 ip saddr != @bypass_v4 ct state new meta l4proto vmap @" + pinGuardMap,
+	"ip saddr @" + string(policy.SetTunnelPin) + " ct state new meta l4proto vmap @" + pinGuardMap,
+}
 
 // pinCheckRules is pinCheckChain's content.
 var pinCheckRules = []string{
 	// The LAN, the box, multicast and every other non-public destination.
-	"ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, " +
-		"172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 } return",
+	"ip daddr " + netrange.NonPublicIPv4Set() + " return",
 	// Web only (owner decision): calls, games and other peer-to-peer
 	// traffic learn addresses through their own signalling, not DNS.
 	"meta l4proto . th dport != { tcp . 80, tcp . 443, udp . 443 } return",
@@ -76,6 +90,11 @@ var pinCheckRules = []string{
 	// the timeout), so an address in use stays pinned.
 	"ip saddr . ip daddr @" + pinnedSet + " update @" + pinnedSet + " { ip saddr . ip daddr } return",
 	"update @" + unpinnedSet + " { ip saddr . ip daddr . meta l4proto . th dport counter }",
+	// Blocking (internal #134 phase 2): never to the household's allow-list,
+	// and only for the devices set to block. Recorded above either way.
+	"ip daddr @" + string(policy.SetPinExpected) + " return",
+	"ip saddr @" + string(policy.SetPinEnforce) + " meta l4proto tcp reject with tcp reset",
+	"ip saddr @" + string(policy.SetPinEnforce) + " reject with icmpx port-unreachable",
 }
 
 // pinningSets are the sets EnsureBaseline creates for this feature.
@@ -133,43 +152,39 @@ func addPinningBaseline(tx *knftables.Transaction) {
 	tx.Flush(&knftables.Chain{Name: pinLearnChain})
 }
 
-// pinningIntact reports whether this feature's baseline objects exist.
-// The learn chain and map vary with the mode, so only their existence is
-// checked; the check chain must hold exactly pinCheckRules.
-func (m *Manager) pinningIntact(ctx context.Context) bool {
-	for _, set := range pinningSets() {
-		if _, err := m.nft.ListElements(ctx, "set", set.Name); err != nil {
-			return false
-		}
+// pinLearnRules queue Technitium's DNS replies to filtered devices, on the
+// LAN and through the tunnel, over UDP and TCP alike: the redirect answers
+// both, so an address learned from only one would be refused. At the output hook the reply still carries
+// Technitium's own port (NAT's reverse translation to 53 happens at
+// postrouting) -- confirmed on the VM.
+func (m *Manager) pinLearnRules() []string {
+	rules := make([]string, 0, 2)
+	for _, set := range []policy.SetName{policy.SetAuthenticated, policy.SetTunnelPin} {
+		rules = append(rules, fmt.Sprintf("ip daddr @%s meta l4proto { tcp, udp } th sport %d queue num %d bypass", set, m.dnsPort(), PinQueueNum))
 	}
-	if _, err := m.nft.ListElements(ctx, "map", pinGuardMap); err != nil {
-		return false
-	}
-	if _, err := m.nft.ListRules(ctx, pinLearnChain); err != nil {
-		return false
-	}
-	rules, err := m.nft.ListRules(ctx, pinCheckChain)
-	return err == nil && len(rules) == len(pinCheckRules)
-}
-
-// pinLearnRule queues AdGuard's DNS replies to filtered devices. At the
-// output hook the reply still carries AdGuard's own port (NAT's reverse
-// translation to 53 happens at postrouting) -- confirmed on the VM.
-func (m *Manager) pinLearnRule() string {
-	return fmt.Sprintf("ip daddr @authenticated_v4 udp sport %d queue num %d bypass", m.dnsPort(), PinQueueNum)
+	return rules
 }
 
 // ApplyPinning converges the learn chain and the guard map on `mode`;
 // call it every cycle. The guard's elements are re-created each time (a
 // flush and add in one transaction), which is what keeps them from
 // expiring -- and they're only added while `learnerAlive`, so a dead
-// DNS reader also switches the check off within pinGuardTimeout.
+// DNS reader also switches the check off within pinGuardTimeout. With no
+// guard elements to refresh, an unchanged state costs no transaction.
 func (m *Manager) ApplyPinning(ctx context.Context, mode string, learnerAlive bool) error {
+	guarded := mode == PinningReport && learnerAlive
+	state := fmt.Sprintf("%s alive=%t", mode, learnerAlive)
+	if !guarded && m.pinningApplied != nil && *m.pinningApplied == state {
+		return nil
+	}
+	m.pinningApplied = nil
 	tx := m.nft.NewTransaction()
 	tx.Flush(&knftables.Chain{Name: pinLearnChain})
 	tx.Flush(&knftables.Map{Name: pinGuardMap})
 	if mode == PinningReport {
-		tx.Add(&knftables.Rule{Chain: pinLearnChain, Rule: m.pinLearnRule()})
+		for _, rule := range m.pinLearnRules() {
+			tx.Add(&knftables.Rule{Chain: pinLearnChain, Rule: rule})
+		}
 		if learnerAlive {
 			for _, proto := range []string{"tcp", "udp"} {
 				tx.Add(&knftables.Element{Map: pinGuardMap, Key: []string{proto}, Value: []string{"jump " + pinCheckChain}})
@@ -178,6 +193,9 @@ func (m *Manager) ApplyPinning(ctx context.Context, mode string, learnerAlive bo
 	}
 	if err := m.nft.Run(ctx, tx); err != nil {
 		return fmt.Errorf("apply dns pinning (%s): %w", mode, err)
+	}
+	if !guarded {
+		m.pinningApplied = &state
 	}
 	return nil
 }
@@ -219,17 +237,19 @@ type Unpinned struct {
 // knftables' own ListElements doesn't return -- so this reads `nft -j`
 // output directly (read-only).
 func (m *Manager) ReadUnpinned(ctx context.Context) ([]Unpinned, error) {
-	run := m.nftJSON
-	if run == nil {
-		run = func(ctx context.Context, args ...string) ([]byte, error) {
-			return exec.CommandContext(ctx, "nft", args...).Output()
-		}
-	}
-	out, err := run(ctx, "-j", "list", "set", "inet", "optigate", unpinnedSet)
+	out, err := m.runNft(ctx, "-j", "list", "set", "inet", "optigate", unpinnedSet)
 	if err != nil {
 		return nil, fmt.Errorf("list %s: %w", unpinnedSet, err)
 	}
 	return parseUnpinnedJSON(out)
+}
+
+// runNft runs `nft <args>` through m.nftJSON, or the real binary.
+func (m *Manager) runNft(ctx context.Context, args ...string) ([]byte, error) {
+	if m.nftJSON != nil {
+		return m.nftJSON(ctx, args...)
+	}
+	return exec.CommandContext(ctx, "nft", args...).Output()
 }
 
 // parseUnpinnedJSON reads `nft -j list set` output for unpinnedSet,

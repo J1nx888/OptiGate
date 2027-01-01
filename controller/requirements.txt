@@ -1,3 +1,9 @@
+# Every package is pinned by version and SHA-256 (CPython 3.12, x86-64 Linux)
+# and installed with --require-hashes, so a rebuild installs exactly what was
+# tested (internal #463). The packages only needed by those below are at the end.
+# To upgrade: change the version and take the new file's hash from
+# `pip download --no-deps` and `pip hash` in this image's base.
+
 # Only needed for controller/rtnetlink_listener.py's live neighbor-table
 # event listener (added 2026-08-30) -- pure Python, no C extension/compiler
 # needed (confirmed via PyPI metadata: "the core requires only Python
@@ -7,7 +13,7 @@
 # docstring) -- this is the one deliberate exception, for the one thing
 # Python's stdlib genuinely doesn't expose a usable API for (parsing
 # RTM_NEWNEIGH/RTM_DELNEIGH netlink messages).
-pyroute2>=0.7
+pyroute2==0.9.7 --hash=sha256:01a2a3afe565a6acb0a0d5d8ac86c9682b6564407e3d9589070191ae94b737e8
 
 # Phase 8 (2026-08-31): common/schedule_eval.py uses the stdlib `zoneinfo`
 # module to evaluate a schedule's days/times in ITS OWN configured time
@@ -20,10 +26,14 @@ pyroute2>=0.7
 # deliberate, documented exception to this project's stdlib-only
 # discipline, on the same footing as pyroute2 above: pure data, no C
 # extension, no compiler needed.
-tzdata>=2024.1
+tzdata==2026.6 --hash=sha256:0a10eec6e13ef16b627fabed9a5f2ba61a62b1c67f327305f4e7e412a70b4aec
 
-# internal #176: the AdGuard API password and the YouTube API key are stored
-# encrypted in the database (common/stored_secrets.py, AES-256-GCM); the
-# controller reads both. See dashboard/requirements.txt for why this
+# internal #176: secrets such as the YouTube API key and the tunnel key are
+# stored encrypted in the database (common/stored_secrets.py, AES-256-GCM);
+# the controller reads them. See dashboard/requirements.txt for why this
 # package: prebuilt wheels, so still no C compiler needed.
-cryptography>=44.0
+cryptography==51.0.1 --hash=sha256:17805e0fa1d90997b0841d4091e7f96b333af9ad5807f6dfee3ea2e630f5ed54
+
+# Needed by cryptography.
+cffi==2.1.1 --hash=sha256:c1453022f490d2459a11819d83ad1d586e9ff65a12ac3e705ffebd46d3685dcf
+pycparser==3.12 --hash=sha256:a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e

@@ -55,27 +55,53 @@ func TestEnsureBaseline_CreatesThePinningObjects(t *testing.T) {
 		t.Fatalf("the learn chain must start empty, got %v", got)
 	}
 	contain := ruleTexts(t, fake, containChain)
-	if len(contain) == 0 || contain[len(contain)-1] != pinGuardRule {
-		t.Fatalf("the guard rule must come after the containment drops, got %v", contain)
+	if len(contain) < len(pinGuardRules) || !reflect.DeepEqual(contain[len(contain)-len(pinGuardRules):], pinGuardRules) {
+		t.Fatalf("the guard rules must come after the containment drops, got %v", contain)
 	}
 }
 
-func TestPinGuardRule_OnlyNewConnectionsFromFilteredDevices(t *testing.T) {
+func TestPinGuardRules_OnlyNewConnectionsFromFilteredDevices(t *testing.T) {
+	lan, tunnel := pinGuardRules[0], pinGuardRules[1]
 	for _, want := range []string{"ip saddr @authenticated_v4", "ip saddr != @bypass_v4", "ct state new", "vmap @dns_guard"} {
-		if !strings.Contains(pinGuardRule, want) {
-			t.Errorf("guard rule %q is missing %q", pinGuardRule, want)
+		if !strings.Contains(lan, want) {
+			t.Errorf("guard rule %q is missing %q", lan, want)
+		}
+	}
+	for _, want := range []string{"ip saddr @tunnel_pin_v4", "ct state new", "vmap @dns_guard"} {
+		if !strings.Contains(tunnel, want) {
+			t.Errorf("tunnel guard rule %q is missing %q", tunnel, want)
 		}
 	}
 }
 
-func TestPinCheckRules_ReportOnlyNeverDrops(t *testing.T) {
+func TestPinCheckRules_RefuseOnlyForEnforcedDevicesAndNeverAnExpectedAddress(t *testing.T) {
 	joined := strings.Join(pinCheckRules, "\n")
-	for _, verdict := range []string{"drop", "reject", "accept"} {
+	for _, verdict := range []string{"drop", "accept"} {
 		if strings.Contains(joined, verdict) {
-			t.Errorf("report-only check must not contain %q:\n%s", verdict, joined)
+			t.Errorf("the check must never %s:\n%s", verdict, joined)
 		}
 	}
-	for _, want := range []string{"192.168.0.0/16", "tcp . 443", "udp . 443", "update @dns_pinned_v4", "update @dns_unpinned_v4"} {
+	record, expected := -1, -1
+	for i, rule := range pinCheckRules {
+		switch {
+		case strings.HasPrefix(rule, "update @dns_unpinned_v4"):
+			record = i
+		case rule == "ip daddr @dns_expected_v4 return":
+			expected = i
+		case strings.Contains(rule, "reject"):
+			if !strings.HasPrefix(rule, "ip saddr @dns_enforce_v4 ") {
+				t.Errorf("a reject for a device not set to block: %q", rule)
+			}
+			if record < 0 || expected < 0 {
+				t.Errorf("a reject before the connection is recorded or the allow-list is checked: %q", rule)
+			}
+		}
+	}
+	if record < 0 || expected < 0 {
+		t.Fatalf("missing the record or allow-list rule:\n%s", joined)
+	}
+	for _, want := range []string{"192.168.0.0/16", "tcp . 443", "udp . 443", "update @dns_pinned_v4",
+		"reject with tcp reset", "reject with icmpx port-unreachable"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("check rules missing %q", want)
 		}
@@ -89,8 +115,15 @@ func TestApplyPinning_ReportInstallsTheLearnRuleAndGuard(t *testing.T) {
 		t.Fatalf("ApplyPinning: %v", err)
 	}
 	learn := ruleTexts(t, fake, pinLearnChain)
-	if len(learn) != 1 || !strings.Contains(learn[0], "udp sport 5360") || !strings.Contains(learn[0], "queue num 134 bypass") {
-		t.Fatalf("learn chain = %v", learn)
+	if len(learn) != 2 {
+		t.Fatalf("learn chain = %v, want the LAN and tunnel rules", learn)
+	}
+	for i, set := range []string{"ip daddr @authenticated_v4", "ip daddr @tunnel_pin_v4"} {
+		for _, want := range []string{set, "meta l4proto { tcp, udp } th sport 5360", "queue num 134 bypass"} {
+			if !strings.Contains(learn[i], want) {
+				t.Fatalf("learn rule %q is missing %q", learn[i], want)
+			}
+		}
 	}
 	want := map[string]string{"tcp": "jump " + pinCheckChain, "udp": "jump " + pinCheckChain}
 	if got := guardElements(t, fake); !reflect.DeepEqual(got, want) {
@@ -110,8 +143,8 @@ func TestApplyPinning_NoGuardWhileTheLearnerIsDown(t *testing.T) {
 	if got := guardElements(t, fake); len(got) != 0 {
 		t.Fatalf("a dead learner must switch the check off, guard = %v", got)
 	}
-	if got := ruleTexts(t, fake, pinLearnChain); len(got) != 1 {
-		t.Fatalf("the learn rule stays (bypass makes it harmless), got %v", got)
+	if got := ruleTexts(t, fake, pinLearnChain); len(got) != 2 {
+		t.Fatalf("the learn rules stay (bypass makes them harmless), got %v", got)
 	}
 }
 
@@ -142,8 +175,8 @@ func TestApplyPinning_IsStableAcrossCycles(t *testing.T) {
 			t.Fatalf("ApplyPinning: %v", err)
 		}
 	}
-	if got := ruleTexts(t, fake, pinLearnChain); len(got) != 1 {
-		t.Fatalf("learn rule duplicated: %v", got)
+	if got := ruleTexts(t, fake, pinLearnChain); len(got) != 2 {
+		t.Fatalf("learn rules duplicated: %v", got)
 	}
 	if got := guardElements(t, fake); len(got) != 2 {
 		t.Fatalf("guard = %v", got)

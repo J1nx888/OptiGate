@@ -3,10 +3,11 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from flask import Response, jsonify, request
+from flask import Response, jsonify
 
-from services import pagination, pausing
+from services import pausing
 from services import users as users_service
+from services.child_now import ChildrenList
 from services.timefmt import household_tz_name
 from webapi import context, payload, responses
 
@@ -14,10 +15,7 @@ from webapi import context, payload, responses
 def register(bp) -> None:
     @bp.get("/users")
     def list_users():
-        conn = context.conn()
-        return responses.items(
-            users_service.list_users(conn), cert_banner_dismissed=users_service.cert_banner_dismissed(conn),
-        )
+        return responses.items(ChildrenList(context.conn(), datetime.now(timezone.utc)).all())
 
     @bp.post("/users")
     def create_user():
@@ -32,11 +30,6 @@ def register(bp) -> None:
     def delete_user(user_id: int):
         return responses.notice(users_service.delete_user(context.conn(), user_id))
 
-    @bp.post("/users/bulk-delete")
-    def bulk_delete_users():
-        ids = payload.json_body().id_set("ids")
-        return responses.notice(users_service.bulk_delete_users(context.conn(), ids))
-
     @bp.post("/users/bulk-pause")
     def bulk_pause_users():
         return responses.notice(pausing.bulk_pause_users(context.conn(), payload.json_body().id_set("ids")))
@@ -49,13 +42,8 @@ def register(bp) -> None:
     def export_users():
         return Response(
             users_service.export_csv(context.conn()), mimetype="text/csv",
-            headers={"Content-Disposition": "attachment; filename=users.csv"},
+            headers={"Content-Disposition": "attachment; filename=children.csv"},
         )
-
-    @bp.post("/users/cert-banner/dismiss")
-    def dismiss_banner():
-        payload.json_body()
-        return responses.notice(users_service.dismiss_cert_banner(context.conn()))
 
     @bp.get("/users/<int:user_id>")
     def get_user(user_id: int):
@@ -64,17 +52,6 @@ def register(bp) -> None:
             conn, user_id, now_utc=datetime.now(timezone.utc), household_tz=household_tz_name(conn),
         ))
 
-    @bp.get("/users/<int:user_id>/domains")
-    def get_user_domains(user_id: int):
-        conn = context.conn()
-        users_service.require_user(conn, user_id)
-        page, per_page = pagination.parse_pagination(
-            request.args, default_per_page=pagination.DEFAULT_LIST_PAGE_SIZE,
-            options=pagination.LIST_PAGE_SIZE_OPTIONS,
-        )
-        rows, info = users_service.assigned_domains_page(conn, user_id, page, per_page)
-        return responses.paginated(rows, info)
-
     @bp.put("/users/<int:user_id>/password")
     def put_password(user_id: int):
         body = payload.json_body()
@@ -82,6 +59,13 @@ def register(bp) -> None:
         users_service.require_user(conn, user_id)
         password = body.text("password", strip=False, max_len=1024)
         return responses.notice(users_service.reset_password(conn, user_id, password))
+
+    @bp.put("/users/<int:user_id>/safesearch")
+    def put_safesearch(user_id: int):
+        body = payload.json_body()
+        conn = context.conn()
+        users_service.require_user(conn, user_id)
+        return responses.notice(users_service.set_safesearch(conn, user_id, body.text("safesearch", max_len=16)))
 
     @bp.post("/users/<int:user_id>/pause")
     def pause(user_id: int):
